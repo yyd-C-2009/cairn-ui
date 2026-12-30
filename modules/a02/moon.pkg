@@ -1,1 +1,10 @@
-// R1: add only the imports needed by this package.
+// R1 A02 D3D11 device: MoonBit policy + native Windows/DXGI/D3D11 C++ stub.
+import {
+  "moonbitlang/core/encoding/utf8",
+}
+
+max_concurrent_tests = 1
+
+options(
+  "native-stub": [ "d3d11_stub.cpp" ],
+)
