@@ -1,1 +1,3 @@
-// R1: add only the imports needed by this package.
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+}

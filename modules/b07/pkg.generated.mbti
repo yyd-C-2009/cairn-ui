@@ -1,11 +1,66 @@
 // Generated file, DON'T EDIT IT
 package "yyd-C-2009/cairn-ui/modules/b07"
 
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
 // Values
+pub fn damage_add(@contracts.DamageRegion, @contracts.Rect) -> @contracts.DamageRegion
+
+pub fn damage_is_empty(@contracts.DamageRegion) -> Bool
+
+pub fn damage_merge(@contracts.DamageRegion, @contracts.DamageRegion) -> @contracts.DamageRegion
+
+pub fn damage_normalize(@contracts.DamageRegion) -> @contracts.DamageRegion
+
+pub fn damage_rects_normalize(Array[@contracts.Rect]) -> Array[@contracts.Rect]
+
+pub fn rect_contains_point(@contracts.Rect, Double, Double) -> Bool
+
+pub fn rect_contains_rect(@contracts.Rect, @contracts.Rect) -> Bool
+
+pub fn rect_inflate(@contracts.Rect, Double, Double) -> @contracts.Rect
+
+pub fn rect_intersection(@contracts.Rect, @contracts.Rect) -> @contracts.Rect?
+
+pub fn rect_intersects(@contracts.Rect, @contracts.Rect) -> Bool
+
+pub fn rect_is_empty(@contracts.Rect) -> Bool
+
+pub fn rect_overlaps_or_touches(@contracts.Rect, @contracts.Rect) -> Bool
+
+pub fn rect_union(@contracts.Rect, @contracts.Rect) -> @contracts.Rect
 
 // Errors
 
 // Types and methods
+pub struct Prng {
+  mut state : Int64
+}
+pub fn Prng::new(Int64) -> Self
+pub fn Prng::next_double(Self) -> Double
+pub fn Prng::next_double_range(Self, Double, Double) -> Double
+pub fn Prng::next_int_range(Self, Int32, Int32) -> Int32
+
+pub struct SpatialIndex {
+  entries : Map[Int32, @contracts.Rect]
+  cells : Map[(Int32, Int32), Array[Int32]]
+  large : Map[Int32, Bool]
+  mut count : Int32
+}
+pub fn SpatialIndex::clear(Self) -> Unit
+pub fn SpatialIndex::hit_test(Self, Double, Double) -> Int32?
+pub fn SpatialIndex::insert(Self, Int32, @contracts.Rect) -> Bool
+pub fn SpatialIndex::is_empty(Self) -> Bool
+pub fn SpatialIndex::len(Self) -> Int32
+pub fn SpatialIndex::new() -> Self
+pub fn SpatialIndex::query_contained(Self, @contracts.Rect) -> Array[Int32]
+pub fn SpatialIndex::query_containing(Self, @contracts.Rect) -> Array[Int32]
+pub fn SpatialIndex::query_intersects(Self, @contracts.Rect) -> Array[Int32]
+pub fn SpatialIndex::query_point(Self, Double, Double) -> Array[Int32]
+pub fn SpatialIndex::remove(Self, Int32) -> Bool
+pub fn SpatialIndex::update(Self, Int32, @contracts.Rect) -> Bool
 
 // Type aliases
 
