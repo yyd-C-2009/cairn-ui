@@ -1,0 +1,54 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/ime"
+
+import {
+  "moonbitlang/core/debug",
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub fn select_backend(Bool, Bool, Bool) -> ImeBackend
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ImeAction {
+  None
+  Preedit
+  Commit(String)
+  Cancel
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ImeBackend {
+  Tsf
+  Imm32
+  None
+}
+
+pub struct ImeBridge {
+  // private fields
+}
+pub fn ImeBridge::backend(Self) -> ImeBackend
+pub fn ImeBridge::blur(Self) -> Unit
+pub fn ImeBridge::candidate_px(Self, Int32) -> @contracts.Rect?
+pub fn ImeBridge::commit_count(Self) -> Int32
+pub fn ImeBridge::duplicate_commits(Self) -> Int32
+pub fn ImeBridge::focus(Self) -> Unit
+pub fn ImeBridge::handle(Self, @contracts.ImeEvent) -> ImeOutcome
+pub fn ImeBridge::is_composing(Self) -> Bool
+pub fn ImeBridge::key_consumed(Self, Int32) -> Bool
+pub fn ImeBridge::new(ImeBackend) -> Self
+pub fn ImeBridge::preedit(Self) -> String
+pub fn ImeBridge::preedit_cursor(Self) -> Int32
+
+pub(all) struct ImeOutcome {
+  action : ImeAction
+  consumed : Bool
+  candidate_px : @contracts.Rect?
+}
+
+// Type aliases
+
+// Traits
