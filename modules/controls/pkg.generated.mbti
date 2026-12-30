@@ -1,0 +1,99 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/controls"
+
+import {
+  "moonbitlang/core/debug",
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Control {
+  mut props : ControlProps
+  style : ControlStyle
+  mut hovered : Bool
+  mut focused : Bool
+  mut pressed : Bool
+  mut checked : Bool
+  mut value : Double
+  mut drag_active : Bool
+  mut drag_start_value : Double
+  mut drag_changed : Bool
+}
+pub fn Control::checked(Self) -> Bool
+pub fn Control::draw(Self) -> Array[@contracts.DrawOp]
+pub fn Control::handle_event(Self, ControlEvent) -> ControlOutput
+pub fn Control::hit(Self, Double, Double) -> Bool
+pub fn Control::id(Self) -> Int32
+pub fn Control::is_dragging(Self) -> Bool
+pub fn Control::is_focused(Self) -> Bool
+pub fn Control::is_hovered(Self) -> Bool
+pub fn Control::is_pressed(Self) -> Bool
+pub fn Control::kind(Self) -> ControlKind
+pub fn Control::new(ControlProps, ControlStyle) -> Result[Self, String]
+pub fn Control::new_button(Int32, String, @contracts.Rect, ControlStyle) -> Result[Self, String]
+pub fn Control::new_checkbox(Int32, String, @contracts.Rect, Bool, ControlStyle) -> Result[Self, String]
+pub fn Control::new_slider(Int32, @contracts.Rect, Double, Double, Double, Double, ControlStyle) -> Result[Self, String]
+pub fn Control::set_bounds(Self, @contracts.Rect) -> Unit
+pub fn Control::set_disabled(Self, Bool) -> Unit
+pub fn Control::value(Self) -> Double
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ControlAction {
+  None
+  Activate(Int32)
+  Toggle(Bool)
+  ValueChanged(Double)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ControlEvent {
+  PointerDown(Double, Double)
+  PointerMove(Double, Double)
+  PointerUp(Double, Double)
+  PointerCancel
+  KeyDown(Int32)
+  Hover(Bool)
+  Focus(Bool)
+  Blur
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ControlKind {
+  Button
+  Label
+  Checkbox
+  Slider
+}
+
+pub(all) struct ControlOutput {
+  action : ControlAction
+  commands : Array[@contracts.DrawOp]
+  capture_active : Bool
+  capture_released : Bool
+}
+
+pub(all) struct ControlProps {
+  id : Int32
+  kind : ControlKind
+  label : String
+  bounds : @contracts.Rect
+  min : Double
+  max : Double
+  step : Double
+  value : Double
+  checked : Bool
+  disabled : Bool
+}
+
+pub(all) struct ControlStyle {
+  theme : @contracts.ThemeSnapshot
+  measure : &@contracts.Measure
+}
+
+// Type aliases
+
+// Traits
