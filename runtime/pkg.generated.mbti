@@ -1,0 +1,198 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/runtime"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+  "yyd-C-2009/cairn-ui/modules/animation",
+  "yyd-C-2009/cairn-ui/modules/dxgi_device",
+  "yyd-C-2009/cairn-ui/modules/frame_stats",
+  "yyd-C-2009/cairn-ui/modules/input",
+  "yyd-C-2009/cairn-ui/modules/layout",
+  "yyd-C-2009/cairn-ui/modules/texture_pool",
+  "yyd-C-2009/cairn-ui/modules/widget_tree",
+}
+
+// Values
+pub fn decode_frame_snapshot(Bytes) -> Result[@contracts.FrameSnapshot, String]
+
+pub fn encode_frame_snapshot(@contracts.FrameSnapshot) -> Bytes
+
+// Errors
+
+// Types and methods
+pub struct DesktopRuntime {
+  // private fields
+}
+pub fn DesktopRuntime::animation_progress(Self) -> Double
+pub fn DesktopRuntime::button_bounds(Self) -> @contracts.Rect?
+pub fn DesktopRuntime::button_color(Self) -> UInt32
+pub fn DesktopRuntime::button_id(Self) -> Int32
+pub fn DesktopRuntime::button_label_text(Self) -> String
+pub fn DesktopRuntime::click_count(Self) -> Int32
+pub fn DesktopRuntime::close(Self) -> Unit
+pub fn DesktopRuntime::create(Bool, String, Double, Double, Bool) -> Result[Self, String]
+pub fn DesktopRuntime::device_info(Self) -> @dxgi_device.DeviceInfo
+pub fn DesktopRuntime::focus_id(Self) -> Int32
+pub fn DesktopRuntime::frame_series_json(Self) -> String
+pub fn DesktopRuntime::frame_series_summary(Self) -> @frame_stats.FrameSeriesSummary
+pub fn DesktopRuntime::frames_rendered(Self) -> Int64
+pub fn DesktopRuntime::inject_click_at(Self, Double, Double, Int64) -> Result[@input.DispatchReport, String]
+pub fn DesktopRuntime::inject_event(Self, @contracts.InputEvent, Int64) -> Result[@input.DispatchReport, String]
+pub fn DesktopRuntime::inject_wheel_at(Self, Double, Double, Double, Int64) -> Result[@input.DispatchReport, String]
+pub fn DesktopRuntime::is_closed(Self) -> Bool
+pub fn DesktopRuntime::is_minimized(Self) -> Bool
+pub fn DesktopRuntime::is_removed(Self) -> Bool
+pub fn DesktopRuntime::is_warp(Self) -> Bool
+pub fn DesktopRuntime::last_input_us(Self) -> Int64
+pub fn DesktopRuntime::last_layout_stats(Self) -> @layout.LayoutStats
+pub fn DesktopRuntime::last_render_stats(Self) -> @contracts.RenderStats?
+pub fn DesktopRuntime::last_snapshot_seq(Self) -> Int64
+pub fn DesktopRuntime::last_submit_us(Self) -> Int64
+pub fn DesktopRuntime::max_scroll(Self) -> Double
+pub fn DesktopRuntime::metrics_json(Self) -> String
+pub fn DesktopRuntime::metrics_sample_count(Self) -> Int32
+pub fn DesktopRuntime::minimize_window(Self) -> Result[Unit, String]
+pub fn DesktopRuntime::needs_frame(Self) -> Bool
+pub fn DesktopRuntime::pump_and_dispatch(Self, Int64) -> Result[Int64, String]
+pub fn DesktopRuntime::queue_checksum_mismatches(Self) -> Int64
+pub fn DesktopRuntime::queue_completed_count(Self) -> Int64
+pub fn DesktopRuntime::queue_submitted_count(Self) -> Int64
+pub fn DesktopRuntime::read_offscreen_pixel_at_dip(Self, Double, Double) -> Result[UInt32, String]
+pub fn DesktopRuntime::recovery_count(Self) -> Int32
+pub fn DesktopRuntime::removable_bounds(Self) -> @contracts.Rect?
+pub fn DesktopRuntime::removable_id(Self) -> Int32
+pub fn DesktopRuntime::render_if_needed(Self, Int64, Int32) -> Result[Bool, String]
+pub fn DesktopRuntime::render_summary(Self) -> @frame_stats.RenderStatsSummary
+pub fn DesktopRuntime::render_summary_json(Self) -> String
+pub fn DesktopRuntime::request_close(Self) -> Unit
+pub fn DesktopRuntime::resize_window(Self, Double, Double) -> Result[Unit, String]
+pub fn DesktopRuntime::restore_window(Self) -> Result[Unit, String]
+pub fn DesktopRuntime::scroll_y(Self) -> Double
+pub fn DesktopRuntime::should_close(Self) -> Bool
+pub fn DesktopRuntime::simulate_device_loss_and_rebuild(Self) -> Result[@dxgi_device.DeviceInfo, String]
+pub fn DesktopRuntime::step(Self, Int64, Int32) -> Result[(Int64, Bool), String]
+pub fn DesktopRuntime::viewport_bounds(Self) -> @contracts.Rect?
+pub fn DesktopRuntime::viewport_id(Self) -> Int32
+pub fn DesktopRuntime::wait_for_message(Self) -> Unit
+pub fn DesktopRuntime::widget_bounds(Self, Int32) -> @contracts.Rect?
+pub fn DesktopRuntime::window_dpi(Self) -> Int32
+pub fn DesktopRuntime::window_height_dip(Self) -> Double
+pub fn DesktopRuntime::window_height_px(Self) -> Int32
+pub fn DesktopRuntime::window_hwnd(Self) -> UInt64
+pub fn DesktopRuntime::window_scale(Self) -> Double
+pub fn DesktopRuntime::window_width_dip(Self) -> Double
+pub fn DesktopRuntime::window_width_px(Self) -> Int32
+
+pub struct GraphicsStack {
+  // private fields
+}
+pub fn GraphicsStack::as_measure(Self) -> &@contracts.Measure
+pub fn GraphicsStack::close(Self) -> Unit
+pub fn GraphicsStack::create(UInt64, Int32, Int32, Bool) -> Result[Self, String]
+pub fn GraphicsStack::create_texture(Self, Int32, Int32, @texture_pool.TextureFormat, Bytes) -> Result[@contracts.ResourceId, String]
+pub fn GraphicsStack::device_info(Self) -> @dxgi_device.DeviceInfo
+pub fn GraphicsStack::frames_rendered(Self) -> Int64
+pub fn GraphicsStack::height_px(Self) -> Int32
+pub fn GraphicsStack::inject_loss_for_test(Self) -> Unit
+pub fn GraphicsStack::is_closed(Self) -> Bool
+pub fn GraphicsStack::is_device_lost(Self) -> Bool
+pub fn GraphicsStack::is_texture_valid(Self, @contracts.ResourceId) -> Bool
+pub fn GraphicsStack::is_warp(Self) -> Bool
+pub fn GraphicsStack::measure_text(Self, String, Double, Double) -> Result[@contracts.TextLayout, String]
+pub fn GraphicsStack::pool_live_count(Self) -> Int32
+pub fn GraphicsStack::present(Self, Int32) -> Result[PresentResult, String]
+pub fn GraphicsStack::read_backbuffer_pixel(Self, Int32, Int32) -> Result[UInt32, String]
+pub fn GraphicsStack::read_offscreen_pixel(Self, Int32, Int32) -> Result[UInt32, String]
+pub fn GraphicsStack::rebuild_after_loss(Self) -> Result[@dxgi_device.DeviceInfo, String]
+pub fn GraphicsStack::recovery_count(Self) -> Int32
+pub fn GraphicsStack::release_texture(Self, @contracts.ResourceId) -> Result[Unit, String]
+pub fn GraphicsStack::render_and_present(Self, @contracts.FrameSnapshot, Int64, Int32) -> Result[@contracts.RenderStats, String]
+pub fn GraphicsStack::render_to_backbuffer(Self, @contracts.FrameSnapshot, Int64) -> Result[@contracts.RenderStats, String]
+pub fn GraphicsStack::resize(Self, Int32, Int32) -> Result[Unit, String]
+pub fn GraphicsStack::width_px(Self) -> Int32
+
+pub(all) struct PresentResult {
+  elapsed_us : Int64
+  occluded : Bool
+}
+
+pub struct RuntimeMetrics {
+  // private fields
+}
+pub fn RuntimeMetrics::build_phase_json(Self) -> String
+pub fn RuntimeMetrics::build_sample_count(Self) -> Int32
+pub fn RuntimeMetrics::checksum_mismatches(Self) -> Int64
+pub fn RuntimeMetrics::frame_count(Self) -> Int32
+pub fn RuntimeMetrics::frame_series_json(Self) -> String
+pub fn RuntimeMetrics::frame_series_summary(Self) -> @frame_stats.FrameSeriesSummary
+pub fn RuntimeMetrics::input_phase_json(Self) -> String
+pub fn RuntimeMetrics::input_sample_count(Self) -> Int32
+pub fn RuntimeMetrics::new(Int64) -> Self
+pub fn RuntimeMetrics::record_frame(Self, @contracts.RenderStats, Int64) -> Unit
+pub fn RuntimeMetrics::record_input_us(Self, Int64) -> Unit
+pub fn RuntimeMetrics::record_queue(Self, Int64, Int64, Int64, Int64, Int32) -> Unit
+pub fn RuntimeMetrics::record_scene_build_us(Self, Int64) -> Unit
+pub fn RuntimeMetrics::record_submit_us(Self, Int64) -> Unit
+pub fn RuntimeMetrics::render_summary_json(Self) -> String
+pub fn RuntimeMetrics::reset(Self) -> Unit
+pub fn RuntimeMetrics::sample_count(Self) -> Int32
+pub fn RuntimeMetrics::submit_phase_json(Self) -> String
+pub fn RuntimeMetrics::submit_sample_count(Self) -> Int32
+pub fn RuntimeMetrics::summary(Self) -> @frame_stats.RenderStatsSummary
+pub fn RuntimeMetrics::to_json(Self) -> String
+
+pub struct Scene {
+  // private fields
+}
+pub fn Scene::animation_progress(Self) -> Double
+pub fn Scene::build_snapshot(Self, Int64, Double) -> Result[@contracts.FrameSnapshot, String]
+pub fn Scene::button_bounds(Self) -> @contracts.Rect?
+pub fn Scene::button_color(Self) -> UInt32
+pub fn Scene::button_id(Self) -> Int32
+pub fn Scene::button_label_text(Self) -> String
+pub fn Scene::click_count(Self) -> Int32
+pub fn Scene::dispatch_event(Self, @contracts.InputEvent, Int64) -> @input.DispatchReport
+pub fn Scene::dispatcher_has_node(Self, Int32) -> Bool
+pub fn Scene::dispatcher_hit_test(Self, Double, Double) -> Int32
+pub fn Scene::dispose(Self) -> Unit
+pub fn Scene::effect_run_count(Self) -> Int64
+pub fn Scene::focus_id(Self) -> Int32
+pub fn Scene::has_active_animation(Self) -> Bool
+pub fn Scene::header_id(Self) -> Int32
+pub fn Scene::height_dip(Self) -> Double
+pub fn Scene::image_panel_id(Self) -> Int32
+pub fn Scene::input_event_count(Self) -> Int64
+pub fn Scene::is_dirty(Self) -> Bool
+pub fn Scene::is_removed(Self) -> Bool
+pub fn Scene::last_build_us(Self) -> Int64
+pub fn Scene::last_layout_stats(Self) -> @layout.LayoutStats
+pub fn Scene::last_layout_us(Self) -> Int64
+pub fn Scene::last_update(Self) -> @animation.FrameUpdate?
+pub fn Scene::mark_all_dirty(Self) -> Unit
+pub fn Scene::max_scroll(Self) -> Double
+pub fn Scene::new(&@contracts.Measure, Double, Double) -> Self
+pub fn Scene::pause_animation(Self, Int64) -> Int32
+pub fn Scene::removable_bounds(Self) -> @contracts.Rect?
+pub fn Scene::removable_id(Self) -> Int32
+pub fn Scene::remove_removable(Self, Int64) -> Bool
+pub fn Scene::request_frame(Self) -> Bool
+pub fn Scene::resume_animation(Self, Int64) -> Int32
+pub fn Scene::root_id(Self) -> Int32
+pub fn Scene::row_ids(Self) -> Array[Int32]
+pub fn Scene::sample_animation(Self, Int64) -> Bool
+pub fn Scene::scroll_event_count(Self) -> Int32
+pub fn Scene::scroll_y(Self) -> Double
+pub fn Scene::set_image_resource(Self, @contracts.ResourceId?) -> Unit
+pub fn Scene::set_viewport_size(Self, Double, Double) -> Unit
+pub fn Scene::start_pulse_animation(Self, Int64) -> Unit
+pub fn Scene::tree_has_node(Self, Int32) -> Bool
+pub fn Scene::tree_stats(Self) -> @widget_tree.TreeStats
+pub fn Scene::viewport_bounds(Self) -> @contracts.Rect?
+pub fn Scene::viewport_id(Self) -> Int32
+pub fn Scene::widget_bounds(Self, Int32) -> @contracts.Rect?
+pub fn Scene::widget_kind_name(Self, Int32) -> String
+pub fn Scene::width_dip(Self) -> Double
+
+// Type aliases
+
+// Traits

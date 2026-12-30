@@ -110,3 +110,58 @@ warnings), `moon build` exit 0, `moon test` exit 0 with 228/228 tests passed.
 - `dxgi_device`: added public test-only `Device::inject_loss_for_test` used by
   controlled runtime rebuild verification.
 - Re-verification: `moon test --target native` exit 0, 228/228 passed.
+
+## Phase 4: runtime composition and staged integration tests
+
+Created `runtime/` composition package (no module imports another module;
+runtime imports all 14 packages and `contracts`, implementation stays in
+modules):
+
+- `graphics.mbt`: `GraphicsStack` owns window-borrowed DXGI device/swapchain,
+  Direct2D renderer (offscreen target + swapchain back-buffer copy), DirectWrite
+  measure engine, D3D11 texture backend and `texture_pool` pool. Rendering pins
+  each `Image` ResourceId, binds it to the renderer, renders, blits to the
+  back buffer, unpins, then presents once. Resize recreates the offscreen
+  target and swapchain; controlled loss closes the renderer, recovers the
+  device/swapchain, resizes back to the current dimensions, creates a new
+  renderer and rebinds the existing pool so slot generations advance and stale
+  ResourceIds are rejected.
+- `frame_codec.mbt`: deterministic binary encoding/decoding of `FrameSnapshot`
+  (seq, scale, all 8 DrawOp variants, UTF-8 text, damage rects) with magic,
+  version, truncation, trailing-byte and unknown-opcode errors.
+- `scene.mbt`: reactive scene using `reactive` Runtime/Signal/Computed/Effects,
+  keyed `widget_tree` ComponentTree, incremental `layout` LayoutEngine,
+  `input` Dispatcher with capture/target/bubble listeners and focus, `display_list`
+  builder/publish snapshots, `animation` Timeline sampled by monotonic time,
+  `spatial_index` visibility queries + damage normalization, and DirectWrite
+  measure via `@c.Measure`.
+- `metrics.mbt`: wraps `frame_stats` RenderStatsAggregator/FrameTimeSeries and
+  records input/scene-build/submit phase timings + queue counters. JSON has no
+  FPS/frame-rate fields; stage timings are explicitly renderer-reported.
+- `app.mbt`: `DesktopRuntime` coordinates window events, resize, minimize
+  pause/restore rebuild, animation scheduling, frame encoding through
+  `TaskQueue::submit_latest_frame`, completion checksum/decode verification,
+  render/present, controlled device rebuild, metrics reporting, and ordered
+  shutdown (stop production -> queue shutdown/release -> scene dispose ->
+  GPU release -> destroy window).
+
+Runtime tests (14, all passing):
+- graphics layer 1-3: real hidden Win32 window + hardware/WARP device clear,
+  resize, present; asymmetric color blocks with clip/offset verified by
+  back-buffer pixel reads; text (English/Chinese/emoji) and premultiplied
+  semi-transparent image upload/draw verified; stale ResourceId rejected.
+- scene layer 4: click toggles reactive color/label/focus, layout reuse on
+  unchanged frames and wheel scroll (recomputed=0/reused=total), clip/offset
+  snapshot validity, spatial row culling, focus + keyboard activation, keyed
+  node removal blurring focus, animation monotonic sampling and idle
+  `request_frame=false`, DPI scale/image snapshot.
+- scheduling layer 5: codec roundtrip/truncation/malformed errors; TaskQueue
+  owned-byte roundtrip with checksum, latest-frame sequence enforcement, pending
+  cancel, idempotent shutdown/release; controlled device rebuild rejects stale
+  ResourceId and renders/presents again.
+- stats layer 6: RenderStats aggregation + frame series metrics JSON without
+  derived FPS; end-to-end hidden runtime render/click/scroll/rebuild/resize/
+  close flow; explicit WARP runtime path.
+
+Module status: all 14 renamed module test suites still pass; total native tests
+now 242, passed 242, failed 0 (`moon test --target native`).

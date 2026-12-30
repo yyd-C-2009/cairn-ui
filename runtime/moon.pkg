@@ -1,0 +1,20 @@
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/win32_window" @win32_window,
+  "yyd-C-2009/cairn-ui/modules/dxgi_device" @dxgi_device,
+  "yyd-C-2009/cairn-ui/modules/d2d_renderer" @d2d_renderer,
+  "yyd-C-2009/cairn-ui/modules/directwrite" @directwrite,
+  "yyd-C-2009/cairn-ui/modules/texture_pool" @texture_pool,
+  "yyd-C-2009/cairn-ui/modules/task_queue" @task_queue,
+  "yyd-C-2009/cairn-ui/modules/reactive" @reactive,
+  "yyd-C-2009/cairn-ui/modules/layout" @layout,
+  "yyd-C-2009/cairn-ui/modules/widget_tree" @widget_tree,
+  "yyd-C-2009/cairn-ui/modules/input" @input,
+  "yyd-C-2009/cairn-ui/modules/display_list" @display_list,
+  "yyd-C-2009/cairn-ui/modules/animation" @animation,
+  "yyd-C-2009/cairn-ui/modules/spatial_index" @spatial_index,
+  "yyd-C-2009/cairn-ui/modules/frame_stats" @frame_stats,
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "native"
