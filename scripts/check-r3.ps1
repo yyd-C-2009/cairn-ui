@@ -76,8 +76,11 @@ foreach ($id in $selected) {
     $args = @('test', '--target', 'native')
     if ($mode -eq 'release') { $args += '--release' }
     $args += $path
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     $output = & moon @args 2>&1
     $code = $LASTEXITCODE
+    $ErrorActionPreference = $previousPreference
     $text = ($output | Out-String)
     if ($code -ne 0) {
       Write-Host $text
