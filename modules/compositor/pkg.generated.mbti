@@ -1,0 +1,58 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/compositor"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub fn plan_scroll(Layer, Double, Double, Double, Double, Double, Double, MockTexturePool, Int32) -> CompositorPlan
+
+pub fn render_full(Array[Layer], Int32, Int32, Double, Double, UInt32) -> Array[UInt32]
+
+pub fn render_incremental(Array[UInt32], Double, Double, Array[Layer], CompositorPlan, Int32, Int32, Double, Double, UInt32) -> Array[UInt32]
+
+// Errors
+
+// Types and methods
+pub(all) struct CompositorPlan {
+  reuse : Bool
+  full_redraw : Bool
+  redraw_area : Double
+  retained_pixels : Int32
+  strips : Array[@contracts.Rect]
+  reason : String
+}
+
+pub(all) struct Layer {
+  id : Int32
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  color : UInt32
+  alpha : Double
+  scale : Double
+  generation : Int32
+  children : Array[Int32]
+}
+
+pub struct MockTexturePool {
+  // private fields
+}
+pub fn MockTexturePool::device_lost(Self) -> Int32
+pub fn MockTexturePool::ensure(Self, Int32, Int32) -> Bool
+pub fn MockTexturePool::new(Int32, Int32) -> Result[Self, String]
+pub fn MockTexturePool::stats(Self) -> PoolStats
+
+pub(all) struct PoolStats {
+  live : Int32
+  allocations : Int32
+  evictions : Int32
+  hits : Int32
+  generation : Int32
+}
+
+// Type aliases
+
+// Traits
