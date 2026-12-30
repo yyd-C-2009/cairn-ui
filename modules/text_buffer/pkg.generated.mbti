@@ -1,0 +1,53 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/text_buffer"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) struct BufferSnapshot {
+  revision : Int64
+  text : String
+  utf16_len : Int32
+  line_count : Int32
+  root_depth : Int32
+}
+
+pub(all) struct EditStats {
+  node_visits : Int32
+  nodes_created : Int32
+  chars_copied : Int32
+  depth : Int32
+}
+
+pub struct TextBuffer {
+  // private fields
+}
+pub fn TextBuffer::can_redo(Self) -> Bool
+pub fn TextBuffer::can_undo(Self) -> Bool
+pub fn TextBuffer::last_edit_stats(Self) -> EditStats
+pub fn TextBuffer::leaf_count(Self) -> Int32
+pub fn TextBuffer::line_count(Self) -> Int32
+pub fn TextBuffer::line_end(Self, Int32) -> Int32?
+pub fn TextBuffer::line_of_offset(Self, Int32) -> Int32
+pub fn TextBuffer::line_start(Self, Int32) -> Int32?
+pub fn TextBuffer::line_text(Self, Int32) -> String?
+pub fn TextBuffer::new(String) -> Self
+pub fn TextBuffer::redo(Self) -> Result[@contracts.TextChange, @contracts.TextError]
+pub fn TextBuffer::replace(Self, Int32, Int32, String) -> Result[@contracts.TextChange, @contracts.TextError]
+pub fn TextBuffer::revision(Self) -> Int64
+pub fn TextBuffer::root_depth(Self) -> Int32
+pub fn TextBuffer::snapshot(Self) -> BufferSnapshot
+pub fn TextBuffer::text(Self) -> String
+pub fn TextBuffer::undo(Self) -> Result[@contracts.TextChange, @contracts.TextError]
+pub fn TextBuffer::utf16_len(Self) -> Int32
+pub impl @contracts.TextStore for TextBuffer
+
+// Type aliases
+
+// Traits
