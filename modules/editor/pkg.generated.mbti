@@ -1,0 +1,57 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/editor"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Editor {
+  // private fields
+}
+pub fn Editor::anchor(Self) -> Int32
+pub fn Editor::candidate_rect(Self) -> @contracts.Rect?
+pub fn Editor::caret(Self) -> Int32
+pub fn Editor::cursor_rect(Self) -> @contracts.Rect
+pub fn Editor::handle_event(Self, EditorEvent, Int64) -> EditorOutcome
+pub fn Editor::history_tokens(Self) -> Int32
+pub fn Editor::is_composing(Self) -> Bool
+pub fn Editor::new(&@contracts.TextStore, &@contracts.Clipboard, &@contracts.Measure, Double, Double) -> Result[Self, String]
+pub fn Editor::preedit(Self) -> String
+pub fn Editor::preedit_cursor(Self) -> Int32
+pub fn Editor::scroll_offset(Self) -> Double
+pub fn Editor::selection(Self) -> @contracts.TextRange
+pub fn Editor::selection_text(Self) -> String
+pub fn Editor::set_viewport_height(Self, Double) -> Result[Unit, String]
+pub fn Editor::text(Self) -> String
+
+pub(all) enum EditorEvent {
+  Key(Int32, KeyMods)
+  TextInput(String)
+  Ime(@contracts.ImeEvent)
+  PointerDown(Double, Double)
+  Focus(Bool)
+  Blur
+}
+
+pub(all) struct EditorOutcome {
+  changed : Bool
+  error : String?
+}
+
+pub(all) struct KeyMods {
+  ctrl : Bool
+  shift : Bool
+  alt : Bool
+}
+pub fn KeyMods::ctrl() -> Self
+pub fn KeyMods::none() -> Self
+pub fn KeyMods::shift() -> Self
+
+// Type aliases
+
+// Traits
