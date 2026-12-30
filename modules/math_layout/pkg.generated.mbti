@@ -1,0 +1,34 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/math_layout"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub const MATH_MAX_DEPTH : Int32 = 32
+
+pub fn layout_math(MathExpr, Double, Double, &@contracts.Measure) -> Result[MathBox, String]
+
+// Errors
+
+// Types and methods
+pub(all) struct MathBox {
+  width : Double
+  height : Double
+  baseline : Double
+  commands : Array[@contracts.DrawOp]
+}
+
+pub(all) enum MathExpr {
+  Empty
+  Glyph(String)
+  Row(Array[MathExpr])
+  Fraction(MathExpr, MathExpr)
+  Sup(MathExpr, MathExpr)
+  Sub(MathExpr, MathExpr)
+}
+
+// Type aliases
+
+// Traits
