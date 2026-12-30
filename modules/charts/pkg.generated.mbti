@@ -1,0 +1,59 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/charts"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub fn compute_ticks(ChartTransform, Bool, Int32, &@contracts.Measure, Double) -> Array[Tick]
+
+pub fn domain_from_points(Array[ChartPoint]) -> ChartDomain?
+
+pub fn map_points(ChartTransform, Array[ChartPoint]) -> Array[(Int32, Double, Double)]
+
+// Errors
+
+// Types and methods
+pub(all) struct ChartDomain {
+  xmin : Double
+  xmax : Double
+  ymin : Double
+  ymax : Double
+}
+
+pub(all) struct ChartPoint {
+  x : Double
+  y : Double
+}
+
+pub(all) struct ChartTransform {
+  domain : ChartDomain
+  viewport : ChartViewport
+}
+pub fn ChartTransform::inverse_x(Self, Double) -> Double
+pub fn ChartTransform::inverse_y(Self, Double) -> Double
+pub fn ChartTransform::map_point(Self, ChartPoint) -> (Double, Double)?
+pub fn ChartTransform::map_x(Self, Double) -> Double
+pub fn ChartTransform::map_y(Self, Double) -> Double
+pub fn ChartTransform::new(ChartDomain, ChartViewport) -> Result[Self, String]
+pub fn ChartTransform::pan_pixels(Self, Double, Double) -> Result[Self, String]
+pub fn ChartTransform::zoom_at(Self, Double, Double, Double) -> Result[Self, String]
+
+pub(all) struct ChartViewport {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+
+pub(all) struct Tick {
+  value : Double
+  pixel : Double
+  label : String
+  label_visible : Bool
+}
+
+// Type aliases
+
+// Traits

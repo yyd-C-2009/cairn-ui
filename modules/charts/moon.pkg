@@ -1,0 +1,5 @@
+// C08 charts package imports.
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/mocks" @mocks,
+}
