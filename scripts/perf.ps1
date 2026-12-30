@@ -45,7 +45,7 @@ for ($i = 1; $i -le $rounds; $i++) {
   }
   Write-Host "PERF ROUND $i exit=$($result.ExitCode)"
   foreach ($line in ($result.Output -split "`r?`n")) {
-    if ($line.StartsWith('PERF ') -or $line.StartsWith('PERF_IDLE ') -or $line.StartsWith('PERF_METRICS_JSON ')) {
+    if ($line.StartsWith('PERF ') -or $line.StartsWith('PERF_IDLE ') -or $line.StartsWith('PERF_METRICS_JSON ') -or $line.StartsWith('PERF_FINAL_QUEUE ') -or $line.StartsWith('PERF_METRICS_JSON_FINAL ')) {
       Write-Host $line
     }
   }
