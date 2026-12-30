@@ -1,11 +1,82 @@
 // Generated file, DON'T EDIT IT
 package "yyd-C-2009/cairn-ui/modules/b02"
 
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
 // Values
 
 // Errors
 
 // Types and methods
+pub struct LayoutEngine {
+  // private fields
+}
+pub fn LayoutEngine::add_child(Self, @contracts.NodeId, @contracts.NodeId) -> Result[Unit, String]
+pub fn LayoutEngine::add_column(Self) -> @contracts.NodeId
+pub fn LayoutEngine::add_leaf(Self, Double, Double) -> @contracts.NodeId
+pub fn LayoutEngine::add_node(Self, NodeStyle) -> @contracts.NodeId
+pub fn LayoutEngine::add_row(Self) -> @contracts.NodeId
+pub fn LayoutEngine::child_ids(Self, @contracts.NodeId) -> Array[@contracts.NodeId]
+pub fn LayoutEngine::clear_children(Self, @contracts.NodeId) -> Result[Unit, String]
+pub fn LayoutEngine::compute(Self, @contracts.NodeId, @contracts.Constraints) -> Result[LayoutOutput, String]
+pub fn LayoutEngine::contains(Self, @contracts.NodeId) -> Bool
+pub fn LayoutEngine::get_style(Self, @contracts.NodeId) -> NodeStyle?
+pub fn LayoutEngine::invalidate(Self, @contracts.NodeId) -> Result[Unit, String]
+pub fn LayoutEngine::invalidate_all(Self) -> Unit
+pub fn LayoutEngine::last_bounds_of(Self, @contracts.NodeId) -> @contracts.Rect?
+pub fn LayoutEngine::last_stats(Self) -> LayoutStats
+pub fn LayoutEngine::new() -> Self
+pub fn LayoutEngine::node_count(Self) -> Int32
+pub fn LayoutEngine::remove_child(Self, @contracts.NodeId, @contracts.NodeId) -> Result[Unit, String]
+pub fn LayoutEngine::set_children(Self, @contracts.NodeId, Array[@contracts.NodeId]) -> Result[Unit, String]
+pub fn LayoutEngine::set_style(Self, @contracts.NodeId, NodeStyle) -> Result[Unit, String]
+pub impl @contracts.Layout for LayoutEngine
+
+pub(all) enum LayoutKind {
+  Leaf
+  Row
+  Column
+}
+
+pub(all) struct LayoutOutput {
+  root : @contracts.NodeId
+  bounds : Array[@contracts.LayoutResult]
+  stats : LayoutStats
+}
+pub fn LayoutOutput::find(Self, @contracts.NodeId) -> @contracts.LayoutResult?
+
+pub(all) struct LayoutStats {
+  recomputed_nodes : Int32
+  reused_nodes : Int32
+  total_nodes : Int32
+  cache_hits : Int32
+}
+
+pub(all) struct NodeStyle {
+  kind : LayoutKind
+  pref_w : Double?
+  pref_h : Double?
+  gap : Double
+  pad_left : Double
+  pad_top : Double
+  pad_right : Double
+  pad_bottom : Double
+  grow : Double
+  shrink : Double
+  stretch : Bool
+}
+pub fn NodeStyle::column() -> Self
+pub fn NodeStyle::leaf(Double, Double) -> Self
+pub fn NodeStyle::new(LayoutKind) -> Self
+pub fn NodeStyle::row() -> Self
+pub fn NodeStyle::with_gap(Self, Double) -> Self
+pub fn NodeStyle::with_grow(Self, Double) -> Self
+pub fn NodeStyle::with_padding(Self, Double, Double, Double, Double) -> Self
+pub fn NodeStyle::with_pref(Self, Double?, Double?) -> Self
+pub fn NodeStyle::with_shrink(Self, Double) -> Self
+pub fn NodeStyle::with_stretch(Self, Bool) -> Self
 
 // Type aliases
 
