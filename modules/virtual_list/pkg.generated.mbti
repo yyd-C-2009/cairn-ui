@@ -1,0 +1,58 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/virtual_list"
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) struct ReusePlan {
+  first : Int32
+  last_exclusive : Int32
+  reuse_keys : Array[Int64]
+  create_keys : Array[Int64]
+  release_keys : Array[Int64]
+  top_spacer : Double
+  bottom_spacer : Double
+}
+
+pub struct VirtualList {
+  // private fields
+}
+pub fn VirtualList::anchored_offset(Self, Int64, Double) -> Result[Double, String]
+pub fn VirtualList::append(Self, Int64, Double?) -> Result[Int32, String]
+pub fn VirtualList::count(Self) -> Int32
+pub fn VirtualList::estimated_height(Self) -> Double
+pub fn VirtualList::height_of(Self, Int32) -> Double?
+pub fn VirtualList::index_of_key(Self, Int64) -> Int32?
+pub fn VirtualList::insert(Self, Int32, Int64, Double?) -> Result[Unit, String]
+pub fn VirtualList::key_at(Self, Int32) -> Int64?
+pub fn VirtualList::new(Double, Int32, Double) -> Result[Self, String]
+pub fn VirtualList::offset_of_key(Self, Int64, Bool) -> Result[Double, String]
+pub fn VirtualList::prefix_height(Self, Int32) -> Double
+pub fn VirtualList::prefix_query_count(Self) -> Int32
+pub fn VirtualList::remove(Self, Int32) -> Result[Int64, String]
+pub fn VirtualList::remove_key(Self, Int64) -> Result[Int64, String]
+pub fn VirtualList::reset_prefix_counter(Self) -> Unit
+pub fn VirtualList::reuse_plan(Self, Array[Int64], Double, Double) -> Result[ReusePlan, String]
+pub fn VirtualList::scroll_to_end(Self) -> Double
+pub fn VirtualList::set_count(Self, Int32) -> Unit
+pub fn VirtualList::set_height(Self, Int32, Double) -> Result[Unit, String]
+pub fn VirtualList::set_viewport_extent(Self, Double) -> Result[Unit, String]
+pub fn VirtualList::total_height(Self) -> Double
+pub fn VirtualList::viewport_extent(Self) -> Double
+pub fn VirtualList::visible_range(Self, Double, Double) -> Result[VisibleRange, String]
+
+pub(all) struct VisibleRange {
+  first : Int32
+  last_exclusive : Int32
+  top_spacer : Double
+  bottom_spacer : Double
+  total_height : Double
+  node_budget : Int32
+  prefix_queries : Int32
+}
+
+// Type aliases
+
+// Traits
