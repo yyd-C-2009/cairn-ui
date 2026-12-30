@@ -1,0 +1,63 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/tracing"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn encode_trace_event(Int64, String, TraceClock, Int64, Int64) -> Bytes
+
+// Errors
+
+// Types and methods
+pub(all) struct FrameTiming {
+  frame_seq : Int64
+  phases : Array[PhaseTiming]
+  pending_queries : Int32
+  anomalies : Array[String]
+}
+
+pub(all) struct PhaseTiming {
+  frame_seq : Int64
+  name : String
+  clock : TraceClock
+  start : Int64
+  end : Int64
+  duration : Int64
+  valid : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TraceClock {
+  Cpu
+  Gpu
+}
+
+pub struct TraceQuery {
+  id : Int32
+  frame_seq : Int64
+  name : String
+  begin_ns : Int64
+  mut end_ns : Int64?
+  mut state : Int32
+}
+
+pub struct Tracer {
+  // private fields
+}
+pub fn Tracer::anomalies(Self) -> Array[String]
+pub fn Tracer::begin_frame(Self, Int64) -> Result[Unit, String]
+pub fn Tracer::begin_gpu_query(Self, Int64, String, Int64) -> Result[Int32, String]
+pub fn Tracer::close(Self) -> Unit
+pub fn Tracer::device_lost(Self) -> Int32
+pub fn Tracer::dropped_queries(Self) -> Int32
+pub fn Tracer::frame_timing(Self, Int64) -> FrameTiming
+pub fn Tracer::is_closed(Self) -> Bool
+pub fn Tracer::new() -> Self
+pub fn Tracer::record_cpu_phase(Self, Int64, String, Int64, Int64) -> Result[Unit, String]
+pub fn Tracer::resolve_gpu_query(Self, Int32, Int64) -> Result[Unit, String]
+
+// Type aliases
+
+// Traits
