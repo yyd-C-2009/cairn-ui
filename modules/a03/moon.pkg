@@ -1,7 +1,0 @@
-import {
-  "yyd-C-2009/cairn-ui/contracts" @c,
-}
-
-options(
-  "native-stub": [ "a03_stub.cpp" ],
-)

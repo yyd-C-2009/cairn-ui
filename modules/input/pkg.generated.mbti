@@ -1,0 +1,113 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/input"
+
+import {
+  "moonbitlang/core/debug",
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub fn kind_eq(@contracts.EventKind, @contracts.EventKind) -> Bool
+
+pub fn kind_name(@contracts.EventKind) -> String
+
+pub fn rect_hit(@contracts.Rect, Double, Double) -> Bool
+
+pub fn wheel_ticks(Double) -> Double
+
+// Errors
+
+// Types and methods
+pub(all) struct Delivered {
+  node : Int32
+  phase : Phase
+  kind : @contracts.EventKind
+}
+
+pub(all) struct DispatchReport {
+  target : Int32
+  delivered : Array[Delivered]
+  stopped : Bool
+  stopped_at : Int32
+}
+pub fn DispatchReport::nodes(Self) -> Array[Int32]
+
+pub struct Dispatcher {
+  // private fields
+}
+pub fn Dispatcher::add_node(Self, Int32, @contracts.Rect, parent? : Int32, z? : Int32) -> Bool
+pub fn Dispatcher::capture_path(Self, Int32) -> Array[Int32]
+pub fn Dispatcher::capture_pointer(Self, Int32, Int32) -> Bool
+pub fn Dispatcher::captured_node(Self, Int32) -> Int32
+pub fn Dispatcher::children_of(Self, Int32) -> Array[Int32]
+pub fn Dispatcher::clear(Self) -> Unit
+pub fn Dispatcher::clear_focus(Self, time_us? : Int64) -> FocusChange
+pub fn Dispatcher::dispatch(Self, @contracts.InputEvent) -> DispatchReport
+pub fn Dispatcher::dispatch_pointer(Self, Int32, @contracts.InputEvent) -> DispatchReport
+pub fn Dispatcher::dispatch_to(Self, Int32, @contracts.InputEvent) -> DispatchReport
+pub fn Dispatcher::focused(Self) -> Int32
+pub fn Dispatcher::focused_id(Self) -> @contracts.NodeId
+pub fn Dispatcher::has_node(Self, Int32) -> Bool
+pub fn Dispatcher::hit_test(Self, Double, Double) -> Int32
+pub fn Dispatcher::hit_test_node(Self, Double, Double) -> @contracts.NodeId
+pub fn Dispatcher::listener_count(Self, Int32) -> Int32
+pub fn Dispatcher::new() -> Self
+pub fn Dispatcher::node_count(Self) -> Int32
+pub fn Dispatcher::off(Self, Int32) -> Bool
+pub fn Dispatcher::on(Self, Int32, (RoutedEvent) -> Unit) -> Bool
+pub fn Dispatcher::parent_of(Self, Int32) -> Int32?
+pub fn Dispatcher::path_to_root(Self, Int32) -> Array[Int32]
+pub fn Dispatcher::rect_of(Self, Int32) -> @contracts.Rect?
+pub fn Dispatcher::release_pointer(Self, Int32) -> Bool
+pub fn Dispatcher::remove_node(Self, Int32, time_us? : Int64) -> RemovalReport
+pub fn Dispatcher::set_focus(Self, Int32, time_us? : Int64) -> FocusChange?
+pub fn Dispatcher::set_parent(Self, Int32, Int32) -> Bool
+pub fn Dispatcher::set_rect(Self, Int32, @contracts.Rect) -> Bool
+pub fn Dispatcher::set_z(Self, Int32, Int32) -> Bool
+pub fn Dispatcher::z_of(Self, Int32) -> Int32?
+
+pub(all) struct FocusChange {
+  focused : Int32
+  blur_target : Int32
+  focus_target : Int32
+  deliveries : Array[Delivered]
+}
+
+pub struct NodeEntry {
+  // private fields
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Phase {
+  Capture
+  Target
+  Bubble
+}
+
+pub(all) struct RemovalReport {
+  removed : Array[Int32]
+  blurred : Int32
+  released_captures : Array[Int32]
+  deliveries : Array[Delivered]
+}
+
+pub struct RoutedEvent {
+  // private fields
+}
+pub fn RoutedEvent::code(Self) -> Int32
+pub fn RoutedEvent::delta(Self) -> Double
+pub fn RoutedEvent::kind(Self) -> @contracts.EventKind
+pub fn RoutedEvent::node(Self) -> Int32
+pub fn RoutedEvent::phase(Self) -> Phase
+pub fn RoutedEvent::propagation_stopped(Self) -> Bool
+pub fn RoutedEvent::stop_immediate_propagation(Self) -> Unit
+pub fn RoutedEvent::stop_propagation(Self) -> Unit
+pub fn RoutedEvent::target(Self) -> Int32
+pub fn RoutedEvent::target_id(Self) -> @contracts.NodeId
+pub fn RoutedEvent::time_us(Self) -> Int64
+pub fn RoutedEvent::x(Self) -> Double
+pub fn RoutedEvent::y(Self) -> Double
+
+// Type aliases
+
+// Traits

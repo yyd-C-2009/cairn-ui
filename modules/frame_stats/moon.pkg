@@ -1,0 +1,5 @@
+// Frame stats package imports.
+
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+}

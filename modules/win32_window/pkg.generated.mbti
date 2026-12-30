@@ -1,0 +1,189 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/win32_window"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub const DEFAULT_DPI : Int32 = 96
+
+pub const ERROR_NOT_IMPLEMENTED : Int32 = 120
+
+pub const WHEEL_UNITS_PER_NOTCH : Int32 = 120
+
+pub fn create_hidden_window(String, Double, Double) -> Result[Win32Window, WindowError]
+
+pub fn create_visible_window(String, Double, Double) -> Result[Win32Window, WindowError]
+
+pub fn dip_to_px(Double, Int32) -> Int32
+
+pub fn event_kind_of_raw(RawEventKind) -> @contracts.EventKind
+
+pub fn init_dpi_awareness() -> Result[Unit, WindowError]
+
+pub fn input_event_from_raw(RawEvent, Int32) -> @contracts.InputEvent
+
+pub fn normalize_dpi(Int32) -> Int32
+
+pub fn px_to_dip(Int32, Int32) -> Double
+
+pub fn scale_for_dpi(Int32) -> Double
+
+pub fn wheel_delta_notches(Int32) -> Double
+
+// Errors
+
+// Types and methods
+pub(all) enum ErrorStage {
+  None
+  Allocate
+  RegisterClass
+  DecodeTitle
+  CreateWindow
+  DpiAwareness
+  DestroyWindow
+  Invalidate
+  InvalidHandle
+  Pump
+  WaitMessage
+  Resize
+  RequestClose
+  Unknown
+}
+pub fn ErrorStage::from_code(Int32) -> Self
+pub fn ErrorStage::to_code(Self) -> Int32
+
+pub struct EventQueue {
+  mut buf : Array[@contracts.InputEvent]
+  mut head : Int32
+  mut len : Int32
+  capacity : Int32
+  mut dropped : Int32
+}
+pub fn EventQueue::capacity(Self) -> Int32
+pub fn EventQueue::clear(Self) -> Unit
+pub fn EventQueue::dropped(Self) -> Int32
+pub fn EventQueue::is_empty(Self) -> Bool
+pub fn EventQueue::len(Self) -> Int32
+pub fn EventQueue::new(Int32) -> Self
+pub fn EventQueue::pop(Self) -> @contracts.InputEvent?
+pub fn EventQueue::push(Self, @contracts.InputEvent) -> Bool
+
+pub(all) struct RawEvent {
+  kind : RawEventKind
+  code : Int32
+  x_px : Int32
+  y_px : Int32
+  delta_raw : Int32
+  dpi : Int32
+  time_us : Int64
+}
+
+pub(all) enum RawEventKind {
+  Move
+  Down
+  Up
+  Wheel
+  KeyDown
+  KeyUp
+  Focus
+  Blur
+}
+pub fn RawEventKind::from_code(Int32) -> Self?
+pub fn RawEventKind::to_code(Self) -> Int32
+
+pub struct Win32Window {
+  mut handle : UInt64
+  model : WindowModel
+}
+pub fn Win32Window::close(Self) -> Unit
+pub fn Win32Window::dpi(Self) -> Int32
+pub fn Win32Window::dropped_events(Self) -> Int32
+pub fn Win32Window::height_dip(Self) -> Double
+pub fn Win32Window::height_px(Self) -> Int32
+pub fn Win32Window::hwnd(Self) -> UInt64
+pub fn Win32Window::invalidate_region(Self, @contracts.DamageRegion) -> Unit
+pub fn Win32Window::is_open(Self) -> Bool
+pub fn Win32Window::pending_damage_count(Self) -> Int32
+pub fn Win32Window::poll_event(Self) -> @contracts.InputEvent?
+pub fn Win32Window::pump(Self) -> Int32
+pub fn Win32Window::queue_is_empty(Self) -> Bool
+pub fn Win32Window::queue_len(Self) -> Int32
+pub fn Win32Window::request_close(Self) -> Unit
+pub fn Win32Window::resize(Self, Double, Double) -> Result[Unit, WindowError]
+pub fn Win32Window::scale(Self) -> Double
+pub fn Win32Window::should_close(Self) -> Bool
+pub fn Win32Window::size_dip(Self) -> (Double, Double)
+pub fn Win32Window::size_px(Self) -> (Int32, Int32)
+pub fn Win32Window::take_damage(Self) -> @contracts.DamageRegion
+pub fn Win32Window::wait_for_message(Self) -> Unit
+pub fn Win32Window::width_dip(Self) -> Double
+pub fn Win32Window::width_px(Self) -> Int32
+pub impl @contracts.Window for Win32Window
+
+pub(all) struct WindowError {
+  stage : ErrorStage
+  code : Int32
+}
+pub fn WindowError::message(Self) -> String
+pub fn WindowError::new(ErrorStage, Int32) -> Self
+
+pub struct WindowModel {
+  state : WindowState
+  queue : EventQueue
+  mut damage : Array[@contracts.Rect]
+}
+pub fn WindowModel::apply_dpi_change(Self, Int32, Int32, Int32) -> Unit
+pub fn WindowModel::apply_resize(Self, Int32, Int32) -> Unit
+pub fn WindowModel::clear_damage(Self) -> Unit
+pub fn WindowModel::clear_queue(Self) -> Unit
+pub fn WindowModel::dpi(Self) -> Int32
+pub fn WindowModel::dropped_events(Self) -> Int32
+pub fn WindowModel::enqueue(Self, @contracts.InputEvent) -> Bool
+pub fn WindowModel::enqueue_raw(Self, RawEvent) -> Bool
+pub fn WindowModel::height_dip(Self) -> Double
+pub fn WindowModel::height_px(Self) -> Int32
+pub fn WindowModel::invalidate_region(Self, @contracts.DamageRegion) -> Unit
+pub fn WindowModel::is_destroyed(Self) -> Bool
+pub fn WindowModel::mark_destroyed(Self) -> Unit
+pub fn WindowModel::new(Int32, Int32, Int32) -> Self
+pub fn WindowModel::new_with_capacity(Int32, Int32, Int32, Int32) -> Self
+pub fn WindowModel::pending_damage_count(Self) -> Int32
+pub fn WindowModel::pop_event(Self) -> @contracts.InputEvent?
+pub fn WindowModel::queue_is_empty(Self) -> Bool
+pub fn WindowModel::queue_len(Self) -> Int32
+pub fn WindowModel::request_close(Self) -> Unit
+pub fn WindowModel::scale(Self) -> Double
+pub fn WindowModel::set_dpi(Self, Int32) -> Unit
+pub fn WindowModel::should_close(Self) -> Bool
+pub fn WindowModel::take_damage(Self) -> @contracts.DamageRegion
+pub fn WindowModel::width_dip(Self) -> Double
+pub fn WindowModel::width_px(Self) -> Int32
+pub impl @contracts.Window for WindowModel
+
+pub struct WindowState {
+  mut dpi : Int32
+  mut width_px : Int32
+  mut height_px : Int32
+  mut close_requested : Bool
+  mut destroyed : Bool
+}
+pub fn WindowState::apply_dpi_change(Self, Int32, Int32, Int32) -> Unit
+pub fn WindowState::apply_resize(Self, Int32, Int32) -> Unit
+pub fn WindowState::dpi(Self) -> Int32
+pub fn WindowState::height_dip(Self) -> Double
+pub fn WindowState::height_px(Self) -> Int32
+pub fn WindowState::is_destroyed(Self) -> Bool
+pub fn WindowState::mark_destroyed(Self) -> Unit
+pub fn WindowState::new(Int32, Int32, Int32) -> Self
+pub fn WindowState::request_close(Self) -> Unit
+pub fn WindowState::scale(Self) -> Double
+pub fn WindowState::set_dpi(Self, Int32) -> Unit
+pub fn WindowState::should_close(Self) -> Bool
+pub fn WindowState::width_dip(Self) -> Double
+pub fn WindowState::width_px(Self) -> Int32
+
+// Type aliases
+
+// Traits

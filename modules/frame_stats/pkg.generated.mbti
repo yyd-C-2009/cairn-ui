@@ -1,0 +1,121 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/frame_stats"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub fn format_percent_fixed2(Int32, Int32) -> String
+
+pub fn format_ratio_fixed6(Int32, Int32) -> String
+
+pub fn json_escape(String) -> String
+
+pub fn nearest_rank_index(Int32, Int32) -> Int32?
+
+pub fn quantile_nearest_rank(Array[Int64], Int32) -> Int64?
+
+pub fn quantile_nearest_rank_sorted(Array[Int64], Int32) -> Int64?
+
+pub fn render_stats_summary_json(RenderStatsSummary) -> String
+
+pub fn summarize_render_stats(Array[@contracts.RenderStats], PerfBudget) -> RenderStatsSummary
+
+// Errors
+
+// Types and methods
+pub(all) struct FrameGap {
+  after_seq : Int64
+  next_seq : Int64
+  missing_count : Int64
+  span_us : Int64
+}
+
+pub(all) struct FrameIntervalStats {
+  count : Int32
+  min_us : Int64
+  max_us : Int64
+  sum_us : Int64
+  p50_us : Int64
+  p95_us : Int64
+  p99_us : Int64
+}
+
+pub(all) struct FrameSeriesSummary {
+  frame_count : Int32
+  first_seq : Int64?
+  last_seq : Int64?
+  out_of_order_arrivals : Int32
+  missing_frame_count : Int64
+  gaps : Array[FrameGap]
+  non_monotonic_count : Int32
+  intervals : FrameIntervalStats?
+}
+pub fn FrameSeriesSummary::to_json(Self) -> String
+
+pub(all) struct FrameTimeSample {
+  seq : Int64
+  time_us : Int64
+}
+
+type FrameTimeSeries
+pub fn FrameTimeSeries::analyze(Self) -> FrameSeriesSummary
+pub fn FrameTimeSeries::contains(Self, Int64) -> Bool
+pub fn FrameTimeSeries::frame_count(Self) -> Int32
+pub fn FrameTimeSeries::new() -> Self
+pub fn FrameTimeSeries::push(Self, Int64, Int64) -> Result[Unit, String]
+pub fn FrameTimeSeries::push_sample(Self, FrameTimeSample) -> Result[Unit, String]
+pub fn FrameTimeSeries::reset(Self) -> Unit
+pub fn FrameTimeSeries::sorted_samples(Self) -> Array[FrameTimeSample]
+pub fn FrameTimeSeries::time_of(Self, Int64) -> Int64?
+pub fn FrameTimeSeries::to_json(Self) -> String
+
+pub(all) struct PerfBudget {
+  layout_us : Int64
+  paint_us : Int64
+  present_us : Int64
+  work_us : Int64
+}
+pub fn PerfBudget::new(Int64, Int64, Int64, Int64) -> Self
+pub fn PerfBudget::uniform(Int64) -> Self
+
+pub(all) struct PhaseStats {
+  count : Int32
+  min_us : Int64
+  max_us : Int64
+  sum_us : Int64
+  p50_us : Int64
+  p95_us : Int64
+  p99_us : Int64
+  over_budget_count : Int32
+  over_budget_ratio : Double
+  over_budget_percent : Double
+}
+
+type RenderStatsAggregator
+pub fn RenderStatsAggregator::new(PerfBudget) -> Self
+pub fn RenderStatsAggregator::push(Self, @contracts.RenderStats) -> Unit
+pub fn RenderStatsAggregator::push_many(Self, Array[@contracts.RenderStats]) -> Unit
+pub fn RenderStatsAggregator::reset(Self) -> Unit
+pub fn RenderStatsAggregator::sample_count(Self) -> Int32
+pub fn RenderStatsAggregator::set_budget(Self, PerfBudget) -> Unit
+pub fn RenderStatsAggregator::set_label(Self, String) -> Unit
+pub fn RenderStatsAggregator::summarize(Self) -> RenderStatsSummary
+pub fn RenderStatsAggregator::with_uniform_budget(Int64) -> Self
+
+pub(all) struct RenderStatsSummary {
+  label : String
+  sample_count : Int32
+  budget : PerfBudget
+  layout : PhaseStats?
+  paint : PhaseStats?
+  present : PhaseStats?
+  work : PhaseStats?
+}
+pub fn RenderStatsSummary::is_empty(Self) -> Bool
+pub fn RenderStatsSummary::to_json(Self) -> String
+
+// Type aliases
+
+// Traits

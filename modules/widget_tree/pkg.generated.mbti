@@ -1,0 +1,69 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/widget_tree"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+
+// Errors
+pub suberror TreeError {
+  InvalidNodeId(@contracts.NodeId)
+  NodeNotFound(@contracts.NodeId)
+  NodeReleased(@contracts.NodeId)
+  DuplicateKey(String)
+  KeyNotFound(String)
+  NotAChild(@contracts.NodeId)
+  IndexOutOfBounds(Int32)
+  CannotReleaseRoot
+  IdExhausted
+}
+
+// Types and methods
+pub(all) struct ComponentTree {
+  // private fields
+}
+pub fn ComponentTree::child_by_key(Self, @contracts.NodeId, String) -> Result[@contracts.NodeId, TreeError]
+pub fn ComponentTree::child_keys(Self, @contracts.NodeId) -> Result[Array[String], TreeError]
+pub fn ComponentTree::children(Self, @contracts.NodeId) -> Result[Array[@contracts.NodeId], TreeError]
+pub fn ComponentTree::clear_all_dirty(Self) -> Int32
+pub fn ComponentTree::clear_dirty(Self, @contracts.NodeId) -> Result[Bool, TreeError]
+pub fn ComponentTree::clear_subtree_dirty(Self, @contracts.NodeId) -> Result[Int32, TreeError]
+pub fn ComponentTree::contains(Self, @contracts.NodeId) -> Bool
+pub fn ComponentTree::create_child(Self, @contracts.NodeId, String) -> Result[@contracts.NodeId, TreeError]
+pub fn ComponentTree::dirty_nodes(Self) -> Array[@contracts.NodeId]
+pub fn ComponentTree::has_dirty(Self) -> Bool
+pub fn ComponentTree::insert_child(Self, @contracts.NodeId, Int32, String) -> Result[@contracts.NodeId, TreeError]
+pub fn ComponentTree::is_dirty(Self, @contracts.NodeId) -> Result[Bool, TreeError]
+pub fn ComponentTree::is_released(Self, @contracts.NodeId) -> Bool
+pub fn ComponentTree::key_of(Self, @contracts.NodeId) -> Result[String?, TreeError]
+pub fn ComponentTree::mark_dirty(Self, @contracts.NodeId) -> Result[Int32, TreeError]
+pub fn ComponentTree::move_child(Self, @contracts.NodeId, Int32, Int32) -> Result[Unit, TreeError]
+pub fn ComponentTree::move_child_by_key(Self, @contracts.NodeId, String, Int32) -> Result[Unit, TreeError]
+pub fn ComponentTree::new() -> Self
+pub fn ComponentTree::parent_of(Self, @contracts.NodeId) -> Result[@contracts.NodeId, TreeError]
+pub fn ComponentTree::refresh(Self, @contracts.NodeId) -> Result[Int32, TreeError]
+pub fn ComponentTree::release(Self, @contracts.NodeId) -> Result[Int32, TreeError]
+pub fn ComponentTree::release_subtree(Self, @contracts.NodeId) -> Result[Int32, TreeError]
+pub fn ComponentTree::remove_child(Self, @contracts.NodeId, @contracts.NodeId) -> Result[Int32, TreeError]
+pub fn ComponentTree::remove_child_by_key(Self, @contracts.NodeId, String) -> Result[Int32, TreeError]
+pub fn ComponentTree::root_id(Self) -> @contracts.NodeId
+pub fn ComponentTree::set_children(Self, @contracts.NodeId, Array[String]) -> Result[Array[@contracts.NodeId], TreeError]
+pub fn ComponentTree::stats(Self) -> TreeStats
+
+pub(all) struct TreeStats {
+  live_nodes : Int32
+  dirty_nodes : Int32
+  created_total : Int32
+  released_total : Int32
+  dirty_mark_calls : Int32
+  dirty_new_marks : Int32
+  dirty_path_visits : Int32
+  dirty_clear_calls : Int32
+  dirty_cleared : Int32
+}
+
+// Type aliases
+
+// Traits

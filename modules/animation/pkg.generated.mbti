@@ -1,0 +1,132 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/animation"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn ease_in_cubic(Double) -> Double
+
+pub fn ease_in_out_cubic(Double) -> Double
+
+pub fn ease_in_out_quad(Double) -> Double
+
+pub fn ease_in_quad(Double) -> Double
+
+pub fn ease_linear(Double) -> Double
+
+pub fn ease_out_cubic(Double) -> Double
+
+pub fn ease_out_quad(Double) -> Double
+
+// Errors
+
+// Types and methods
+pub(all) enum Easing {
+  Linear
+  EaseIn
+  EaseOut
+  EaseInOut
+  CubicIn
+  CubicOut
+  CubicInOut
+  Custom((Double) -> Double)
+}
+pub fn Easing::eval(Self, Double) -> Double
+
+#derive(@debug.Debug)
+pub(all) struct FrameUpdate {
+  seq : Int64
+  now_us : Int64
+  samples : Array[TrackSample]
+  completed : Array[TrackId]
+  needs_more : Bool
+  callback_invocations : Int32
+}
+
+pub struct ManualClock {
+  mut current_us : Int64
+  mut rollback_attempts : Int32
+}
+pub fn ManualClock::advance(Self, Int64) -> Int64
+pub fn ManualClock::new(Int64) -> Self
+pub fn ManualClock::now(Self) -> Int64
+pub fn ManualClock::rollback_attempts(Self) -> Int32
+pub fn ManualClock::set(Self, Int64) -> Int64
+pub impl MicrosecondClock for ManualClock
+
+pub struct Timeline {
+  mut next_id : Int32
+  mut tracks : Array[Track]
+  mut frame_seq : Int64
+  mut last_time_us : Int64?
+  mut rollback_count : Int32
+  mut wake_request_count : Int32
+  mut completed_count : Int32
+  mut cancelled_count : Int32
+  mut live_callback_count : Int32
+  mut released_callback_count : Int32
+  mut callback_invocation_count : Int32
+}
+pub fn Timeline::add_track(Self, Int64, Int64, Double, Double, Easing, ((TrackId, Double) -> Unit)?) -> TrackId
+pub fn Timeline::add_track_now(Self, Int64, Int64, Int64, Double, Double, Easing, ((TrackId, Double) -> Unit)?) -> TrackId
+pub fn Timeline::add_track_with_callback(Self, Int64, Int64, Double, Double, Easing, (TrackId, Double) -> Unit) -> TrackId
+pub fn Timeline::callback_invocation_count(Self) -> Int32
+pub fn Timeline::cancel(Self, TrackId) -> Bool
+pub fn Timeline::cancel_all(Self) -> Int32
+pub fn Timeline::cancelled_count(Self) -> Int32
+pub fn Timeline::completed_count(Self) -> Int32
+pub fn Timeline::contains(Self, TrackId) -> Bool
+pub fn Timeline::frame_seq(Self) -> Int64
+pub fn Timeline::has_pending_work(Self) -> Bool
+pub fn Timeline::is_idle(Self) -> Bool
+pub fn Timeline::is_paused(Self, TrackId) -> Bool
+pub fn Timeline::live_callback_count(Self) -> Int32
+pub fn Timeline::new() -> Self
+pub fn Timeline::pause_all(Self, Int64) -> Int32
+pub fn Timeline::pause_track(Self, TrackId, Int64) -> Bool
+pub fn Timeline::pending_work_count(Self) -> Int32
+pub fn Timeline::released_callback_count(Self) -> Int32
+pub fn Timeline::request_frame(Self) -> Bool
+pub fn Timeline::resume_all(Self, Int64) -> Int32
+pub fn Timeline::resume_track(Self, TrackId, Int64) -> Bool
+pub fn Timeline::rollback_count(Self) -> Int32
+pub fn Timeline::sample(Self, Int64) -> FrameUpdate
+pub fn[T : MicrosecondClock] Timeline::sample_with_clock(Self, T) -> FrameUpdate
+pub fn Timeline::track_count(Self) -> Int32
+pub fn Timeline::track_progress(Self, TrackId) -> Double?
+pub fn Timeline::track_value(Self, TrackId) -> Double?
+pub fn Timeline::wake_request_count(Self) -> Int32
+
+type Track
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TrackId {
+  value : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TrackPhase {
+  Pending
+  Running
+  Paused
+  Completed
+  Cancelled
+}
+
+#derive(@debug.Debug)
+pub(all) struct TrackSample {
+  id : TrackId
+  phase : TrackPhase
+  progress : Double
+  value : Double
+  completed : Bool
+}
+
+// Type aliases
+
+// Traits
+pub(open) trait MicrosecondClock {
+  fn now_us(Self) -> Int64
+}

@@ -35,9 +35,61 @@ worktree changes separately.
 ## Phases
 
 - [x] Create integration worktree and audit sources
-- [ ] Merge locked commits
-- [ ] Baseline checks/build/tests and report review
-- [ ] Semantic rename and symbol cleanup
+- [x] Merge locked commits
+- [x] Baseline checks/build/tests and report review
+- [x] Semantic rename and symbol cleanup
 - [ ] Runtime wiring layers
 - [ ] Desktop example + smoke/perf validation
 - [ ] Final handoff record
+
+## Baseline after merging locked commits
+
+- `moon check --target native`: exit 0, 0 errors, 25 warnings (existing lint
+  warnings in widget tree/input/layout public opaque structs).
+- `moon build --target native`: exit 0 (a01 example artifact built).
+- `moon test --target native`: exit 0, `Total tests: 228, passed: 228, failed: 0.`
+- Per module original counts from reports: a01=11, a02=16, a03=15, a04=7,
+  a05=16, a06=10, b01=12, b02=18, b03=13, b04=44, b05=8, b06=15, b07=17,
+  b08=25.
+
+## Phase 2: naming cleanup
+
+Package directories renamed per R2.lock:
+
+| old | new |
+| --- | --- |
+| modules/a01 | modules/win32_window |
+| modules/a02 | modules/dxgi_device |
+| modules/a03 | modules/d2d_renderer |
+| modules/a04 | modules/directwrite |
+| modules/a05 | modules/texture_pool |
+| modules/a06 | modules/task_queue |
+| modules/b01 | modules/reactive |
+| modules/b02 | modules/layout |
+| modules/b03 | modules/widget_tree |
+| modules/b04 | modules/input |
+| modules/b05 | modules/display_list |
+| modules/b06 | modules/animation |
+| modules/b07 | modules/spatial_index |
+| modules/b08 | modules/frame_stats |
+
+Additional renames: `a03_stub.cpp` -> `renderer_stub.cpp`;
+`a04.mbt` -> `directwrite.mbt`; `a04_test.mbt` -> `directwrite_test.mbt`;
+`b05_test.mbt` -> `display_list_test.mbt`. `moon info --target native`
+regenerated all `pkg.generated.mbti` files (no hand edits).
+
+FFI prefixes: `cairn_a01_*` -> `cairn_window_*`, `a02_*` -> `cairn_dxgi_*`,
+`a03_*` -> `cairn_d2d_*`, `cairn_a04_*` -> `cairn_dwrite_*`,
+`a05_d3d11_*`/`a05_*` -> `cairn_texture_*`, `a06_*` -> `cairn_task_*`.
+C/C++ internal types/constants (`CairnA01*`, `A02*`, `A05*`, `a06_*`) renamed
+to semantic names in the same group as their extern declarations.
+
+Scan residual after cleanup:
+
+- `git grep -niE '(a0[1-6]|b0[1-8]|r1)'` on the documented globs reports only
+  8 lines in `modules/dxgi_device/d3d11_stub.cpp` containing the Windows SDK
+  COM interface `IDXGIAdapter1` (external ABI name, preserved deliberately).
+- `git ls-files modules` path scan reports no task-number paths.
+
+Re-verification after rename: `moon check` exit 0 (0 errors, 25 existing
+warnings), `moon build` exit 0, `moon test` exit 0 with 228/228 tests passed.

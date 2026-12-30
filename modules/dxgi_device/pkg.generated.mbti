@@ -1,0 +1,206 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/dxgi_device"
+
+// Values
+pub const DXGI_FORMAT_B8G8R8A8_UNORM : Int32 = 87
+
+pub const FEATURE_LEVEL_10_0 : Int32 = 0xA000
+
+pub const FEATURE_LEVEL_10_1 : Int32 = 0xA100
+
+pub const FEATURE_LEVEL_11_0 : Int32 = 0xB000
+
+pub const FEATURE_LEVEL_11_1 : Int32 = 0xB100
+
+pub const FEATURE_LEVEL_9_1 : Int32 = 0x9100
+
+pub const FEATURE_LEVEL_9_2 : Int32 = 0x9200
+
+pub const FEATURE_LEVEL_9_3 : Int32 = 0x9300
+
+pub const HRESULT_DXGI_ERROR_DEVICE_REMOVED : Int32 = -2005270523
+
+pub const HRESULT_DXGI_ERROR_DEVICE_RESET : Int32 = -2005270521
+
+pub const HRESULT_E_HANDLE : Int32 = -2147024890
+
+pub const HRESULT_E_INVALIDARG : Int32 = -2147024809
+
+pub const HRESULT_E_OUTOFMEMORY : Int32 = -2147024882
+
+pub const MAX_SWAPCHAIN_DIMENSION : Int32 = 16384
+
+pub const SWAP_EFFECT_FLIP_DISCARD : Int32 = 4
+
+pub const SWAP_EFFECT_FLIP_SEQUENTIAL : Int32 = 3
+
+pub fn create_device(DeviceOptions) -> Result[Device, GpuError]
+
+pub fn enumerate_adapters() -> Result[Array[AdapterInfo], GpuError]
+
+pub fn enumerate_hardware_adapters() -> Result[Array[AdapterInfo], GpuError]
+
+pub fn feature_level_name(Int32) -> String
+
+pub fn format_name(Int32) -> String
+
+pub fn hresult_is_failure(Int32) -> Bool
+
+pub fn swap_effect_name(Int32) -> String
+
+// Errors
+
+// Types and methods
+pub(all) struct AdapterInfo {
+  index : Int32
+  description : String
+  vendor_id : UInt32
+  device_id : UInt32
+  subsystem_id : UInt32
+  revision : UInt32
+  luid : Luid
+  dedicated_video_memory : UInt64
+  dedicated_system_memory : UInt64
+  shared_system_memory : UInt64
+  kind : AdapterKind
+  is_remote : Bool
+  feature_level : Int32
+  feature_level_name : String
+  probe_hresult : Int32
+  fallback_reasons : Array[FallbackReason]
+}
+pub fn AdapterInfo::is_hardware(Self) -> Bool
+
+pub(all) enum AdapterKind {
+  Hardware
+  Software
+}
+
+pub struct Device {
+  options : DeviceOptions
+  // private fields
+}
+pub fn Device::borrowed_device_ptr(Self) -> UInt64
+pub fn Device::borrowed_swapchain_ptr(Self) -> UInt64
+pub fn Device::device_status(Self) -> DeviceStatus
+pub fn Device::dispose(Self) -> Unit
+pub fn Device::fallback_reasons(Self) -> Array[FallbackReason]
+pub fn Device::feature_level(Self) -> Int32
+pub fn Device::feature_level_name(Self) -> String
+pub fn Device::height(Self) -> Int32
+pub fn Device::info(Self) -> DeviceInfo
+pub fn Device::is_disposed(Self) -> Bool
+pub fn Device::is_warp(Self) -> Bool
+pub fn Device::options(Self) -> DeviceOptions
+pub fn Device::present(Self, sync_interval? : Int32) -> Result[PresentOutcome, GpuError]
+pub fn Device::recover(Self) -> Result[RecoveryOutcome, GpuError]
+pub fn Device::resize(Self, Int32, Int32) -> Result[Unit, GpuError]
+pub fn Device::selected_adapter(Self) -> AdapterInfo
+pub fn Device::width(Self) -> Int32
+
+pub(all) struct DeviceInfo {
+  adapter : AdapterInfo
+  feature_level : Int32
+  feature_level_name : String
+  is_warp : Bool
+  width : Int32
+  height : Int32
+  format : Int32
+  format_name : String
+  swap_effect : Int32
+  swap_effect_name : String
+  buffer_count : Int32
+  owns_window : Bool
+  fallback_reasons : Array[FallbackReason]
+  recovery_count : Int32
+}
+pub fn DeviceInfo::adapter_luid(Self) -> Luid
+
+pub(all) struct DeviceOptions {
+  width : Int32
+  height : Int32
+  hwnd : UInt64
+  force_warp : Bool
+  allow_warp_fallback : Bool
+  preferred_luid : Luid?
+}
+pub fn DeviceOptions::new(Int32, Int32) -> Self
+pub fn DeviceOptions::warp(Int32, Int32) -> Self
+
+pub(all) enum DeviceStatus {
+  Ready
+  Lost(HResultStage)
+  Disposed
+}
+
+pub(all) enum FallbackReason {
+  ExplicitWarpRequested
+  NoHardwareAdapter
+  HardwareUnavailable
+  SoftwareAdapter
+  PreferredAdapterNotFound(Luid)
+  AdapterProbeFailed(HResultStage)
+  HardwareAttemptFailed(HResultStage)
+  FlipDiscardUnsupported(HResultStage)
+  FallbackToWarp
+  WarpAttemptFailed(HResultStage)
+  DeviceLost(HResultStage)
+}
+pub fn FallbackReason::to_string(Self) -> String
+
+pub(all) struct GpuError {
+  hresult : Int32
+  stage : GpuStage
+  detail : String
+  fallback_reasons : Array[FallbackReason]
+}
+pub fn GpuError::to_string(Self) -> String
+
+pub(all) enum GpuStage {
+  None
+  DxgiFactory
+  EnumerateAdapters
+  AdapterProbe
+  D3d11CreateDevice
+  GetDxgiDevice
+  GetAdapter
+  GetFactory2
+  WindowCreate
+  SwapChainCreate
+  SwapChainResize
+  Present
+  DeviceStatus
+  Allocate
+  InvalidArgument
+  DeviceDisposed
+}
+pub fn GpuStage::code(Self) -> Int32
+pub fn GpuStage::from_code(Int32) -> Self
+pub fn GpuStage::to_string(Self) -> String
+
+pub(all) struct HResultStage {
+  hresult : Int32
+  stage : GpuStage
+  detail : String
+}
+pub fn HResultStage::to_string(Self) -> String
+
+pub(all) struct Luid {
+  low : UInt32
+  high : Int32
+}
+pub fn Luid::to_string(Self) -> String
+
+pub(all) struct PresentOutcome {
+  hresult : Int32
+  occluded : Bool
+}
+
+pub(all) enum RecoveryOutcome {
+  NotNeeded
+  Recovered(DeviceInfo)
+}
+
+// Type aliases
+
+// Traits
