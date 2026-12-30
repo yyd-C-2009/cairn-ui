@@ -107,44 +107,48 @@ fn ds_lttb_segment(
   if n <= target || target >= n {
     return idxs.copy()
   }
-  if target <= 2 {
+  if target <= 1 {
+    return [idxs[0]]
+  }
+  if target == 2 {
     return [idxs[0], idxs[n - 1]]
   }
   let out : Array[Int32] = []
   out.push(idxs[0])
-  let bucket = (n - 2).to_double() / (target - 2).to_double()
-  let mut a_index = 0
+  let buckets = target - 2
+  let interior = n - 2
+  let mut anchor_pos = 0
   let mut i = 0
-  while i < target - 2 {
-    let range_start = ((i + 1).to_double() * bucket).to_int() + 1
-    let range_end = (((i + 2).to_double() * bucket).to_int() + 1).min(n - 1)
+  while i < buckets {
+    let start = 1 + (i * interior) / buckets
+    let end = 1 + ((i + 1) * interior) / buckets
     let mut avg_x = 0.0
     let mut avg_y = 0.0
-    let mut avg_n = 0
-    let mut j = range_start
-    let end_inc = if i == target - 3 { n - 1 } else { range_end }
-    while j < end_inc && j < n - 1 {
-      let p = samples[idxs[j]]
-      avg_x = avg_x + p.x
-      avg_y = avg_y + p.y
-      avg_n = avg_n + 1
-      j = j + 1
-    }
-    if avg_n == 0 {
-      avg_x = samples[idxs[n - 1]].x
-      avg_y = samples[idxs[n - 1]].y
+    if i + 1 < buckets {
+      let ns = 1 + ((i + 1) * interior) / buckets
+      let ne = 1 + ((i + 2) * interior) / buckets
+      let mut count = 0
+      let mut j = ns
+      while j < ne {
+        let p = samples[idxs[j]]
+        avg_x = avg_x + p.x
+        avg_y = avg_y + p.y
+        count = count + 1
+        j = j + 1
+      }
+      avg_x = avg_x / count.to_double()
+      avg_y = avg_y / count.to_double()
     } else {
-      avg_x = avg_x / avg_n.to_double()
-      avg_y = avg_y / avg_n.to_double()
+      let last_p = samples[idxs[n - 1]]
+      avg_x = last_p.x
+      avg_y = last_p.y
     }
     let avg_sample : Sample = { x: avg_x, y: avg_y }
-    let cur_start = ((i.to_double() * bucket).to_int() + 1).max(1)
-    let cur_end = (((i + 1).to_double() * bucket).to_int() + 1).min(n - 1)
-    let anchor = samples[idxs[a_index]]
-    let mut best = -1
-    let mut best_area = -1.0
-    let mut k = cur_start
-    while k < cur_end {
+    let anchor = samples[idxs[anchor_pos]]
+    let mut best = start
+    let mut best_area = ds_triangle_area(anchor, samples[idxs[start]], avg_sample)
+    let mut k = start + 1
+    while k < end {
       let area = ds_triangle_area(anchor, samples[idxs[k]], avg_sample)
       if area > best_area {
         best_area = area
@@ -152,14 +156,32 @@ fn ds_lttb_segment(
       }
       k = k + 1
     }
-    if best >= 0 {
-      out.push(idxs[best])
-      a_index = best
-    }
+    out.push(idxs[best])
+    anchor_pos = best
     i = i + 1
   }
   out.push(idxs[n - 1])
   out
+}
+
+///|
+fn ds_deviation_from_endpoint_line(
+  samples : Array[Sample],
+  idxs : Array[Int32],
+  pos : Int32,
+) -> Double {
+  let n = idxs.length()
+  let first_p = samples[idxs[0]]
+  let last_p = samples[idxs[n - 1]]
+  let p = samples[idxs[pos]]
+  let dx = last_p.x - first_p.x
+  let interp_y = if dx == 0.0 {
+    let t = pos.to_double() / (n - 1).to_double()
+    first_p.y + (last_p.y - first_p.y) * t
+  } else {
+    first_p.y + (last_p.y - first_p.y) * ((p.x - first_p.x) / dx)
+  }
+  (p.y - interp_y).abs()
 }
 
 ///|
@@ -172,18 +194,36 @@ fn ds_minmax_segment(
   if n <= target || target >= n {
     return idxs.copy()
   }
-  if target <= 2 {
+  if target <= 1 {
+    return [idxs[0]]
+  }
+  if target == 2 {
     return [idxs[0], idxs[n - 1]]
   }
   let out : Array[Int32] = []
   out.push(idxs[0])
-  let buckets = target - 2
-  let mut b = 0
+  let m = target - 2
   let interior = n - 2
+  let buckets = (m + 1) / 2
+  let mut b = 0
   while b < buckets {
     let start = 1 + (b * interior) / buckets
     let end = 1 + ((b + 1) * interior) / buckets
-    if end > start {
+    let odd_last = (m % 2 == 1) && (b == buckets - 1)
+    if odd_last {
+      let mut best = start
+      let mut best_dev = ds_deviation_from_endpoint_line(samples, idxs, start)
+      let mut k = start + 1
+      while k < end {
+        let dev = ds_deviation_from_endpoint_line(samples, idxs, k)
+        if dev > best_dev {
+          best_dev = dev
+          best = k
+        }
+        k = k + 1
+      }
+      out.push(idxs[best])
+    } else {
       let mut min_i = start
       let mut max_i = start
       let mut k = start + 1
@@ -196,50 +236,101 @@ fn ds_minmax_segment(
         }
         k = k + 1
       }
-      let a = min_i.min(max_i)
-      let bb = min_i.max(max_i)
-      if a > 0 && a < n - 1 {
-        out.push(idxs[a])
-      }
-      if bb != a && bb > 0 && bb < n - 1 {
-        out.push(idxs[bb])
+      let lo = min_i.min(max_i)
+      let hi = min_i.max(max_i)
+      out.push(idxs[lo])
+      if hi != lo {
+        out.push(idxs[hi])
       }
     }
     b = b + 1
   }
   out.push(idxs[n - 1])
-  // Deduplicate while preserving ascending index order.
-  let uniq : Array[Int32] = []
-  for idx in out {
-    let mut seen = false
-    for existing in uniq {
-      if existing == idx {
-        seen = true
-      }
-    }
-    if !seen {
-      uniq.push(idx)
-    }
-  }
-  uniq
+  out
 }
 
 ///|
-fn ds_sort_indices(arr : Array[Int32]) -> Array[Int32] {
-  let copy = arr.copy()
-  let n = copy.length()
-  let mut i = 1
-  while i < n {
-    let v = copy[i]
-    let mut j = i - 1
-    while j >= 0 && copy[j] > v {
-      copy[j + 1] = copy[j]
-      j = j - 1
-    }
-    copy[j + 1] = v
+/// Allocate the effective total budget across visible segments. Every segment
+/// receives one slot in source order, then segments with at least two points
+/// receive a second slot, and remaining slots are distributed by unallocated
+/// capacity using largest-remainder rounding with 64-bit products.
+fn ds_allocate(total_budget : Int32, seg_lengths : Array[Int32]) -> Array[Int32] {
+  let n = seg_lengths.length()
+  let allocs : Array[Int32] = Array::make(n, 0)
+  let mut remaining = total_budget
+  let mut i = 0
+  while i < n && remaining > 0 {
+    allocs[i] = 1
+    remaining = remaining - 1
     i = i + 1
   }
-  copy
+  i = 0
+  while i < n && remaining > 0 {
+    if seg_lengths[i] >= 2 && allocs[i] < seg_lengths[i] {
+      allocs[i] = allocs[i] + 1
+      remaining = remaining - 1
+    }
+    i = i + 1
+  }
+  if remaining > 0 {
+    let caps : Array[Int32] = Array::make(n, 0)
+    let mut total_cap : Int64 = 0L
+    i = 0
+    while i < n {
+      let c = (seg_lengths[i] - allocs[i]).max(0)
+      caps[i] = c
+      total_cap = total_cap + c.to_int64()
+      i = i + 1
+    }
+    if total_cap > 0L {
+      let remain64 = remaining.to_int64()
+      let rems : Array[Int64] = Array::make(n, 0L)
+      let mut used = 0
+      i = 0
+      while i < n {
+        if caps[i] > 0 {
+          let num = remain64 * caps[i].to_int64()
+          let share = num / total_cap
+          let rem = num % total_cap
+          let add = share.min(caps[i].to_int64()).to_int()
+          allocs[i] = allocs[i] + add
+          used = used + add
+          rems[i] = rem
+        }
+        i = i + 1
+      }
+      let mut leftover = remaining - used
+      let order : Array[Int32] = []
+      i = 0
+      while i < n {
+        if allocs[i] < seg_lengths[i] {
+          order.push(i)
+        }
+        i = i + 1
+      }
+      let mut a = 1
+      while a < order.length() {
+        let v = order[a]
+        let mut j = a - 1
+        while j >= 0 && (rems[order[j]] < rems[v] || (rems[order[j]] == rems[v] && order[j] > v)) {
+          order[j + 1] = order[j]
+          j = j - 1
+        }
+        order[j + 1] = v
+        a = a + 1
+      }
+      let mut oi = 0
+      while leftover > 0 && order.length() > 0 && oi < order.length() {
+        let si = order[oi]
+        if allocs[si] < seg_lengths[si] {
+          allocs[si] = allocs[si] + 1
+          leftover = leftover - 1
+        }
+        oi = oi + 1
+      }
+    }
+  }
+  allocs
 }
 
 ///|
@@ -271,20 +362,6 @@ pub fn downsample(
       scanned,
     })
   }
-  // Allocate at least 2 per segment when possible; distribute remainder by size.
-  let mut remaining = budget
-  let allocs : Array[Int32] = []
-  for seg in visible_segments {
-    if remaining <= 0 {
-      allocs.push(0)
-    } else if remaining == 1 {
-      allocs.push(1)
-      remaining = 0
-    } else {
-      allocs.push(2)
-      remaining = remaining - 2
-    }
-  }
   let total_visible = {
     let mut sum = 0
     for seg in visible_segments {
@@ -292,29 +369,28 @@ pub fn downsample(
     }
     sum
   }
-  if remaining > 0 && total_visible > 0 {
-    let mut i = 0
-    while remaining > 0 && i < seg_count {
-      let seg_len = visible_segments[i].length()
-      let extra = (remaining * seg_len / total_visible).max(1)
-      let take = extra.min(remaining)
-      allocs[i] = allocs[i] + take
-      remaining = remaining - take
-      i = i + 1
-    }
+  let effective_budget = budget.min(total_visible)
+  let lengths : Array[Int32] = []
+  for seg in visible_segments {
+    lengths.push(seg.length())
   }
+  let allocs = ds_allocate(effective_budget, lengths)
   let mut si = 0
   while si < seg_count {
     let seg = visible_segments[si]
     let alloc = allocs[si].min(seg.length()).max(0)
-    if alloc == 1 {
+    if alloc == 0 {
+      // Segment skipped when budget is exhausted.
+    } else if alloc >= seg.length() {
+      out_segments.push(seg.copy())
+    } else if alloc == 1 {
       out_segments.push([seg[0]])
-    } else if alloc >= 2 {
+    } else {
       let chosen = match strategy {
         Lttb => ds_lttb_segment(samples, seg, alloc)
         MinMax => ds_minmax_segment(samples, seg, alloc)
       }
-      out_segments.push(ds_sort_indices(chosen))
+      out_segments.push(chosen)
     }
     si = si + 1
   }

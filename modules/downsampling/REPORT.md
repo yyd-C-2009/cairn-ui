@@ -1,14 +1,40 @@
-# C09 数据降采样报告
+# C09 数据降采样报告（R3.1）
 
 - 模块：`modules/downsampling`（仅本目录）。
 - 负责人：MoonBit365 父会话（逐包执行）。
-- 冻结 SHA：`2fa23bacc398c75a440c3190b589c951e350d116`。
-- 状态：SUBMITTED。
-- 公开接口：`Sample`、`DownsampleStrategy`（`Lttb`/`MinMax`）、`DownsampleResult`（`flat_indices`/`segment_count`）、`visible_indices`、`downsample`。
-- 模拟输入：固定 100 万点确定性样本（含单点尖峰）、缺测（NaN）分段样本、重复横坐标、极小预算、可视范围。
-- 已验证：百万点单次扫描、预算上限与首尾端点保留、索引严格升序且不重复、确定性；MinMax 保留尖峰索引；非有限样本切分 3 段且任何段不跨缺测；可视范围裁剪含重复 x；预算 0/1/2 退化安全；非法可视范围拒绝。
-- 复现：`moon test --target native modules/downsampling`、`--release`。
-- 复杂度：O(n) 扫描 + O(budget * bucket) 分段选择；内存 O(n) 输入 + O(budget) 输出。
-- 资源释放：纯值/数组，无原生资源。
-- 未测项：极小总预算下多段端点保证按段分配（预算 < 2×段数时部分段只保留首点，已在契约文档说明）；未做浮点极值排序优化；未接真实 Canvas/图表。
-- R4 接入要求：先用 `visible_indices`/可视域裁剪，再按 C08 视口映射；原始索引交给 R5 交互命中；缺测段用 `segments` 分开绘制，禁止跨段连线。
+- R3.1 基线：`b9e863ca546b31889e9a30d4270ab3a4c9cbac3a`（`work/desktop-r21-r3`，937aefc 祖先已核对）。
+- 状态：SUBMITTED（R3.1 修复与复测完成，待独立复核）。
+- 公开接口：`Sample`、`DownsampleStrategy`（`Lttb`/`MinMax`）、`DownsampleResult`（`flat_indices`/`segment_count`）、`visible_indices`、`downsample`。接口无破坏性变化。
+
+## R3.1 修复内容
+
+- 输入 x 单调方向：递增与递减均支持；输出始终按源索引升序。
+- 先按可视范围裁剪并按缺测（非有限 x/y）切段；负预算报错；总预算取请求值与有效点数较小者。
+- 预算分配：按源段顺序先每段 1 个名额，再给长度至少 2 的段第二个名额；剩余名额按未分配容量比例分配（64 位整数乘除避免溢出），向下取整后按余数降序补齐，同余数优先原段序。
+- 段额度 0 跳过，1 取首点，至少 2 保留两端，容量充足直接返回原段全部索引（零丢点）。
+- LTTB：整数分桶覆盖内部点，每桶非空且不重叠，固定输出 `target` 点，首尾端点保留，无事后截尾。
+- MinMax：扣除端点后 m 个名额划分 `ceil(m/2)` 个非空内部桶；偶数 m 每桶按源序发出不同的最小/最大索引；奇数 m 末桶只选偏离端点连线最大的候选（同分取较早索引，端点 x 重复时按源索引插值）；桶间不重叠、无二次去重、无事后截尾。
+- 极值保证边界：预算不足时仅保证被分配桶内的局部极值/偏差最大点；额度 1 的段只保留首点，额度 0 的段不输出；奇数预算末桶不保证同时保留该桶最小和最大。预算充足（>= 有效点数）时零丢点并返回原始索引。
+
+## 修复前证据（基线 worktree，HEAD b9e863c）
+
+命令：`moon test --target native modules/downsampling`（pre-r31-baseline 的附加反例测试）。
+输出：`C09_BEFORE first_len=4 first_ids=[0, 1, 2, 3] second_len=1 second_segments=1 second_ids=[0]`。
+即第一个 MinMax 奇数预算反例返回 4 点（超出预算 3），第二个两孤立点预算 2 反例只返回 1 段 1 点。
+
+## 修复后测试与结果
+
+- 测试数：Debug 6/6，Release 6/6，均 `failed: 0`。
+- 复现：`moon test --target native modules/downsampling`；`moon test --target native --release modules/downsampling`。
+- 新增测试：R3.1 指定两个反例（奇数预算、两孤立点）；奇数预算端点偏差/同分/重复 x 索引插值；小样本遍历预算 0..n+2（全缺测、连续断点、单点混长段、常数、重复 x、递减 x、双策略）断言总数上限、分段不跨界、严格升序、端点、确定性、容量充足零丢点、LTTB 总数精确等于有效预算；百万点 MinMax 直接断言预算上限、首尾端点与 500000 尖峰索引（移除了按输出长度跳过尖峰的旧条件）；百万点 Lttb 确定性与端点。
+
+## 复杂度与资源
+
+- 裁剪/扫描 O(n)；分配 O(段数 log 段数)（余数排序）；每段选择 O(段长) 或 O(段内桶数×桶长)=O(段长)；排序后整体 O(n + budget)。
+- 内存 O(n) 源样本 + O(段数 + budget) 输出；纯值/数组，无原生资源或句柄。
+- 未测项：未接真实 Canvas/图表渲染与 GPU 折线；跨段连续绘制由 R4 消费 segments 保证。
+- R4 接入要求：按 `segments` 分段绘制，禁止跨缺测/裁剪边界连线；预算建议按每段有效点数与可视宽度共同设置，预算不足时接受上述极值边界。
+
+## 契约修订
+
+`docs/R3-contracts.md` 降采样约定已明确支持递增/递减单调方向、输出按源索引升序及新预算分配/缺测/单点规则（单独提交）。
