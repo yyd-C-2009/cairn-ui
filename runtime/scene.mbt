@@ -265,13 +265,15 @@ pub struct Scene {
   priv footer_id : Int32
   priv removable_id : Int32
   priv row_ids : Array[Int32]
+  priv wheel_step_dip : Double
 }
 
 ///|
-pub fn Scene::new(
+fn Scene::create_with_step(
   measure : &@c.Measure,
   width_dip : Double,
   height_dip : Double,
+  wheel_step_dip : Double,
 ) -> Scene {
   let rt = @reactive.Runtime::new()
   let clicks : @reactive.Signal[Int32] = rt.signal(0)
@@ -497,7 +499,7 @@ pub fn Scene::new(
   ignore(
     dispatcher.on(viewport_id, fn(ev : @input.RoutedEvent) -> Unit {
       if @input.kind_eq(ev.kind(), @c.EventKind::Wheel) {
-        let next = (scroll_y.get() - ev.delta() * 24.0)
+        let next = (scroll_y.get() - ev.delta() * wheel_step_dip)
           .max(0.0)
           .min(scroll_state.max_scroll)
         scroll_y.set(next)
@@ -547,6 +549,7 @@ pub fn Scene::new(
     footer_id,
     removable_id,
     row_ids,
+    wheel_step_dip,
   }
 }
 
@@ -1380,4 +1383,31 @@ pub fn Scene::dispose(self : Scene) -> Unit {
   ignore(self.timeline.cancel_all())
   self.store.dispatcher.clear()
   self.store.spatial.clear()
+}
+
+///|
+pub fn Scene::new(
+  measure : &@c.Measure,
+  width_dip : Double,
+  height_dip : Double,
+) -> Scene {
+  Scene::create_with_step(measure, width_dip, height_dip, @c.R3_DEFAULT_WHEEL_STEP_DIP)
+}
+
+///|
+pub fn Scene::new_with_wheel_step(
+  measure : &@c.Measure,
+  width_dip : Double,
+  height_dip : Double,
+  wheel_step_dip : Double,
+) -> Result[Scene, String] {
+  match @c.r3_positive_finite(wheel_step_dip, "wheel_step_dip") {
+    Err(e) => return Err(e)
+    Ok(step) => Ok(Scene::create_with_step(measure, width_dip, height_dip, step))
+  }
+}
+
+///|
+pub fn Scene::wheel_step_dip(self : Scene) -> Double {
+  self.wheel_step_dip
 }

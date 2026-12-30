@@ -31,6 +31,7 @@ pub fn DesktopRuntime::button_label_text(Self) -> String
 pub fn DesktopRuntime::click_count(Self) -> Int32
 pub fn DesktopRuntime::close(Self) -> Unit
 pub fn DesktopRuntime::create(Bool, String, Double, Double, Bool) -> Result[Self, String]
+pub fn DesktopRuntime::create_with_wheel_step(Bool, String, Double, Double, Bool, Double) -> Result[Self, String]
 pub fn DesktopRuntime::device_info(Self) -> @dxgi_device.DeviceInfo
 pub fn DesktopRuntime::focus_id(Self) -> Int32
 pub fn DesktopRuntime::frame_series_json(Self) -> String
@@ -74,6 +75,7 @@ pub fn DesktopRuntime::step(Self, Int64, Int32) -> Result[(Int64, Bool), String]
 pub fn DesktopRuntime::viewport_bounds(Self) -> @contracts.Rect?
 pub fn DesktopRuntime::viewport_id(Self) -> Int32
 pub fn DesktopRuntime::wait_for_message(Self) -> Unit
+pub fn DesktopRuntime::wheel_step_dip(Self) -> Double
 pub fn DesktopRuntime::widget_bounds(Self, Int32) -> @contracts.Rect?
 pub fn DesktopRuntime::window_dpi(Self) -> Int32
 pub fn DesktopRuntime::window_height_dip(Self) -> Double
@@ -171,6 +173,7 @@ pub fn Scene::last_update(Self) -> @animation.FrameUpdate?
 pub fn Scene::mark_all_dirty(Self) -> Unit
 pub fn Scene::max_scroll(Self) -> Double
 pub fn Scene::new(&@contracts.Measure, Double, Double) -> Self
+pub fn Scene::new_with_wheel_step(&@contracts.Measure, Double, Double, Double) -> Result[Self, String]
 pub fn Scene::pause_animation(Self, Int64) -> Int32
 pub fn Scene::removable_bounds(Self) -> @contracts.Rect?
 pub fn Scene::removable_id(Self) -> Int32
@@ -189,6 +192,7 @@ pub fn Scene::tree_has_node(Self, Int32) -> Bool
 pub fn Scene::tree_stats(Self) -> @widget_tree.TreeStats
 pub fn Scene::viewport_bounds(Self) -> @contracts.Rect?
 pub fn Scene::viewport_id(Self) -> Int32
+pub fn Scene::wheel_step_dip(Self) -> Double
 pub fn Scene::widget_bounds(Self, Int32) -> @contracts.Rect?
 pub fn Scene::widget_kind_name(Self, Int32) -> String
 pub fn Scene::width_dip(Self) -> Double

@@ -83,6 +83,29 @@ pub fn DesktopRuntime::create(
   height_dip : Double,
   force_warp : Bool,
 ) -> Result[DesktopRuntime, String] {
+  DesktopRuntime::create_with_wheel_step(
+    visible,
+    title,
+    width_dip,
+    height_dip,
+    force_warp,
+    @c.R3_DEFAULT_WHEEL_STEP_DIP,
+  )
+}
+
+///|
+pub fn DesktopRuntime::create_with_wheel_step(
+  visible : Bool,
+  title : String,
+  width_dip : Double,
+  height_dip : Double,
+  force_warp : Bool,
+  wheel_step_dip : Double,
+) -> Result[DesktopRuntime, String] {
+  match @c.r3_positive_finite(wheel_step_dip, "wheel_step_dip") {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
   ignore(@win32_window.init_dpi_awareness())
   let win = if visible {
     match @win32_window.create_visible_window(title, width_dip, height_dip) {
@@ -108,7 +131,19 @@ pub fn DesktopRuntime::create(
     }
     Ok(g) => g
   }
-  let scene = Scene::new(graphics.as_measure(), win.width_dip(), win.height_dip())
+  let scene = match Scene::new_with_wheel_step(
+    graphics.as_measure(),
+    win.width_dip(),
+    win.height_dip(),
+    wheel_step_dip,
+  ) {
+    Err(e) => {
+      graphics.close()
+      win.close()
+      return Err(e)
+    }
+    Ok(s) => s
+  }
   let queue = match @task_queue.TaskQueue::new(16, 2) {
     Err(e) => {
       scene.dispose()
@@ -760,6 +795,11 @@ pub fn DesktopRuntime::button_color(self : DesktopRuntime) -> UInt32 {
 ///|
 pub fn DesktopRuntime::button_label_text(self : DesktopRuntime) -> String {
   self.scene.button_label_text()
+}
+
+///|
+pub fn DesktopRuntime::wheel_step_dip(self : DesktopRuntime) -> Double {
+  self.scene.wheel_step_dip()
 }
 
 ///|

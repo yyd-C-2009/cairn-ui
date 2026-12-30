@@ -203,7 +203,7 @@ test "desktop runtime hidden window end-to-end render, input, rebuild, resize" {
     Err(e) => fail("inject wheel failed: " + e)
     Ok(_) => ()
   }
-  if !app_approx(rt.scroll_y(), 72.0, 0.001) {
+  if !app_approx(rt.scroll_y(), 144.0, 0.001) {
     fail("runtime scroll_y mismatch: \{rt.scroll_y()}")
   }
   match rt.render_if_needed(1_250_000L, 0) {

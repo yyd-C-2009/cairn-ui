@@ -153,7 +153,7 @@ test "scene wheel scroll reuses layout and keeps clip/offset snapshot" {
       200L,
     ),
   )
-  if !approx(scene.scroll_y(), 72.0, 0.001) {
+  if !approx(scene.scroll_y(), 144.0, 0.001) {
     fail("wheel delta did not update scroll_y: \{scene.scroll_y()}")
   }
   if scene.scroll_event_count() != 1 {
@@ -172,7 +172,7 @@ test "scene wheel scroll reuses layout and keeps clip/offset snapshot" {
     match op {
       @c.DrawOp::PushClip(_) => has_clip = true
       @c.DrawOp::PushOffset(_, oy) =>
-        if approx(oy, -72.0, 0.001) {
+        if approx(oy, -144.0, 0.001) {
           has_offset = true
         }
       _ => ()
