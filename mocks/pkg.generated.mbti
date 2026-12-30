@@ -1,0 +1,24 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/mocks"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub fn frame() -> @contracts.FrameSnapshot
+
+// Errors
+
+// Types and methods
+pub(all) struct Fake {
+  width : Double
+}
+pub impl @contracts.Layout for Fake
+pub impl @contracts.Measure for Fake
+pub impl @contracts.Renderer for Fake
+pub impl @contracts.Window for Fake
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,9 @@
+_build/
+.mooncakes/
+*.obj
+*.pdb
+*.exe
+*.dll
+*.etl
+.vs/
+.local/

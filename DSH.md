@@ -1,0 +1,1 @@
+执行 git branch --show-current。仅当分支严格匹配 task/a01 至 task/a06 之一时继续，否则停止。由分支末尾确定唯一任务号。按 AGENTS.md、CONTRACTS.md、TASKS.md 完成对应 A 组任务，不接线、不派其他任务。独立运行检查和测试并审查新文件，确认改动仅限任务目录，测试通过后只暂存本模块并 git diff --cached --check，独立本地提交。返回分支、SHA、实测结果和未验证项，不合并不推送。
