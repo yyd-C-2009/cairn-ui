@@ -25,12 +25,19 @@ pub(all) struct EditStats {
   depth : Int32
 }
 
+pub(all) struct ExportStats {
+  chars_exported : Int32
+  node_visits : Int32
+  leaves_visited : Int32
+}
+
 pub struct TextBuffer {
   // private fields
 }
 pub fn TextBuffer::can_redo(Self) -> Bool
 pub fn TextBuffer::can_undo(Self) -> Bool
 pub fn TextBuffer::last_edit_stats(Self) -> EditStats
+pub fn TextBuffer::last_export_stats(Self) -> ExportStats
 pub fn TextBuffer::leaf_count(Self) -> Int32
 pub fn TextBuffer::line_count(Self) -> Int32
 pub fn TextBuffer::line_end(Self, Int32) -> Int32?

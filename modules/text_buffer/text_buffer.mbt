@@ -18,6 +18,13 @@ pub(all) struct EditStats {
 }
 
 ///|
+pub(all) struct ExportStats {
+  chars_exported : Int32
+  node_visits : Int32
+  leaves_visited : Int32
+}
+
+///|
 pub(all) struct BufferSnapshot {
   revision : Int64
   text : String
@@ -27,10 +34,69 @@ pub(all) struct BufferSnapshot {
 }
 
 ///|
+priv struct LeafData {
+  text : String
+  len : Int32
+  newlines : Int32
+  starts_lf : Bool
+  ends_cr : Bool
+}
+
+///|
+priv struct BranchData {
+  left : Rope
+  right : Rope
+  len : Int32
+  newlines : Int32
+  starts_lf : Bool
+  ends_cr : Bool
+  height : Int32
+  leaves : Int32
+}
+
+///|
 priv enum Rope {
   Empty
-  Leaf(String)
-  Branch(Rope, Rope)
+  Leaf(LeafData)
+  Branch(BranchData)
+}
+
+///|
+fn leaf_summary(s : String) -> LeafData {
+  let mut len = 0
+  let mut newlines = 0
+  let mut prev_cr = false
+  let mut first = true
+  let mut starts_lf = false
+  let mut ends_cr = false
+  for c in s {
+    let cp = c.to_int()
+    let units = if cp > 0xFFFF {
+      2
+    } else {
+      1
+    }
+    if first {
+      starts_lf = cp == 10
+      first = false
+    }
+    if cp == 10 {
+      if !prev_cr {
+        newlines = newlines + 1
+      }
+      prev_cr = false
+      ends_cr = false
+    } else if cp == 13 {
+      newlines = newlines + 1
+      prev_cr = true
+      ends_cr = true
+    } else {
+      prev_cr = false
+      ends_cr = false
+    }
+    len = len + units
+  }
+  { text: s, len, newlines, starts_lf, ends_cr }
 }
 
 ///|
@@ -38,7 +104,7 @@ fn rope_height(r : Rope) -> Int32 {
   match r {
     Empty => 0
     Leaf(_) => 1
-    Branch(l, rr) => 1 + rope_height(l).max(rope_height(rr))
+    Branch(b) => b.height
   }
 }
 
@@ -46,8 +112,35 @@ fn rope_height(r : Rope) -> Int32 {
 fn rope_len(r : Rope) -> Int32 {
   match r {
     Empty => 0
-    Leaf(s) => @c.r3_utf16_len(s)
-    Branch(l, rr) => rope_len(l) + rope_len(rr)
+    Leaf(d) => d.len
+    Branch(b) => b.len
+  }
+}
+
+///|
+fn rope_newlines(r : Rope) -> Int32 {
+  match r {
+    Empty => 0
+    Leaf(d) => d.newlines
+    Branch(b) => b.newlines
+  }
+}
+
+///|
+fn rope_starts_lf(r : Rope) -> Bool {
+  match r {
+    Empty => false
+    Leaf(d) => d.starts_lf
+    Branch(b) => b.starts_lf
+  }
+}
+
+///|
+fn rope_ends_cr(r : Rope) -> Bool {
+  match r {
+    Empty => false
+    Leaf(d) => d.ends_cr
+    Branch(b) => b.ends_cr
   }
 }
 
@@ -56,7 +149,7 @@ fn rope_leaf_count(r : Rope) -> Int32 {
   match r {
     Empty => 0
     Leaf(_) => 1
-    Branch(l, rr) => rope_leaf_count(l) + rope_leaf_count(rr)
+    Branch(b) => b.leaves
   }
 }
 
@@ -67,7 +160,33 @@ fn make_branch(l : Rope, r : Rope, ctr : EditCounters) -> Rope {
     (_, Empty) => l
     _ => {
       ctr.created = ctr.created + 1
-      Branch(l, r)
+      let llen = rope_len(l)
+      let rlen = rope_len(r)
+      let merge = rope_ends_cr(l) && rope_starts_lf(r)
+      let lnew = rope_newlines(l)
+      let rnew = rope_newlines(r)
+      Branch({
+        left: l,
+        right: r,
+        len: llen + rlen,
+        newlines: lnew + rnew - (if merge {
+          1
+        } else {
+          0
+        }),
+        starts_lf: if llen > 0 {
+          rope_starts_lf(l)
+        } else {
+          rope_starts_lf(r)
+        },
+        ends_cr: if rlen > 0 {
+          rope_ends_cr(r)
+        } else {
+          rope_ends_cr(l)
+        },
+        height: 1 + rope_height(l).max(rope_height(r)),
+        leaves: rope_leaf_count(l) + rope_leaf_count(r),
+      })
     }
   }
 }
@@ -75,36 +194,50 @@ fn make_branch(l : Rope, r : Rope, ctr : EditCounters) -> Rope {
 ///|
 fn balance_rope(r : Rope, ctr : EditCounters) -> Rope {
   match r {
-    Branch(l, rr) => {
-      let hl = rope_height(l)
-      let hr = rope_height(rr)
+    Branch(b) => {
+      let hl = rope_height(b.left)
+      let hr = rope_height(b.right)
       if hl > hr + 1 {
-        match l {
-          Branch(ll, lr) =>
-            if rope_height(ll) >= rope_height(lr) {
-              make_branch(ll, make_branch(lr, rr, ctr), ctr)
+        match b.left {
+          Branch(lb) =>
+            if rope_height(lb.left) >= rope_height(lb.right) {
+              ctr.visits = ctr.visits + 1
+              make_branch(lb.left, make_branch(lb.right, b.right, ctr), ctr)
             } else {
-              match lr {
-                Branch(lrl, lrr) =>
-                  make_branch(make_branch(ll, lrl, ctr), make_branch(lrr, rr, ctr), ctr)
-                _ => make_branch(l, rr, ctr)
+              match lb.right {
+                Branch(lrb) => {
+                  ctr.visits = ctr.visits + 1
+                  make_branch(
+                    make_branch(lb.left, lrb.left, ctr),
+                    make_branch(lrb.right, b.right, ctr),
+                    ctr,
+                  )
+                }
+                _ => r
               }
             }
-          _ => make_branch(l, rr, ctr)
+          _ => r
         }
       } else if hr > hl + 1 {
-        match rr {
-          Branch(rl, rrr) =>
-            if rope_height(rrr) >= rope_height(rl) {
-              make_branch(make_branch(l, rl, ctr), rrr, ctr)
+        match b.right {
+          Branch(rb) =>
+            if rope_height(rb.right) >= rope_height(rb.left) {
+              ctr.visits = ctr.visits + 1
+              make_branch(make_branch(b.left, rb.left, ctr), rb.right, ctr)
             } else {
-              match rl {
-                Branch(rll, rlr) =>
-                  make_branch(make_branch(l, rll, ctr), make_branch(rlr, rrr, ctr), ctr)
-                _ => make_branch(l, rr, ctr)
+              match rb.left {
+                Branch(rlb) => {
+                  ctr.visits = ctr.visits + 1
+                  make_branch(
+                    make_branch(b.left, rlb.left, ctr),
+                    make_branch(rlb.right, rb.right, ctr),
+                    ctr,
+                  )
+                }
+                _ => r
               }
             }
-          _ => make_branch(l, rr, ctr)
+          _ => r
         }
       } else {
         r
@@ -125,14 +258,14 @@ fn rope_join(l : Rope, r : Rope, ctr : EditCounters) -> Rope {
       let hr = rope_height(r)
       if hl > hr + 1 {
         match l {
-          Branch(ll, lr) =>
-            balance_rope(make_branch(ll, rope_join(lr, r, ctr), ctr), ctr)
+          Branch(b) =>
+            balance_rope(make_branch(b.left, rope_join(b.right, r, ctr), ctr), ctr)
           _ => make_branch(l, r, ctr)
         }
       } else if hr > hl + 1 {
         match r {
-          Branch(rl, rr) =>
-            balance_rope(make_branch(rope_join(l, rl, ctr), rr, ctr), ctr)
+          Branch(b) =>
+            balance_rope(make_branch(rope_join(l, b.left, ctr), b.right, ctr), ctr)
           _ => make_branch(l, r, ctr)
         }
       } else {
@@ -151,6 +284,16 @@ fn rope_slice_leaf(s : String, start : Int32, end : Int32) -> String {
 }
 
 ///|
+fn make_leaf(s : String, ctr : EditCounters) -> Rope {
+  if s.length() == 0 {
+    Empty
+  } else {
+    ctr.created = ctr.created + 1
+    Leaf(leaf_summary(s))
+  }
+}
+
+///|
 fn rope_split(r : Rope, pos : Int32, ctr : EditCounters) -> (Rope, Rope) {
   ctr.visits = ctr.visits + 1
   if pos <= 0 {
@@ -161,27 +304,22 @@ fn rope_split(r : Rope, pos : Int32, ctr : EditCounters) -> (Rope, Rope) {
   }
   match r {
     Empty => (Empty, Empty)
-    Leaf(s) => {
-      let left_s = rope_slice_leaf(s, 0, pos)
-      let right_s = rope_slice_leaf(s, pos, rope_len(r))
+    Leaf(d) => {
+      let left_s = rope_slice_leaf(d.text, 0, pos)
+      let right_s = rope_slice_leaf(d.text, pos, d.len)
       ctr.copied = ctr.copied + @c.r3_utf16_len(left_s) + @c.r3_utf16_len(right_s)
-      ctr.created = ctr.created + (if left_s.length() > 0 { 1 } else { 0 }) +
-        (if right_s.length() > 0 { 1 } else { 0 })
-      (
-        if left_s.length() > 0 { Leaf(left_s) } else { Empty },
-        if right_s.length() > 0 { Leaf(right_s) } else { Empty },
-      )
+      (make_leaf(left_s, ctr), make_leaf(right_s, ctr))
     }
-    Branch(l, rr) => {
-      let llen = rope_len(l)
+    Branch(b) => {
+      let llen = rope_len(b.left)
       if pos < llen {
-        let (a, b) = rope_split(l, pos, ctr)
-        (a, rope_join(b, rr, ctr))
+        let (a, b2) = rope_split(b.left, pos, ctr)
+        (a, rope_join(b2, b.right, ctr))
       } else if pos == llen {
-        (l, rr)
+        (b.left, b.right)
       } else {
-        let (a, b) = rope_split(rr, pos - llen, ctr)
-        (rope_join(l, a, ctr), b)
+        let (a, b2) = rope_split(b.right, pos - llen, ctr)
+        (rope_join(b.left, a, ctr), b2)
       }
     }
   }
@@ -197,56 +335,132 @@ fn rope_is_boundary(r : Rope, offset : Int32, total : Int32) -> Bool {
   }
   match r {
     Empty => true
-    Leaf(s) => @c.r3_is_utf16_boundary(s, offset)
-    Branch(l, rr) => {
-      let llen = rope_len(l)
+    Leaf(d) => @c.r3_is_utf16_boundary(d.text, offset)
+    Branch(b) => {
+      let llen = rope_len(b.left)
       if offset < llen {
-        rope_is_boundary(l, offset, llen)
+        rope_is_boundary(b.left, offset, llen)
       } else if offset == llen {
         true
       } else {
-        rope_is_boundary(rr, offset - llen, total - llen)
+        rope_is_boundary(b.right, offset - llen, total - llen)
       }
     }
   }
 }
 
 ///|
-fn rope_to_string(r : Rope) -> String {
+fn rope_char_code_at(r : Rope, offset : Int32) -> Int32 {
   match r {
-    Empty => ""
-    Leaf(s) => s
-    Branch(l, rr) => rope_to_string(l) + rope_to_string(rr)
+    Empty => -1
+    Leaf(d) => {
+      let mut pos = 0
+      for c in d.text {
+        let cp = c.to_int()
+        if pos == offset {
+          return cp
+        }
+        pos = pos + (if cp > 0xFFFF {
+          2
+        } else {
+          1
+        })
+      }
+      -1
+    }
+    Branch(b) => {
+      let llen = rope_len(b.left)
+      if offset < llen {
+        rope_char_code_at(b.left, offset)
+      } else {
+        rope_char_code_at(b.right, offset - llen)
+      }
+    }
   }
 }
 
 ///|
-fn build_balanced(
-  chunks : Array[String],
+fn rope_append_slice(
+  r : Rope,
   start : Int32,
   end : Int32,
-) -> Rope {
-  if start >= end {
-    return Empty
+  out : Array[String],
+) -> Unit {
+  if end <= start || start < 0 {
+    return
   }
-  if end - start == 1 {
-    return Leaf(chunks[start])
+  match r {
+    Empty => ()
+    Leaf(d) => {
+      let s = match @c.r3_slice_utf16(d.text, start, end) {
+        Some(v) => v
+        None => ""
+      }
+      if s.length() > 0 {
+        out.push(s)
+      }
+    }
+    Branch(b) => {
+      let llen = rope_len(b.left)
+      if start < llen {
+        rope_append_slice(b.left, start, end.min(llen), out)
+      }
+      if end > llen {
+        rope_append_slice(b.right, (start - llen).max(0), end - llen, out)
+      }
+    }
   }
-  let mid = (start + end) / 2
-  Branch(build_balanced(chunks, start, mid), build_balanced(chunks, mid, end))
 }
 
 ///|
-fn build_rope(text : String) -> Rope {
-  if text.length() == 0 {
-    return Empty
+fn rope_slice_to_string(r : Rope, start : Int32, end : Int32) -> String {
+  let chunks : Array[String] = []
+  rope_append_slice(r, start, end, chunks)
+  let mut out = ""
+  for s in chunks {
+    out += s
   }
+  out
+}
+
+///|
+priv struct ExportCounters {
+  mut chars : Int32
+  mut visits : Int32
+  mut leaves : Int32
+}
+
+///|
+fn rope_export(r : Rope, ctr : ExportCounters) -> String {
+  match r {
+    Empty => ""
+    Leaf(d) => {
+      ctr.visits = ctr.visits + 1
+      ctr.leaves = ctr.leaves + 1
+      ctr.chars = ctr.chars + d.len
+      d.text
+    }
+    Branch(b) => {
+      ctr.visits = ctr.visits + 1
+      let left = rope_export(b.left, ctr)
+      let right = rope_export(b.right, ctr)
+      left + right
+    }
+  }
+}
+
+///|
+fn split_chunks(text : String) -> Array[String] {
   let chunks : Array[String] = []
   let mut current = ""
   let mut count = 0
   for c in text {
     current += c.to_string()
-    count = count + (if c.to_int() > 0xFFFF { 2 } else { 1 })
+    count = count + (if c.to_int() > 0xFFFF {
+      2
+    } else {
+      1
+    })
     if count >= 1024 {
       chunks.push(current)
       current = ""
@@ -256,7 +470,51 @@ fn build_rope(text : String) -> Rope {
   if current.length() > 0 {
     chunks.push(current)
   }
-  build_balanced(chunks, 0, chunks.length())
+  chunks
+}
+
+///|
+fn build_balanced(
+  chunks : Array[String],
+  start : Int32,
+  end : Int32,
+  ctr : EditCounters,
+) -> Rope {
+  if start >= end {
+    return Empty
+  }
+  if end - start == 1 {
+    let s = chunks[start]
+    if s.length() == 0 {
+      return Empty
+    }
+    ctr.created = ctr.created + 1
+    return Leaf(leaf_summary(s))
+  }
+  let mid = (start + end) / 2
+  let l = build_balanced(chunks, start, mid, ctr)
+  let r = build_balanced(chunks, mid, end, ctr)
+  make_branch(l, r, ctr)
+}
+
+///|
+fn build_rope(text : String) -> Rope {
+  if text.length() == 0 {
+    return Empty
+  }
+  let chunks = split_chunks(text)
+  let ctr : EditCounters = { visits: 0, created: 0, copied: 0 }
+  build_balanced(chunks, 0, chunks.length(), ctr)
+}
+
+///|
+fn build_insert(text : String, ctr : EditCounters) -> Rope {
+  if text.length() == 0 {
+    return Empty
+  }
+  let chunks = split_chunks(text)
+  ctr.copied = ctr.copied + @c.r3_utf16_len(text)
+  build_balanced(chunks, 0, chunks.length(), ctr)
 }
 
 ///|
@@ -271,13 +529,18 @@ pub struct TextBuffer {
   priv mut revision : Int64
   priv undo_stack : Array[HistoryEntry]
   priv redo_stack : Array[HistoryEntry]
-  priv mut line_cache : Array[Int32]?
   priv mut last_stats : EditStats
+  priv mut last_export : ExportStats
 }
 
 ///|
 fn empty_stats() -> EditStats {
   { node_visits: 0, nodes_created: 0, chars_copied: 0, depth: 0 }
+}
+
+///|
+fn empty_export() -> ExportStats {
+  { chars_exported: 0, node_visits: 0, leaves_visited: 0 }
 }
 
 ///|
@@ -287,8 +550,8 @@ pub fn TextBuffer::new(initial : String) -> TextBuffer {
     revision: 1L,
     undo_stack: [],
     redo_stack: [],
-    line_cache: None,
     last_stats: empty_stats(),
+    last_export: empty_export(),
   }
 }
 
@@ -299,7 +562,19 @@ pub fn TextBuffer::revision(self : TextBuffer) -> Int64 {
 
 ///|
 pub fn TextBuffer::text(self : TextBuffer) -> String {
-  rope_to_string(self.root)
+  let ctr : ExportCounters = { chars: 0, visits: 0, leaves: 0 }
+  let out = rope_export(self.root, ctr)
+  self.last_export = {
+    chars_exported: ctr.chars,
+    node_visits: ctr.visits,
+    leaves_visited: ctr.leaves,
+  }
+  out
+}
+
+///|
+pub fn TextBuffer::last_export_stats(self : TextBuffer) -> ExportStats {
+  self.last_export
 }
 
 ///|
@@ -334,11 +609,11 @@ pub fn TextBuffer::can_redo(self : TextBuffer) -> Bool {
 
 ///|
 pub fn TextBuffer::snapshot(self : TextBuffer) -> BufferSnapshot {
-  let text = rope_to_string(self.root)
+  let text = self.text()
   {
     revision: self.revision,
     text,
-    utf16_len: @c.r3_utf16_len(text),
+    utf16_len: rope_len(self.root),
     line_count: self.line_count(),
     root_depth: rope_height(self.root),
   }
@@ -368,12 +643,7 @@ pub fn TextBuffer::replace(
   let (removed, right) = rope_split(rest, end - start, ctr)
   let removed_len = rope_len(removed)
   let inserted_len = @c.r3_utf16_len(insert)
-  let mid = if insert.length() > 0 {
-    ctr.created = ctr.created + 1
-    Leaf(insert)
-  } else {
-    Empty
-  }
+  let mid = build_insert(insert, ctr)
   let joined = balance_rope(rope_join(rope_join(left, mid, ctr), right, ctr), ctr)
   let change : @c.TextChange = {
     revision: self.revision + 1L,
@@ -386,7 +656,6 @@ pub fn TextBuffer::replace(
   self.redo_stack.clear()
   self.root = joined
   self.revision = self.revision + 1L
-  self.line_cache = None
   self.last_stats = {
     node_visits: ctr.visits,
     nodes_created: ctr.created,
@@ -412,7 +681,6 @@ pub fn TextBuffer::undo(self : TextBuffer) -> Result[@c.TextChange, @c.TextError
       self.redo_stack.push({ root: current_root, change: entry.change })
       self.root = entry.root
       self.revision = self.revision + 1L
-      self.line_cache = None
       Ok(inverse)
     }
   }
@@ -427,7 +695,6 @@ pub fn TextBuffer::redo(self : TextBuffer) -> Result[@c.TextChange, @c.TextError
       self.undo_stack.push({ root: previous_root, change: entry.change })
       self.root = entry.root
       self.revision = self.revision + 1L
-      self.line_cache = None
       Ok({
         ..entry.change,
         revision: self.revision,
@@ -437,55 +704,16 @@ pub fn TextBuffer::redo(self : TextBuffer) -> Result[@c.TextChange, @c.TextError
 }
 
 ///|
-fn compute_line_starts(text : String) -> Array[Int32] {
-  let starts : Array[Int32] = [0]
-  let mut pos = 0
-  let mut prev_cr = false
-  for c in text {
-    let cp = c.to_int()
-    let units = if cp > 0xFFFF { 2 } else { 1 }
-    if cp == 10 {
-      if !prev_cr {
-        starts.push(pos + units)
-      }
-      prev_cr = false
-    } else if cp == 13 {
-      starts.push(pos + units)
-      prev_cr = true
-    } else {
-      prev_cr = false
-    }
-    pos = pos + units
-  }
-  // CRLF: the LF after CR must not add a second line start. Remove the start
-  // that would have been added at CR+1 when it points inside CRLF.
-  let fixed : Array[Int32] = []
-  let mut i = 0
-  while i < starts.length() {
-    fixed.push(starts[i])
-    i = i + 1
-  }
-  // Note: CRLF handling above pushes after CR; when LF arrives prev_cr is true
-  // so no push happens, but the CR start is already correct (line after CRLF
-  // begins at CR+2). Rebuild explicitly to avoid off-by-one.
-  starts.clear()
-  starts.push(0)
-  let mut p = 0
-  while p < text.length() {
-    // Scan one code point at a time using slice-free iteration is not possible
-    // by offset; use the char list collected below.
-    p = text.length()
-  }
-  fixed
-}
-
-///|
 fn scalar_scan(text : String) -> Array[(Int32, Int32)] {
   let out : Array[(Int32, Int32)] = []
   let mut pos = 0
   for c in text {
     let cp = c.to_int()
-    let units = if cp > 0xFFFF { 2 } else { 1 }
+    let units = if cp > 0xFFFF {
+      2
+    } else {
+      1
+    }
     out.push((pos, cp))
     pos = pos + units
   }
@@ -493,67 +721,192 @@ fn scalar_scan(text : String) -> Array[(Int32, Int32)] {
 }
 
 ///|
-fn line_starts_of(text : String) -> Array[Int32] {
-  let scalars = scalar_scan(text)
-  let starts : Array[Int32] = [0]
+fn leaf_line_start_after_k(
+  d : LeafData,
+  k : Int32,
+  next_starts_lf : Bool,
+) -> Int32 {
+  let scalars = scalar_scan(d.text)
   let mut i = 0
-  let n = scalars.length()
-  while i < n {
+  let mut count = 0
+  while i < scalars.length() {
     let (pos, cp) = scalars[i]
+    let mut term_end = -1
+    let mut next_i = i + 1
     if cp == 13 {
-      if i + 1 < n && scalars[i + 1].0 == pos + 1 && scalars[i + 1].1 == 10 {
-        let next_pos = pos + 2
-        if next_pos <= text.length() {
-          starts.push(next_pos)
-        }
-        i = i + 2
-        continue
+      if i + 1 < scalars.length() && scalars[i + 1].1 == 10 {
+        term_end = pos + 2
+        next_i = i + 2
+      } else if i + 1 == scalars.length() {
+        term_end = pos + 1 + (if next_starts_lf {
+          1
+        } else {
+          0
+        })
       } else {
-        starts.push(pos + 1)
+        term_end = pos + 1
       }
     } else if cp == 10 {
-      starts.push(pos + 1)
+      term_end = pos + 1
     }
-    i = i + 1
+    if term_end >= 0 {
+      count = count + 1
+      if count == k {
+        return term_end
+      }
+    }
+    i = next_i
   }
-  starts
+  d.len
 }
 
 ///|
-fn TextBuffer::ensure_lines(self : TextBuffer) -> Array[Int32] {
-  match self.line_cache {
-    Some(v) => v
-    None => {
-      let v = line_starts_of(rope_to_string(self.root))
-      self.line_cache = Some(v)
-      v
+fn leaf_count_completed(
+  d : LeafData,
+  offset : Int32,
+  next_starts_lf : Bool,
+) -> Int32 {
+  if offset <= 0 {
+    return 0
+  }
+  let scalars = scalar_scan(d.text)
+  let mut i = 0
+  let mut count = 0
+  while i < scalars.length() {
+    let (pos, cp) = scalars[i]
+    let mut term_end = -1
+    let mut next_i = i + 1
+    if cp == 13 {
+      if i + 1 < scalars.length() && scalars[i + 1].1 == 10 {
+        term_end = pos + 2
+        next_i = i + 2
+      } else if i + 1 == scalars.length() {
+        term_end = pos + 1 + (if next_starts_lf {
+          1
+        } else {
+          0
+        })
+      } else {
+        term_end = pos + 1
+      }
+    } else if cp == 10 {
+      term_end = pos + 1
+    }
+    if term_end >= 0 && term_end <= offset {
+      count = count + 1
+    }
+    i = next_i
+  }
+  count
+}
+
+///|
+fn rope_line_start_after_k(r : Rope, k : Int32, next_starts_lf : Bool) -> Int32 {
+  match r {
+    Empty => 0
+    Leaf(d) => leaf_line_start_after_k(d, k, next_starts_lf)
+    Branch(b) => {
+      let lnew = rope_newlines(b.left)
+      let merge = rope_ends_cr(b.left) && rope_starts_lf(b.right)
+      if k <= lnew {
+        rope_line_start_after_k(b.left, k, rope_starts_lf(b.right))
+      } else {
+        let k2 = k - lnew + (if merge {
+          1
+        } else {
+          0
+        })
+        rope_len(b.left) + rope_line_start_after_k(b.right, k2, next_starts_lf)
+      }
+    }
+  }
+}
+
+///|
+fn rope_count_newlines_completed(
+  r : Rope,
+  offset : Int32,
+  next_starts_lf : Bool,
+) -> Int32 {
+  if offset <= 0 {
+    return 0
+  }
+  match r {
+    Empty => 0
+    Leaf(d) => leaf_count_completed(d, offset, next_starts_lf)
+    Branch(b) => {
+      let llen = rope_len(b.left)
+      let merge = rope_ends_cr(b.left) && rope_starts_lf(b.right)
+      let left_count = if offset <= llen {
+        rope_count_newlines_completed(b.left, offset, rope_starts_lf(b.right))
+      } else if merge {
+        if offset >= llen + 1 {
+          rope_newlines(b.left)
+        } else {
+          rope_newlines(b.left) - 1
+        }
+      } else {
+        rope_newlines(b.left)
+      }
+      let right_count = if offset <= llen {
+        0
+      } else {
+        let roff = offset - llen
+        let rc = rope_count_newlines_completed(b.right, roff, next_starts_lf)
+        if merge {
+          (rc - 1).max(0)
+        } else {
+          rc
+        }
+      }
+      left_count + right_count
     }
   }
 }
 
 ///|
 pub fn TextBuffer::line_count(self : TextBuffer) -> Int32 {
-  self.ensure_lines().length()
+  rope_newlines(self.root) + 1
 }
 
 ///|
 pub fn TextBuffer::line_start(self : TextBuffer, line : Int32) -> Int32? {
-  let starts = self.ensure_lines()
-  if line < 0 || line >= starts.length() {
+  if line < 0 || line >= self.line_count() {
     None
+  } else if line == 0 {
+    Some(0)
   } else {
-    Some(starts[line])
+    Some(rope_line_start_after_k(self.root, line, false))
   }
 }
 
 ///|
 pub fn TextBuffer::line_end(self : TextBuffer, line : Int32) -> Int32? {
-  let starts = self.ensure_lines()
-  if line < 0 || line >= starts.length() {
+  let count = self.line_count()
+  if line < 0 || line >= count {
     return None
   }
-  if line + 1 < starts.length() {
-    Some(starts[line + 1] - 1)
+  let start = match self.line_start(line) {
+    Some(v) => v
+    None => return None
+  }
+  if line + 1 < count {
+    let next_start = match self.line_start(line + 1) {
+      Some(v) => v
+      None => return None
+    }
+    let c1 = rope_char_code_at(self.root, next_start - 1)
+    if c1 == 10 {
+      if next_start - 2 >= start && rope_char_code_at(self.root, next_start - 2) == 13 {
+        Some(next_start - 2)
+      } else {
+        Some(next_start - 1)
+      }
+    } else if c1 == 13 {
+      Some(next_start - 1)
+    } else {
+      Some(next_start)
+    }
   } else {
     Some(rope_len(self.root))
   }
@@ -561,47 +914,26 @@ pub fn TextBuffer::line_end(self : TextBuffer, line : Int32) -> Int32? {
 
 ///|
 pub fn TextBuffer::line_of_offset(self : TextBuffer, offset : Int32) -> Int32 {
-  let starts = self.ensure_lines()
   let clamped = offset.max(0).min(rope_len(self.root))
-  let mut line = 0
-  let mut i = 0
-  while i < starts.length() {
-    if starts[i] <= clamped {
-      line = i
-    }
-    i = i + 1
-  }
-  line
+  let n = rope_count_newlines_completed(self.root, clamped, false)
+  n.max(0).min(self.line_count() - 1)
 }
 
 ///|
 pub fn TextBuffer::line_text(self : TextBuffer, line : Int32) -> String? {
-  let starts = self.ensure_lines()
-  if line < 0 || line >= starts.length() {
+  let count = self.line_count()
+  if line < 0 || line >= count {
     return None
   }
-  let start = starts[line]
-  let end = if line + 1 < starts.length() {
-    starts[line + 1]
-  } else {
-    rope_len(self.root)
+  let start = match self.line_start(line) {
+    Some(v) => v
+    None => return None
   }
-  // Strip trailing CR/LF from the returned line text.
-  let mut raw_end = end
-  while raw_end > start {
-    let slice = rope_to_string(self.root)
-    let char_before = @c.r3_slice_utf16(slice, raw_end - 1, raw_end)
-    match char_before {
-      Some(s) =>
-        if s == "\n" || s == "\r" {
-          raw_end = raw_end - 1
-        } else {
-          break
-        }
-      None => break
-    }
+  let end = match self.line_end(line) {
+    Some(v) => v
+    None => return None
   }
-  @c.r3_slice_utf16(rope_to_string(self.root), start, raw_end)
+  Some(rope_slice_to_string(self.root, start, end))
 }
 
 ///|
@@ -611,7 +943,7 @@ pub impl @c.TextStore for TextBuffer with fn revision(self) {
 
 ///|
 pub impl @c.TextStore for TextBuffer with fn text(self) {
-  rope_to_string(self.root)
+  self.text()
 }
 
 ///|
