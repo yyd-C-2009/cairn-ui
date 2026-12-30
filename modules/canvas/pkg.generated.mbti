@@ -1,0 +1,73 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/canvas"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Canvas {
+  // private fields
+}
+pub fn Canvas::build_commands(Self, Array[CanvasPoint], Array[CanvasLine], Int32) -> Result[(Array[CanvasCommand], CanvasStats), String]
+pub fn Canvas::force_stale_for_test(Self, Bool) -> Unit
+pub fn Canvas::generation(Self) -> Int32
+pub fn Canvas::hit_point(CanvasTransform, CanvasPoint, Double, Double, Double) -> Bool
+pub fn Canvas::invalidate_resources(Self, Bool) -> Int32
+pub fn Canvas::new(CanvasBatchConfig) -> Result[Self, String]
+pub fn Canvas::set_clip(Self, @contracts.Rect?) -> Result[Unit, String]
+pub fn Canvas::set_transform(Self, Double, Double, Double) -> Result[Unit, String]
+pub fn Canvas::transform(Self) -> CanvasTransform
+
+pub(all) struct CanvasBatchConfig {
+  max_points_per_batch : Int32
+  max_lines_per_batch : Int32
+}
+pub fn CanvasBatchConfig::default() -> Self
+
+pub(all) enum CanvasCommand {
+  DrawPoints(Array[CanvasPoint])
+  DrawLines(Array[CanvasLine])
+  SetClip(@contracts.Rect)
+}
+
+pub(all) struct CanvasLine {
+  x1 : Double
+  y1 : Double
+  x2 : Double
+  y2 : Double
+  width : Double
+  color : UInt32
+  group : Int32
+}
+
+pub(all) struct CanvasPoint {
+  x : Double
+  y : Double
+  color : UInt32
+}
+
+pub(all) struct CanvasStats {
+  batches : Int32
+  points : Int32
+  lines : Int32
+  empty_batches : Int32
+  resource_generation : Int32
+  uploads : Int32
+  cache_hits : Int32
+  rejected_stale : Int32
+}
+
+pub(all) struct CanvasTransform {
+  scale : Double
+  tx : Double
+  ty : Double
+}
+
+// Type aliases
+
+// Traits
