@@ -1,5 +1,46 @@
 # Cairn UI
 
-Windows / MoonBit native。当前为 R0 开发骨架，没有 GUI 可执行程序。运行 moon check --target native、moon build --target native、moon test --target native 验证公共包。
+Windows / MoonBit native desktop UI stack. The `integration/desktop` branch
+wires all 14 module packages into the `runtime` composition package and an
+interactive `examples/desktop` program. See `docs/integration.md` for source
+lock audit, rename log, staged tests, hardware evidence and unresolved items.
+`TASKS.md`, `DSH.md`, `MOON365.md` and module `REPORT.md` files remain as
+historical R0/R1 records; `R2.lock` records the locked module commits.
 
-MoonBit365 打开主目录，交给父会话执行 MOON365.md。DSH 也打开主目录，由一个父会话执行 DSH.md，调度六个独立工作树。任务清单见 TASKS.md。所有任务以 r0-base 为共同基线。只有通过独立验收的模块才进入 integration/r1，集中接线时再验证实际设备、绘制、事件与帧时序。
+## Module packages
+
+Semantic packages under `modules/`: `win32_window`, `dxgi_device`,
+`d2d_renderer`, `directwrite`, `texture_pool`, `task_queue`, `reactive`,
+`layout`, `widget_tree`, `input`, `display_list`, `animation`, `spatial_index`,
+`frame_stats`. Shared contracts live in `contracts/`, local mocks in `mocks/`,
+composition in `runtime/`, and the desktop entry point in `examples/desktop/`.
+
+## Build and test
+
+```powershell
+moon check --target native
+moon build --target native
+moon build --target native --release
+moon test --target native
+moon test --target native --release
+```
+
+## Run the desktop demo
+
+```powershell
+# Interactive window (no exit timer; close the window to exit)
+moon run --target native --release examples/desktop
+
+# Explicit WARP instead of hardware adapter selection
+moon run --target native --release examples/desktop -- --warp
+
+# Scripted smoke mode (startup, scroll, resize, minimize/restore, rebuild, close)
+moon run --target native --release examples/desktop -- --smoke
+
+# 10-second scroll performance run + 2-second idle measurement
+moon run --target native --release examples/desktop -- --perf
+
+# Reusable timed scripts (run after release build)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf.ps1
+```

@@ -1,0 +1,473 @@
+// Cairn UI desktop demonstration entry point.
+// Default mode is interactive (no exit timer); --smoke and --perf drive
+// scripted validation/performance runs from the same runtime.
+
+///|
+extern "C" fn exit(code : Int32) = "exit"
+
+///|
+extern "C" fn cairn_example_process_cpu_us() -> Int64 = "cairn_example_process_cpu_us"
+
+///|
+fn sm_expect(cond : Bool, context : String) -> Unit {
+  if !cond {
+    println("SMOKE FAIL: " + context)
+    exit(1)
+  }
+}
+
+///|
+fn close_runtime(rt : @runtime.DesktopRuntime) -> Unit {
+  rt.request_close()
+  ignore(rt.pump_and_dispatch(@task_queue.monotonic_time_us()))
+  rt.close()
+}
+
+///|
+fn describe_device(info : @dxgi_device.DeviceInfo) -> String {
+  "adapter=[\{info.adapter.description}] luid=\{info.adapter.luid.to_string()} feature=\{info.feature_level_name} swap_effect=\{info.swap_effect_name} format=\{info.format_name} warp=\{info.is_warp} owns_window=\{info.owns_window}"
+}
+
+///|
+fn run_interactive(force_warp : Bool) -> Unit {
+  let rt = match
+    @runtime.DesktopRuntime::create(
+      true,
+      "Cairn UI Desktop Runtime",
+      900.0,
+      680.0,
+      force_warp,
+    ) {
+    Err(e) => {
+      println("Failed to start runtime: " + e)
+      exit(1)
+      abort("failed to start runtime")
+    }
+    Ok(r) => r
+  }
+  let info = rt.device_info()
+  println("Cairn UI Desktop Runtime started: " + describe_device(info))
+  let mut failed = false
+  while !rt.should_close() {
+    let now = @task_queue.monotonic_time_us()
+    match rt.step(now, 1) {
+      Err(e) => {
+        println("Runtime error: " + e)
+        failed = true
+        break
+      }
+      Ok((events, rendered)) => {
+        if rt.should_close() {
+          break
+        }
+        if rt.is_minimized() {
+          rt.wait_for_message()
+        } else if rt.needs_frame() {
+          @task_queue.sleep_us(4_000L)
+        } else if !rendered && events == 0L {
+          rt.wait_for_message()
+        }
+      }
+    }
+  }
+  let summary = rt.render_summary()
+  let work_desc = match summary.work {
+    Some(w) =>
+      "work p50=\{w.p50_us}us p95=\{w.p95_us}us p99=\{w.p99_us}us over_budget=\{w.over_budget_percent}%"
+    None => "work samples=0"
+  }
+  println(
+    "Cairn UI Desktop Runtime closing: frames=\{rt.frames_rendered()} queue_completed=\{rt.queue_completed_count()} \{work_desc}",
+  )
+  rt.close()
+  if failed {
+    exit(1)
+  }
+}
+
+///|
+fn smoke_pump_until(
+  rt : @runtime.DesktopRuntime,
+  want_minimized : Bool,
+) -> Bool {
+  let mut i = 0
+  while i < 120 {
+    @task_queue.sleep_us(10_000L)
+    let now = @task_queue.monotonic_time_us()
+    match rt.step(now, 0) {
+      Err(_) => ()
+      Ok((_, rendered)) => {
+        if want_minimized {
+          if rt.is_minimized() {
+            return true
+          }
+        } else if !rt.is_minimized() && (rendered || !rt.needs_frame()) {
+          return true
+        }
+      }
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
+fn run_smoke(force_warp : Bool) -> Unit {
+  let rt = match
+    @runtime.DesktopRuntime::create(
+      true,
+      "Cairn UI Desktop Smoke",
+      640.0,
+      520.0,
+      force_warp,
+    ) {
+    Err(e) => {
+      println("SMOKE FAIL: create runtime: " + e)
+      exit(1)
+      abort("smoke runtime create failed")
+    }
+    Ok(r) => r
+  }
+  let info = rt.device_info()
+  println("SMOKE START " + describe_device(info))
+  sm_expect(rt.window_hwnd() != 0UL, "window HWND is null")
+  sm_expect(rt.window_width_px() > 0, "window width is zero")
+  let mut now = @task_queue.monotonic_time_us()
+  let rendered0 = match rt.render_if_needed(now, 1) {
+    Err(e) => {
+      sm_expect(false, "initial render failed: " + e)
+      false
+    }
+    Ok(v) => v
+  }
+  sm_expect(rendered0, "initial frame was not rendered")
+  let b0 = match rt.button_bounds() {
+    Some(b) => b
+    None => {
+      sm_expect(false, "button bounds missing")
+      { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    }
+  }
+  let edge_x = b0.x + b0.w - 4.0
+  let edge_y = b0.y + b0.h / 2.0
+  let px0 = match rt.read_offscreen_pixel_at_dip(edge_x, edge_y) {
+    Ok(p) => p
+    Err(e) => {
+      sm_expect(false, "initial pixel read failed: " + e)
+      0U
+    }
+  }
+  println(
+    "SMOKE IMAGE initial_button=0x\{px0.to_string(radix=16)} expected=0xff3366cc",
+  )
+  sm_expect(px0 == 0xFF3366CCU, "initial button pixel mismatch")
+  // Scroll through the viewport (synthetic wheel event through the same scene
+  // pipeline; layout must be reused).
+  let vp = match rt.viewport_bounds() {
+    Some(v) => v
+    None => {
+      sm_expect(false, "viewport bounds missing")
+      { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    }
+  }
+  let vx = vp.x + vp.w / 2.0
+  let vy = vp.y + vp.h / 2.0
+  match rt.inject_wheel_at(vx, vy, -4.0, now) {
+    Err(e) => sm_expect(false, "inject wheel failed: " + e)
+    Ok(_) => ()
+  }
+  now = @task_queue.monotonic_time_us()
+  match rt.render_if_needed(now, 1) {
+    Err(e) => sm_expect(false, "scroll render failed: " + e)
+    Ok(rendered) => sm_expect(rendered, "scroll did not render")
+  }
+  sm_expect(rt.scroll_y() > 0.0, "scroll offset did not advance")
+  let scroll_stats = rt.last_layout_stats()
+  sm_expect(
+    scroll_stats.recomputed_nodes == 0 &&
+    scroll_stats.reused_nodes == scroll_stats.total_nodes,
+    "scroll invalidated layout",
+  )
+  println(
+    "SMOKE SCROLL scroll_y=\{rt.scroll_y()} reused=\{scroll_stats.reused_nodes} total=\{scroll_stats.total_nodes}",
+  )
+  // Click toggles reactive color and animation.
+  let bx = b0.x + b0.w / 2.0
+  let by = b0.y + b0.h / 2.0
+  match rt.inject_click_at(bx, by, now) {
+    Err(e) => sm_expect(false, "inject click failed: " + e)
+    Ok(rep) => sm_expect(rep.target == rt.button_id(), "click target mismatch")
+  }
+  sm_expect(rt.click_count() == 1, "click count did not increment")
+  sm_expect(rt.button_color() == 0xFFCC6633U, "button color did not toggle")
+  @task_queue.sleep_us(30_000L)
+  now = @task_queue.monotonic_time_us()
+  match rt.render_if_needed(now, 1) {
+    Err(e) => sm_expect(false, "click render failed: " + e)
+    Ok(rendered) => sm_expect(rendered, "click did not render")
+  }
+  let px1 = match rt.read_offscreen_pixel_at_dip(edge_x, edge_y) {
+    Ok(p) => p
+    Err(e) => {
+      sm_expect(false, "clicked pixel read failed: " + e)
+      0U
+    }
+  }
+  println(
+    "SMOKE IMAGE clicked_button=0x\{px1.to_string(radix=16)} expected=0xffcc6633",
+  )
+  sm_expect(px1 == 0xFFCC6633U, "clicked button pixel mismatch")
+  sm_expect(rt.queue_checksum_mismatches() == 0L, "queue checksum mismatch")
+  // Resize window and swapchain target.
+  let old_w = rt.window_width_px()
+  match rt.resize_window(720.0, 580.0) {
+    Err(e) => sm_expect(false, "resize failed: " + e)
+    Ok(_) => ()
+  }
+  @task_queue.sleep_us(30_000L)
+  now = @task_queue.monotonic_time_us()
+  match rt.step(now, 1) {
+    Err(e) => sm_expect(false, "post-resize step failed: " + e)
+    Ok(_) => ()
+  }
+  now = @task_queue.monotonic_time_us()
+  match rt.render_if_needed(now, 1) {
+    Err(e) => sm_expect(false, "post-resize render failed: " + e)
+    Ok(_) => ()
+  }
+  sm_expect(rt.window_width_px() != old_w, "window did not resize")
+  let b1 = match rt.button_bounds() {
+    Some(b) => b
+    None => {
+      sm_expect(false, "post-resize button bounds missing")
+      b0
+    }
+  }
+  let px2 = match
+    rt.read_offscreen_pixel_at_dip(b1.x + b1.w - 4.0, b1.y + b1.h / 2.0) {
+    Ok(p) => p
+    Err(e) => {
+      sm_expect(false, "post-resize pixel read failed: " + e)
+      0U
+    }
+  }
+  println(
+    "SMOKE RESIZE width=\{rt.window_width_px()} button_pixel=0x\{px2.to_string(radix=16)}",
+  )
+  sm_expect(px2 == 0xFFCC6633U, "post-resize button pixel mismatch")
+  // Minimize pauses rendering; restore rebuilds the target and redraws.
+  match rt.minimize_window() {
+    Err(e) => sm_expect(false, "minimize failed: " + e)
+    Ok(_) => ()
+  }
+  sm_expect(smoke_pump_until(rt, true), "window did not reach minimized state")
+  let paused_now = @task_queue.monotonic_time_us()
+  let paused_render = match rt.render_if_needed(paused_now, 1) {
+    Err(e) => {
+      sm_expect(false, "minimized render check failed: " + e)
+      true
+    }
+    Ok(v) => v
+  }
+  sm_expect(!paused_render, "minimized window rendered a frame")
+  println("SMOKE MINIMIZE paused=true")
+  match rt.restore_window() {
+    Err(e) => sm_expect(false, "restore failed: " + e)
+    Ok(_) => ()
+  }
+  sm_expect(smoke_pump_until(rt, false), "window did not restore")
+  let restored_now = @task_queue.monotonic_time_us()
+  match rt.render_if_needed(restored_now, 1) {
+    Err(e) => sm_expect(false, "restore render failed: " + e)
+    Ok(rendered) => sm_expect(rendered, "restore did not render")
+  }
+  let px3 = match
+    rt.read_offscreen_pixel_at_dip(b1.x + b1.w - 4.0, b1.y + b1.h / 2.0) {
+    Ok(p) => p
+    Err(e) => {
+      sm_expect(false, "post-restore pixel read failed: " + e)
+      0U
+    }
+  }
+  println(
+    "SMOKE MINIMIZE_RESTORE pixel=0x\{px3.to_string(radix=16)} expected=0xffcc6633",
+  )
+  sm_expect(px3 == 0xFFCC6633U, "post-restore pixel mismatch")
+  // Controlled device rebuild.
+  match rt.simulate_device_loss_and_rebuild() {
+    Err(e) => sm_expect(false, "device rebuild failed: " + e)
+    Ok(info) =>
+      sm_expect(info.recovery_count >= 1, "recovery count not incremented")
+  }
+  now = @task_queue.monotonic_time_us()
+  match rt.render_if_needed(now, 1) {
+    Err(e) => sm_expect(false, "post-rebuild render failed: " + e)
+    Ok(rendered) => sm_expect(rendered, "post-rebuild frame not rendered")
+  }
+  let px4 = match
+    rt.read_offscreen_pixel_at_dip(b1.x + b1.w - 4.0, b1.y + b1.h / 2.0) {
+    Ok(p) => p
+    Err(e) => {
+      sm_expect(false, "post-rebuild pixel read failed: " + e)
+      0U
+    }
+  }
+  println(
+    "SMOKE REBUILD recovery=\{rt.recovery_count()} pixel=0x\{px4.to_string(radix=16)}",
+  )
+  sm_expect(px4 == 0xFFCC6633U, "post-rebuild button pixel mismatch")
+  sm_expect(rt.queue_checksum_mismatches() == 0L, "queue checksum mismatch")
+  let frames = rt.frames_rendered()
+  close_runtime(rt)
+  sm_expect(rt.is_closed(), "runtime did not close")
+  println(
+    "SMOKE PASS frames=\{frames} queue_submitted=\{rt.queue_submitted_count()} queue_completed=\{rt.queue_completed_count()}",
+  )
+  exit(0)
+}
+
+///|
+fn phase_describe(name : String, ps : @frame_stats.PhaseStats?) -> String {
+  match ps {
+    Some(p) =>
+      "\{name}: n=\{p.count} p50=\{p.p50_us}us p95=\{p.p95_us}us p99=\{p.p99_us}us over_budget=\{p.over_budget_percent}% ratio=\{p.over_budget_ratio}"
+    None => "\{name}: n=0"
+  }
+}
+
+///|
+fn run_perf(force_warp : Bool) -> Unit {
+  let rt = match
+    @runtime.DesktopRuntime::create(
+      true,
+      "Cairn UI Desktop Perf",
+      900.0,
+      680.0,
+      force_warp,
+    ) {
+    Err(e) => {
+      println("PERF FAIL: create runtime: " + e)
+      exit(1)
+      abort("perf runtime create failed")
+    }
+    Ok(r) => r
+  }
+  println("PERF START " + describe_device(rt.device_info()))
+  let warm = @task_queue.monotonic_time_us()
+  match rt.render_if_needed(warm, 1) {
+    Err(e) => {
+      println("PERF FAIL: warmup: " + e)
+      exit(1)
+    }
+    Ok(_) => ()
+  }
+  let vp = match rt.viewport_bounds() {
+    Some(v) => v
+    None => {
+      println("PERF FAIL: missing viewport bounds")
+      exit(1)
+      abort("missing viewport bounds")
+    }
+  }
+  let vx = vp.x + vp.w / 2.0
+  let vy = vp.y + vp.h / 2.0
+  let seconds = 10L
+  let start = @task_queue.monotonic_time_us()
+  let deadline = start + seconds * 1_000_000L
+  let mut down = true
+  let mut scroll_steps = 0
+  while @task_queue.monotonic_time_us() < deadline {
+    if rt.scroll_y() >= rt.max_scroll() - 0.001 {
+      down = false
+    } else if rt.scroll_y() <= 0.001 {
+      down = true
+    }
+    let delta = if down { -3.0 } else { 3.0 }
+    let now = @task_queue.monotonic_time_us()
+    match rt.inject_wheel_at(vx, vy, delta, now) {
+      Err(e) => {
+        println("PERF FAIL: wheel inject: " + e)
+        exit(1)
+      }
+      Ok(_) => ()
+    }
+    match rt.step(now, 1) {
+      Err(e) => {
+        println("PERF FAIL: step: " + e)
+        exit(1)
+      }
+      Ok(_) => scroll_steps = scroll_steps + 1
+    }
+  }
+  let end = @task_queue.monotonic_time_us()
+  let elapsed_us = if end >= start { end - start } else { 1L }
+  let summary = rt.render_summary()
+  println(
+    "PERF SCROLL seconds=10 frames=\{rt.frames_rendered()} scroll_steps=\{scroll_steps} elapsed_us=\{elapsed_us}",
+  )
+  println("PERF " + phase_describe("layout", summary.layout))
+  println("PERF " + phase_describe("paint", summary.paint))
+  println("PERF " + phase_describe("present", summary.present))
+  println("PERF " + phase_describe("work", summary.work))
+  // Measure idle load after scrolling stops: no rendering should occur.
+  let cpu_before = cairn_example_process_cpu_us()
+  let idle_frames_before = rt.frames_rendered()
+  let idle_start = @task_queue.monotonic_time_us()
+  let idle_deadline = idle_start + 2_000_000L
+  while @task_queue.monotonic_time_us() < idle_deadline {
+    let now = @task_queue.monotonic_time_us()
+    match rt.pump_and_dispatch(now) {
+      Err(e) => {
+        println("PERF FAIL: idle pump: " + e)
+        exit(1)
+      }
+      Ok(_) => ()
+    }
+    @task_queue.sleep_us(20_000L)
+  }
+  let cpu_after = cairn_example_process_cpu_us()
+  let idle_frames = rt.frames_rendered() - idle_frames_before
+  let cpu_ms = if cpu_before >= 0L && cpu_after >= cpu_before {
+    (cpu_after - cpu_before) / 1_000L
+  } else {
+    -1L
+  }
+  println(
+    "PERF_IDLE duration=2s idle_frames=\{idle_frames} cpu_ms=\{cpu_ms} needs_frame=\{rt.needs_frame()}",
+  )
+  println("PERF_METRICS_JSON " + rt.metrics_json())
+  close_runtime(rt)
+  exit(0)
+}
+
+///|
+fn main {
+  let args = @env.args()
+  let mut force_warp = false
+  let mut mode = 0
+  let mut i = 1
+  let n = args.length()
+  while i < n {
+    let a = args[i]
+    if a == "--warp" {
+      force_warp = true
+    } else if a == "--smoke" {
+      mode = 1
+    } else if a == "--perf" {
+      mode = 2
+    } else if a == "--help" || a == "-h" {
+      println(
+        "Usage: desktop [--warp] [--smoke | --perf]\n  default: interactive window (close to exit)\n  --smoke: scripted validation with timeout-friendly exit\n  --perf: 10s scripted scroll performance run + 2s idle measurement",
+      )
+      exit(0)
+    }
+    i = i + 1
+  }
+  if mode == 1 {
+    run_smoke(force_warp)
+  } else if mode == 2 {
+    run_perf(force_warp)
+  } else {
+    run_interactive(force_warp)
+  }
+}

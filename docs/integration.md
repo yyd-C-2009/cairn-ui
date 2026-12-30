@@ -165,3 +165,87 @@ Runtime tests (14, all passing):
 
 Module status: all 14 renamed module test suites still pass; total native tests
 now 242, passed 242, failed 0 (`moon test --target native`).
+
+## Phase 5: desktop example, smoke, release and performance handoff
+
+Entry point: `examples/desktop/` (`desktop` executable). Default mode is an
+interactive visible window with no exit timer; `--warp` forces WARP, `--smoke`
+runs the timed scripted validation, and `--perf` runs a 10-second scripted
+scroll performance experiment followed by a 2-second idle measurement. Reusable
+timed wrappers: `scripts/smoke.ps1` and `scripts/perf.ps1`.
+
+Build/test results:
+- `moon check --target native`: exit 0, 0 errors, 35 warnings (25 existing
+  module lint warnings + 10 runtime unused-field/error-annotation warnings).
+- `moon build --target native`: exit 0.
+- `moon build --target native --release`: exit 0 (desktop.exe built).
+- `moon test --target native`: exit 0, 242/242 passed.
+- `moon test --target native --release`: exit 0, 242/242 passed.
+- Interactive release launch check: process stayed alive after 4 seconds with
+  no auto-exit timer, then was terminated externally.
+
+Release smoke (`scripts/smoke.ps1`, three consecutive launches with per-run
+60s timeout): all three rounds exited 0 and printed the expected image checks.
+Each round recorded: hardware `Intel(R) Arc(TM) B390 GPU` LUID
+`(high=0,low=76904)`, feature level `11_1`, `FLIP_DISCARD`,
+`B8G8R8A8_UNORM`, borrowed HWND (`owns_window=false`); initial button pixel
+`0xff3366cc`; scroll `scroll_y=96`, layout `reused=32 total=32`; clicked
+button pixel `0xffcc6633`; resize width 1440 px; minimize paused (`render=false`);
+restore pixel `0xffcc6633`; controlled rebuild recovery=1 with pixel
+`0xffcc6633`; 8 frames, 8 queue submissions/completions, exit 0.
+
+Release performance (`scripts/perf.ps1`, three 10s scroll runs, same 900x680
+window/DPI/data/power mode, uniform 16667us budget):
+
+| run | frames | layout p50/p95/p99 us | paint p50/p95/p99 us | present p50/p95/p99 us | work p50/p95/p99 us | work over budget | idle 2s frames / cpu |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 603 | 11 / 21 / 28 | 970 / 1378 / 1730 | 15515 / 16142 / 16378 | 16478 / 16876 / 17074 | 19.24% | 0 / 0 ms |
+| 2 | 600 | 12 / 27 / 39 | 925 / 1388 / 1666 | 15543 / 16048 / 16259 | 16477 / 16779 / 17030 | 14.17% | 0 / 0 ms |
+| 3 | 592 | 13 / 27 / 42 | 912 / 1373 / 1691 | 15488 / 16058 / 16629 | 16469 / 16793 / 17234 | 12.33% | 0 / 31 ms |
+
+Additional observed phases (run 1 p50/p95/p99 us): input 14/22/24; scene build
+57/98/117; submit 62/129/170. Frame series producer timestamp intervals:
+p50 ≈ 16666us, p95 ≈ 16942-17027us, p99 ≈ 17234-22101us (run 3 had one
+166ms outlier); no derived FPS is reported because the b08 schema explicitly
+forbids conflating submit/present timing with display frame rate. Queue
+counters showed zero checksum mismatches across all runs (603/603, 600/600,
+592/591 completions). `present_us` includes the blocking Present call and is
+reported as a stage timing only.
+
+14-package integration table:
+
+| locked id | semantic package | wired role | tests |
+| --- | --- | --- | --- |
+| a01 | win32_window | window/HWND/DPI/events/minimize/restore | 11 |
+| a02 | dxgi_device | adapter/device/swapchain/present/recover | 16 |
+| a03 | d2d_renderer | Direct2D fill/line/text/image/clip/offset/blit | 15 |
+| a04 | directwrite | DirectWrite measure for scene text layout | 7 |
+| a05 | texture_pool | device-bound texture create/upload/pin/generation | 16 |
+| a06 | task_queue | owned-byte frame payload queue/checksum/latest | 10 |
+| b01 | reactive | signals/computed/effects for UI state | 12 |
+| b02 | layout | incremental flex layout/reuse | 18 |
+| b03 | widget_tree | keyed tree, dirty markers, subtree removal | 13 |
+| b04 | input | capture/target/bubble dispatch, focus, capture | 44 |
+| b05 | display_list | display list build/validate/publish snapshot | 8 |
+| b06 | animation | timeline/easing/pause/cancel/idle scheduling | 15 |
+| b07 | spatial_index | rect/damage normalization, row visibility query | 17 |
+| b08 | frame_stats | RenderStats aggregation, frame series, JSON | 25 |
+
+Final naming scan: the documented content scan reports only the 8 Windows SDK
+`IDXGIAdapter1` COM interface lines in `modules/dxgi_device/d3d11_stub.cpp`
+(external ABI name, retained deliberately); all modules/runtime/examples/scripts
+paths are free of task-number names.
+Known limits / unresolved items:
+- Real OS/driver-driven device loss was not forced; controlled rebuild uses the
+  injected-loss hook on real D3D11 objects and verifies swapchain resize
+  restoration, renderer/pool recreation, generation bump and stale ResourceId
+  rejection.
+- Physical mouse-wheel hardware and physically moving the window between
+  DPI monitors were not automated; wheel input is exercised through the same
+  contract event/input pipeline, and DPI scale is exercised on this machine's
+  actual 192-DPI output (plus scaled snapshot tests).
+- `TaskQueue` is a generic owned-byte queue, not a persistent render thread.
+  GPU resources are centralized on the single UI/main owner thread; queue
+  workers only perform owned-byte checksum tasks and no MoonBit GC pointers
+  cross threads. A separate off-main persistent render thread remains a scope
+  decision rather than a verified feature.

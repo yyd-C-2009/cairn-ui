@@ -1,0 +1,15 @@
+import {
+  "yyd-C-2009/cairn-ui/runtime" @runtime,
+  "yyd-C-2009/cairn-ui/modules/task_queue" @task_queue,
+  "yyd-C-2009/cairn-ui/modules/frame_stats" @frame_stats,
+  "yyd-C-2009/cairn-ui/modules/dxgi_device" @dxgi_device,
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")
+
+options(
+  "native-stub": [ "perf_stub.c" ],
+)
