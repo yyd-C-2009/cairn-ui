@@ -68,6 +68,13 @@ priv struct PinnedImage {
 }
 
 ///|
+priv struct InjectedFault {
+  category : RecoveryCategory
+  stage : String
+  remaining : Int32
+}
+
+///|
 /// Owns the per-window graphics stack. `device` is the DXGI device/swapchain,
 /// `renderer` the Direct2D target and presentation bridge, `text` the
 /// DirectWrite measure engine, and `gpu`/`pool` the texture backend and pool.
@@ -84,6 +91,7 @@ pub struct GraphicsStack {
   priv mut closed : Bool
   priv mut frames_rendered : Int64
   priv mut recoveries : Int32
+  priv injected_faults : Array[InjectedFault]
 }
 
 ///|
@@ -176,6 +184,7 @@ pub fn GraphicsStack::create(
     closed: false,
     frames_rendered: 0L,
     recoveries: 0,
+    injected_faults: [],
   })
 }
 
@@ -592,4 +601,356 @@ pub fn GraphicsStack::is_device_lost(self : GraphicsStack) -> Bool {
     @dxgi_device.DeviceStatus::Lost(_) => true
     _ => false
   }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum RecoveryCategory {
+  TargetRebuild
+  DeviceRemoved
+  DeviceReset
+  Ordinary
+}
+
+///|
+pub(all) struct GraphicsError {
+  category : RecoveryCategory
+  stage : String
+  hresult : Int32
+  detail : String
+}
+
+///|
+fn recovery_category_name(c : RecoveryCategory) -> String {
+  match c {
+    TargetRebuild => "target_rebuild"
+    DeviceRemoved => "device_removed"
+    DeviceReset => "device_reset"
+    Ordinary => "ordinary"
+  }
+}
+
+///|
+pub fn GraphicsError::to_string(self : GraphicsError) -> String {
+  "\{self.stage} [\{recovery_category_name(self.category)}] HRESULT=0x\{self.hresult.reinterpret_as_uint().to_string(radix=16)}: \{self.detail}"
+}
+
+///|
+pub fn GraphicsError::is_recoverable(self : GraphicsError) -> Bool {
+  match self.category {
+    TargetRebuild | DeviceRemoved | DeviceReset => true
+    Ordinary => false
+  }
+}
+
+///|
+fn classify_hresult(hresult : Int32, stage : String, target : Bool, detail : String) -> GraphicsError {
+  let category = if hresult == @dxgi_device.HRESULT_DXGI_ERROR_DEVICE_REMOVED {
+    DeviceRemoved
+  } else if hresult == @dxgi_device.HRESULT_DXGI_ERROR_DEVICE_RESET {
+    DeviceReset
+  } else if target {
+    TargetRebuild
+  } else {
+    Ordinary
+  }
+  { category, stage, hresult, detail }
+}
+
+///|
+fn classify_gpu_error(stage : String, err : @dxgi_device.GpuError, target : Bool) -> GraphicsError {
+  classify_hresult(err.hresult, stage, target, err.detail)
+}
+
+///|
+fn classify_renderer_error(
+  stage : String,
+  err : @d2d_renderer.RendererError,
+  target : Bool,
+) -> GraphicsError {
+  // Renderer phases 9..13/28 are offscreen target/swapchain target creation or
+  // copy; they are target-rebuild candidates unless an HRESULT says lost/reset.
+  let phase_target = err.phase == 9 || err.phase == 10 || err.phase == 11 ||
+    err.phase == 13 || err.phase == 28 || err.phase == 29
+  classify_hresult(err.hresult, stage, target || phase_target, err.detail)
+}
+
+///|
+/// Controlled fault injection for R2.1 recovery tests. Faults fire at the next
+/// real render/present or resize call, never by calling rebuild directly.
+pub fn GraphicsStack::inject_fault_for_test(
+  self : GraphicsStack,
+  category : RecoveryCategory,
+  stage : String,
+  count : Int32,
+) -> Unit {
+  self.injected_faults.push({ category, stage, remaining: count.max(1) })
+}
+
+///|
+fn GraphicsStack::take_injected_fault(
+  self : GraphicsStack,
+  want_resize : Bool,
+) -> GraphicsError? {
+  for i in 0..<self.injected_faults.length() {
+    let f = self.injected_faults[i]
+    let is_resize = f.stage == "resize"
+    if f.remaining > 0 && is_resize == want_resize {
+      self.injected_faults[i] = { ..f, remaining: f.remaining - 1 }
+      // Device-loss categories must really put the DXGI device into lost
+      // state so the shared recovery path is exercised end-to-end.
+      match f.category {
+        DeviceRemoved | DeviceReset => self.device.inject_loss_for_test()
+        _ => ()
+      }
+      let hr = match f.category {
+        DeviceRemoved => @dxgi_device.HRESULT_DXGI_ERROR_DEVICE_REMOVED
+        DeviceReset => @dxgi_device.HRESULT_DXGI_ERROR_DEVICE_RESET
+        TargetRebuild => -2147467259
+        Ordinary => -2147467259
+      }
+      return Some({
+        category: f.category,
+        stage: f.stage,
+        hresult: hr,
+        detail: "controlled injected graphics fault",
+      })
+    }
+  }
+  None
+}
+
+///|
+pub fn GraphicsStack::render_to_backbuffer_detailed(
+  self : GraphicsStack,
+  frame : @c.FrameSnapshot,
+  layout_us : Int64,
+) -> Result[@c.RenderStats, GraphicsError] {
+  if self.closed || !self.gpu_live {
+    return Err({
+      category: Ordinary,
+      stage: "render",
+      hresult: 0,
+      detail: "graphics stack is closed",
+    })
+  }
+  match self.take_injected_fault(false) {
+    Some(err) => return Err(err)
+    None => ()
+  }
+  let ids = collect_image_ids(frame.commands)
+  self.renderer.clear_images()
+  let pinned : Array[PinnedImage] = []
+  let mut failure : GraphicsError? = None
+  for id in ids {
+    match failure {
+      Some(_) => ()
+      None =>
+        match self.pool.pin(id) {
+          Err(e) => failure = Some({
+            category: Ordinary,
+            stage: "bind_image",
+            hresult: 0,
+            detail: texture_error_to_string(e),
+          })
+          Ok(handle) =>
+            match self.renderer.bind_image(id, handle) {
+              Err(e) => {
+                ignore(self.pool.unpin(id))
+                failure = Some({
+                  category: Ordinary,
+                  stage: "bind_image",
+                  hresult: 0,
+                  detail: e,
+                })
+              }
+              Ok(_) => pinned.push({ id, })
+            }
+        }
+    }
+  }
+  match failure {
+    Some(e) => {
+      self.unpin_images(pinned)
+      self.renderer.clear_images()
+      return Err(e)
+    }
+    None => ()
+  }
+  let result : Result[@c.RenderStats, GraphicsError] = match
+    self.renderer.render_frame_typed(frame) {
+    Err(e) =>
+      Err(classify_renderer_error("draw", e, false))
+    Ok(stats) =>
+      match self.renderer.blit_to_backbuffer_typed() {
+        Err(e) =>
+          Err(classify_renderer_error("copy", e, false))
+        Ok(_) => {
+          let blit_us = 0L
+          ignore(blit_us)
+          Ok({
+            seq: stats.seq,
+            layout_us,
+            paint_us: stats.paint_us,
+            present_us: 0L,
+          })
+        }
+      }
+  }
+  self.unpin_images(pinned)
+  self.renderer.clear_images()
+  match result {
+    Err(e) => Err(e)
+    Ok(stats) => {
+      self.frames_rendered = self.frames_rendered + 1L
+      Ok(stats)
+    }
+  }
+}
+
+///|
+pub fn GraphicsStack::present_detailed(
+  self : GraphicsStack,
+  sync_interval : Int32,
+) -> Result[PresentResult, GraphicsError] {
+  if self.closed {
+    return Err({
+      category: Ordinary,
+      stage: "present",
+      hresult: 0,
+      detail: "graphics stack is closed",
+    })
+  }
+  let started = @task_queue.monotonic_time_us()
+  match self.device.present(sync_interval=sync_interval) {
+    Err(e) => Err(classify_gpu_error("present", e, false))
+    Ok(outcome) => {
+      let finished = @task_queue.monotonic_time_us()
+      let elapsed_us = if finished >= started { finished - started } else { 0L }
+      Ok({ elapsed_us, occluded: outcome.occluded, })
+    }
+  }
+}
+
+///|
+pub fn GraphicsStack::render_and_present_detailed(
+  self : GraphicsStack,
+  frame : @c.FrameSnapshot,
+  layout_us : Int64,
+  sync_interval : Int32,
+) -> Result[@c.RenderStats, GraphicsError] {
+  match self.render_to_backbuffer_detailed(frame, layout_us) {
+    Err(e) => Err(e)
+    Ok(stats) =>
+      match self.present_detailed(sync_interval) {
+        Err(e) => Err(e)
+        Ok(present) =>
+          Ok({
+            seq: stats.seq,
+            layout_us: stats.layout_us,
+            paint_us: stats.paint_us,
+            present_us: present.elapsed_us,
+          })
+      }
+  }
+}
+
+///|
+pub fn GraphicsStack::resize_detailed(
+  self : GraphicsStack,
+  width_px : Int32,
+  height_px : Int32,
+) -> Result[Unit, GraphicsError] {
+  if self.closed {
+    return Err({
+      category: Ordinary,
+      stage: "resize",
+      hresult: 0,
+      detail: "graphics stack is closed",
+    })
+  }
+  if width_px <= 0 || height_px <= 0 {
+    return Err({
+      category: Ordinary,
+      stage: "resize",
+      hresult: -2147024809,
+      detail: "dimensions must be positive",
+    })
+  }
+  match self.take_injected_fault(true) {
+    Some(err) => return Err(err)
+    None => ()
+  }
+  match self.device.resize(width_px, height_px) {
+    Err(e) => return Err(classify_gpu_error("resize_swapchain", e, false))
+    Ok(_) => ()
+  }
+  match self.renderer.resize_typed(width_px, height_px) {
+    Err(e) => return Err(classify_renderer_error("resize_target", e, true))
+    Ok(_) => ()
+  }
+  self.width_px = width_px
+  self.height_px = height_px
+  Ok(())
+}
+
+///|
+/// Shared production/test rebuild path for device loss at the current target
+/// size. Recreates device/swapchain/renderer and rebinds the pool so old
+/// ResourceIds are rejected.
+pub fn GraphicsStack::rebuild_for_target(
+  self : GraphicsStack,
+  width_px : Int32,
+  height_px : Int32,
+) -> Result[@dxgi_device.DeviceInfo, String] {
+  if width_px <= 0 || height_px <= 0 {
+    return Err("rebuild target dimensions must be positive")
+  }
+  if self.closed || !self.gpu_live {
+    return Err("graphics stack is closed")
+  }
+  match self.device.device_status() {
+    @dxgi_device.DeviceStatus::Lost(_) => ()
+    @dxgi_device.DeviceStatus::Ready =>
+      return Err("rebuild_for_target: device is healthy")
+    @dxgi_device.DeviceStatus::Disposed =>
+      return Err("rebuild_for_target: device is disposed")
+  }
+  self.width_px = width_px
+  self.height_px = height_px
+  self.rebuild_after_loss()
+}
+
+///|
+/// Target-only rebuild for renderer offscreen target errors without losing the
+/// DXGI device: closes renderer (releases target refs), creates a new renderer
+/// against current swapchain/size and keeps the existing device/pool.
+pub fn GraphicsStack::rebuild_target(
+  self : GraphicsStack,
+  width_px : Int32,
+  height_px : Int32,
+) -> Result[@dxgi_device.DeviceInfo, String] {
+  if self.closed || !self.gpu_live {
+    return Err("graphics stack is closed")
+  }
+  if width_px <= 0 || height_px <= 0 {
+    return Err("target rebuild dimensions must be positive")
+  }
+  self.renderer.close()
+  self.width_px = width_px
+  self.height_px = height_px
+  let dev_ptr = self.device.borrowed_device_ptr()
+  let sc_ptr = self.device.borrowed_swapchain_ptr()
+  match self.device.resize(width_px, height_px) {
+    Err(e) => return Err("target swapchain resize failed: " + e.to_string())
+    Ok(_) => ()
+  }
+  let new_renderer = match
+    @d2d_renderer.Renderer::new_for_swapchain(dev_ptr, sc_ptr, width_px, height_px) {
+    Err(e) => return Err("target renderer create failed: " + e)
+    Ok(r) => r
+  }
+  self.renderer = new_renderer
+  self.recoveries = self.recoveries + 1
+  Ok(self.device.info())
 }

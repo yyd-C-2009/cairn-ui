@@ -885,3 +885,57 @@ pub fn Renderer::read_backbuffer_pixel(
     Ok(_) => Ok(cairn_d2d_last_pixel())
   }
 }
+
+///|
+/// Structured renderer error preserving FFI phase and HRESULT for callers that
+/// classify recoverable device/target failures without inspecting strings.
+pub(all) struct RendererError {
+  phase : Int32
+  hresult : Int32
+  detail : String
+}
+
+///|
+pub fn RendererError::to_string(self : RendererError) -> String {
+  "phase=\{self.phase} HRESULT=0x\{self.hresult.reinterpret_as_uint().to_string(radix=16)}: \{self.detail}"
+}
+
+///|
+fn capture_renderer_error(detail : String) -> RendererError {
+  let phase = cairn_d2d_last_error_phase()
+  let hr = cairn_d2d_last_error_hr()
+  { phase, hresult: hr, detail }
+}
+
+///|
+pub fn Renderer::render_frame_typed(
+  self : Renderer,
+  frame : @c.FrameSnapshot,
+) -> Result[@c.RenderStats, RendererError] {
+  match self.render_frame(frame) {
+    Ok(stats) => Ok(stats)
+    Err(e) => Err(capture_renderer_error(e))
+  }
+}
+
+///|
+pub fn Renderer::blit_to_backbuffer_typed(
+  self : Renderer,
+) -> Result[Unit, RendererError] {
+  match self.blit_to_backbuffer() {
+    Ok(_) => Ok(())
+    Err(e) => Err(capture_renderer_error(e))
+  }
+}
+
+///|
+pub fn Renderer::resize_typed(
+  self : Renderer,
+  width_px : Int32,
+  height_px : Int32,
+) -> Result[Unit, RendererError] {
+  match self.resize(width_px, height_px) {
+    Ok(_) => Ok(())
+    Err(e) => Err(capture_renderer_error(e))
+  }
+}

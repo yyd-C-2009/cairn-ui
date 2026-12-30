@@ -17,6 +17,7 @@ pub struct Renderer {
 pub fn Renderer::attach_swapchain(Self, UInt64) -> Result[Unit, String]
 pub fn Renderer::bind_image(Self, @contracts.ResourceId, UInt64) -> Result[Unit, String]
 pub fn Renderer::blit_to_backbuffer(Self) -> Result[Unit, String]
+pub fn Renderer::blit_to_backbuffer_typed(Self) -> Result[Unit, RendererError]
 pub fn Renderer::clear_images(Self) -> Unit
 pub fn Renderer::close(Self) -> Unit
 pub fn Renderer::has_swapchain(Self) -> Bool
@@ -27,9 +28,18 @@ pub fn Renderer::new_for_swapchain(UInt64, UInt64, Int32, Int32) -> Result[Self,
 pub fn Renderer::read_backbuffer_pixel(Self, Int32, Int32) -> Result[UInt32, String]
 pub fn Renderer::read_pixel(Self, Int32, Int32) -> Result[UInt32, String]
 pub fn Renderer::render_frame(Self, @contracts.FrameSnapshot) -> Result[@contracts.RenderStats, String]
+pub fn Renderer::render_frame_typed(Self, @contracts.FrameSnapshot) -> Result[@contracts.RenderStats, RendererError]
 pub fn Renderer::resize(Self, Int32, Int32) -> Result[Unit, String]
+pub fn Renderer::resize_typed(Self, Int32, Int32) -> Result[Unit, RendererError]
 pub fn Renderer::width(Self) -> Int32
 pub impl @contracts.Renderer for Renderer
+
+pub(all) struct RendererError {
+  phase : Int32
+  hresult : Int32
+  detail : String
+}
+pub fn RendererError::to_string(Self) -> String
 
 // Type aliases
 

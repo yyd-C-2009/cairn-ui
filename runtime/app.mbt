@@ -73,6 +73,8 @@ pub struct DesktopRuntime {
   priv mut last_snapshot_seq : Int64
   priv mut last_input_us : Int64
   priv mut last_submit_us : Int64
+  priv mut demo_texture_id : @c.ResourceId?
+  priv mut pending_recovery : RecoveryCategory?
 }
 
 ///|
@@ -172,6 +174,8 @@ pub fn DesktopRuntime::create_with_wheel_step(
     last_snapshot_seq: 0L,
     last_input_us: 0L,
     last_submit_us: 0L,
+    demo_texture_id: None,
+    pending_recovery: None,
   }
   match runtime.attach_demo_texture() {
     Err(e) => {
@@ -188,6 +192,7 @@ fn DesktopRuntime::attach_demo_texture(
   self : DesktopRuntime,
 ) -> Result[Unit, String] {
   let bytes = demo_image_bytes(32, 32)
+  self.scene.set_image_resource(None)
   let id = match
     self.graphics.create_texture(
       32,
@@ -198,6 +203,7 @@ fn DesktopRuntime::attach_demo_texture(
     Err(e) => return Err("demo texture create failed: " + e)
     Ok(id) => id
   }
+  self.demo_texture_id = Some(id)
   self.scene.set_image_resource(Some(id))
   Ok(())
 }
@@ -284,13 +290,22 @@ fn DesktopRuntime::sync_window_state(
     }
     return Ok(())
   }
+  match self.pending_recovery {
+    Some(cat) => {
+      match self.perform_graphics_recovery(cat) {
+        Err(e) => return Err("deferred graphics recovery failed: " + e)
+        Ok(_) => ()
+      }
+    }
+    None => ()
+  }
   if self.minimized {
     self.minimized = false
     if self.paused_anim_on_minimize {
       ignore(self.scene.resume_animation(now_us))
       self.paused_anim_on_minimize = false
     }
-    match self.graphics.resize(w_px, h_px) {
+    match self.resize_graphics_with_recovery(w_px, h_px) {
       Err(e) => return Err("restore resize failed: " + e)
       Ok(_) => ()
     }
@@ -305,7 +320,7 @@ fn DesktopRuntime::sync_window_state(
   let need_dpi_refresh = dpi != self.last_dpi
   if need_resize || need_dpi_refresh {
     if need_resize {
-      match self.graphics.resize(w_px, h_px) {
+      match self.resize_graphics_with_recovery(w_px, h_px) {
         Err(e) => return Err("window resize failed: " + e)
         Ok(_) => ()
       }
@@ -460,54 +475,75 @@ pub fn DesktopRuntime::render_if_needed(
   if !self.scene.is_dirty() {
     return Ok(false)
   }
-  let seq = self.seq + 1L
-  let scale = self.win.scale()
-  let frame = match self.scene.build_snapshot(seq, scale) {
-    Err(e) => return Err("build_snapshot failed: " + e)
-    Ok(f) => f
-  }
-  let layout_us = self.scene.last_layout_us()
-  self.metrics.record_scene_build_us(self.scene.last_build_us())
-  // Encode and submit the frame snapshot bytes through the bounded queue.
-  let submit_start = @task_queue.monotonic_time_us()
-  let payload = encode_frame_snapshot(frame)
-  self.last_payload_bytes = payload.length()
-  match self.queue.submit_latest_frame(seq, payload, 0L) {
-    Ok(_) => ()
-    Err(@task_queue.QueueError::Full) => {
-      match self.drain_completions() {
-        Err(e) => return Err(e)
-        Ok(_) => ()
-      }
-      match self.queue.submit_latest_frame(seq, payload, 0L) {
-        Ok(_) => ()
-        Err(e) =>
-          return Err("queue submit latest failed: " + queue_error_to_string(e))
-      }
+  let mut attempt = 0
+  while attempt < 2 {
+    let seq = self.seq + 1L
+    let scale = self.win.scale()
+    let frame = match self.scene.build_snapshot(seq, scale) {
+      Err(e) => return Err("build_snapshot failed: " + e)
+      Ok(f) => f
     }
-    Err(e) =>
-      return Err("queue submit latest failed: " + queue_error_to_string(e))
+    let layout_us = self.scene.last_layout_us()
+    self.metrics.record_scene_build_us(self.scene.last_build_us())
+    let submit_start = @task_queue.monotonic_time_us()
+    let payload = encode_frame_snapshot(frame)
+    self.last_payload_bytes = payload.length()
+    match self.queue.submit_latest_frame(seq, payload, 0L) {
+      Ok(_) => ()
+      Err(@task_queue.QueueError::Full) => {
+        match self.drain_completions() {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
+        match self.queue.submit_latest_frame(seq, payload, 0L) {
+          Ok(_) => ()
+          Err(e) =>
+            return Err("queue submit latest failed: " + queue_error_to_string(e))
+        }
+      }
+      Err(e) =>
+        return Err("queue submit latest failed: " + queue_error_to_string(e))
+    }
+    self.seq = seq
+    self.queue_submitted = self.queue_submitted + 1L
+    match self.drain_completions() {
+      Err(e) => return Err(e)
+      Ok(_) => ()
+    }
+    self.sync_queue_metrics()
+    let submit_end = @task_queue.monotonic_time_us()
+    let submit_us = if submit_end >= submit_start { submit_end - submit_start } else { 0L }
+    self.last_submit_us = submit_us
+    self.metrics.record_submit_us(submit_us)
+    match self.graphics.render_and_present_detailed(frame, layout_us, sync_interval) {
+      Ok(stats) => {
+        self.last_snapshot_seq = seq
+        self.last_render_stats = Some(stats)
+        self.metrics.record_frame(stats, now_us)
+        return Ok(true)
+      }
+      Err(err) =>
+        if err.is_recoverable() && attempt == 0 {
+          match self.perform_graphics_recovery(err.category) {
+            Err(e) => {
+              self.close()
+              return Err("graphics recovery failed: " + e)
+            }
+            Ok(None) => return Ok(false)
+            Ok(Some(_)) => {
+              attempt = attempt + 1
+              continue
+            }
+          }
+        } else {
+          if err.is_recoverable() {
+            self.close()
+          }
+          return Err("render/present failed: " + err.to_string())
+        }
+    }
   }
-  self.queue_submitted = self.queue_submitted + 1L
-  match self.drain_completions() {
-    Err(e) => return Err(e)
-    Ok(_) => ()
-  }
-  self.sync_queue_metrics()
-  let submit_end = @task_queue.monotonic_time_us()
-  let submit_us = if submit_end >= submit_start { submit_end - submit_start } else { 0L }
-  self.last_submit_us = submit_us
-  self.metrics.record_submit_us(submit_us)
-  let stats = match
-    self.graphics.render_and_present(frame, layout_us, sync_interval) {
-    Err(e) => return Err("render/present failed: " + e)
-    Ok(s) => s
-  }
-  self.seq = seq
-  self.last_snapshot_seq = seq
-  self.last_render_stats = Some(stats)
-  self.metrics.record_frame(stats, now_us)
-  Ok(true)
+  Ok(false)
 }
 
 ///|
@@ -542,16 +578,11 @@ pub fn DesktopRuntime::simulate_device_loss_and_rebuild(
   if !self.graphics.is_device_lost() {
     return Err("device did not enter lost state")
   }
-  let info = match self.graphics.rebuild_after_loss() {
-    Err(e) => return Err(e)
-    Ok(i) => i
+  match self.perform_graphics_recovery(DeviceRemoved) {
+    Err(e) => Err(e)
+    Ok(None) => Err("recovery deferred (minimized/zero size)")
+    Ok(Some(info)) => Ok(info)
   }
-  match self.attach_demo_texture() {
-    Err(e) => return Err(e)
-    Ok(_) => ()
-  }
-  self.scene.mark_all_dirty()
-  Ok(info)
 }
 
 ///|
@@ -571,7 +602,11 @@ pub fn DesktopRuntime::resize_window(
     return Err("DesktopRuntime::resize_window: runtime is closed")
   }
   match self.win.resize(width_dip, height_dip) {
-    Err(e) => Err("window resize failed: " + e.message())
+    Err(e) => return Err("window resize failed: " + e.message())
+    Ok(_) => ()
+  }
+  match self.sync_window_state(0L) {
+    Err(e) => Err(e)
     Ok(_) => Ok(())
   }
 }
@@ -862,4 +897,112 @@ pub fn DesktopRuntime::close(self : DesktopRuntime) -> Unit {
   self.graphics.close()
   // 3. Destroy the window last.
   self.win.close()
+}
+
+///|
+/// Shared production/test graphics recovery path. Runs on the owner thread:
+/// releases old renderer/target refs, recreates device or target at the current
+/// valid client size and DPI, re-uploads scene textures, refreshes resource
+/// generations and marks the scene for regeneration. Returns None when
+/// minimized/zero-size so recovery is deferred.
+fn DesktopRuntime::perform_graphics_recovery(
+  self : DesktopRuntime,
+  category : RecoveryCategory,
+) -> Result[@dxgi_device.DeviceInfo?, String] {
+  if self.closed {
+    return Err("runtime is closed")
+  }
+  let w_px = self.win.width_px()
+  let h_px = self.win.height_px()
+  if self.win.is_minimized() || w_px <= 0 || h_px <= 0 {
+    self.pending_recovery = Some(category)
+    return Ok(None)
+  }
+  match self.demo_texture_id {
+    Some(old) =>
+      if self.graphics.is_texture_valid(old) {
+        ignore(self.graphics.release_texture(old))
+      }
+    None => ()
+  }
+  self.demo_texture_id = None
+  self.scene.set_image_resource(None)
+  let info = match category {
+    TargetRebuild => self.graphics.rebuild_target(w_px, h_px)
+    DeviceRemoved | DeviceReset | Ordinary =>
+      self.graphics.rebuild_for_target(w_px, h_px)
+  }
+  match info {
+    Err(e) => return Err(e)
+    Ok(i) => {
+      self.last_dpi = self.win.dpi()
+      match self.attach_demo_texture() {
+        Err(e) => return Err(e)
+        Ok(_) => ()
+      }
+      self.scene.set_viewport_size(self.win.width_dip(), self.win.height_dip())
+      self.scene.mark_all_dirty()
+      self.pending_recovery = None
+      Ok(Some(i))
+    }
+  }
+}
+
+///|
+/// Resize with at most one immediate recovery retry for recoverable graphics
+/// errors. Persistent failure closes the runtime safely and returns a
+/// diagnosable error.
+fn DesktopRuntime::resize_graphics_with_recovery(
+  self : DesktopRuntime,
+  width_px : Int32,
+  height_px : Int32,
+) -> Result[Unit, String] {
+  match self.graphics.resize_detailed(width_px, height_px) {
+    Ok(_) => Ok(())
+    Err(err) =>
+      if !err.is_recoverable() {
+        Err("graphics resize error: " + err.to_string())
+      } else {
+        match self.perform_graphics_recovery(err.category) {
+          Err(e) => {
+            self.close()
+            Err("graphics recovery during resize failed: " + e)
+          }
+          Ok(None) => Ok(())
+          Ok(Some(_)) =>
+            if self.graphics.width_px() == width_px &&
+              self.graphics.height_px() == height_px {
+              Ok(())
+            } else {
+              match self.graphics.resize_detailed(width_px, height_px) {
+                Ok(_) => Ok(())
+                Err(retry_err) => {
+                  self.close()
+                  Err("resize retry failed: " + retry_err.to_string())
+                }
+              }
+            }
+        }
+      }
+  }
+}
+
+///|
+pub fn DesktopRuntime::inject_next_fault_for_test(
+  self : DesktopRuntime,
+  category : RecoveryCategory,
+  stage : String,
+  count : Int32,
+) -> Unit {
+  self.graphics.inject_fault_for_test(category, stage, count)
+}
+
+///|
+pub fn DesktopRuntime::demo_texture_id(self : DesktopRuntime) -> @c.ResourceId? {
+  self.demo_texture_id
+}
+
+///|
+pub fn DesktopRuntime::is_texture_valid(self : DesktopRuntime, id : @c.ResourceId) -> Bool {
+  self.graphics.is_texture_valid(id)
 }
