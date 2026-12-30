@@ -1,11 +1,29 @@
 // Generated file, DON'T EDIT IT
 package "yyd-C-2009/cairn-ui/modules/a03"
 
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
 // Values
+pub fn premultiply_argb(UInt32) -> UInt32
 
 // Errors
 
 // Types and methods
+pub struct Renderer {
+  width_px : Int32
+  height_px : Int32
+  // private fields
+}
+pub fn Renderer::close(Self) -> Unit
+pub fn Renderer::height(Self) -> Int32
+pub fn Renderer::is_closed(Self) -> Bool
+pub fn Renderer::new(UInt64, Int32, Int32) -> Result[Self, String]
+pub fn Renderer::read_pixel(Self, Int32, Int32) -> Result[UInt32, String]
+pub fn Renderer::render_frame(Self, @contracts.FrameSnapshot) -> Result[@contracts.RenderStats, String]
+pub fn Renderer::width(Self) -> Int32
+pub impl @contracts.Renderer for Renderer
 
 // Type aliases
 
