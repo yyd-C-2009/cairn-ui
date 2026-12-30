@@ -266,48 +266,64 @@ test "latest frame replaces pending and cancels stale running frame" {
   defer q.release()
   let id1 = expect_id(q.submit_latest_frame(1L, b"frame-1", 1_000_000L))
   wait_until_running(q, 1L, 1_000_000L)
-  let id2 = expect_id(q.submit_latest_frame(2L, b"frame-2", 100_000L))
+  let id2 = expect_id(q.submit_latest_frame(2L, b"frame-2", 1_000_000L))
   let id3 = expect_id(q.submit_latest_frame(3L, b"frame-3", 5_000L))
-  let c1 = require_ok_completion(q, 2_000_000L)
-  let c2 = require_ok_completion(q, 2_000_000L)
-  if c1.task_id == id1 {
-    assert_eq(c1.frame_seq, 1L)
-    match c1.status {
-      Cancelled => ()
-      _ => fail("expected stale frame 1 to be cancelled")
-    }
-    if !bytes_equal(c1.payload, b"frame-1") {
-      fail("cancelled frame payload mismatch")
-    }
-    assert_eq(c2.task_id, id3)
-    assert_eq(c2.frame_seq, 3L)
-    match c2.status {
-      Succeeded => ()
-      _ => fail("expected frame 3 to succeed")
-    }
-    if !bytes_equal(c2.payload, b"frame-3") {
-      fail("frame 3 payload mismatch")
-    }
-  } else {
-    assert_eq(c1.task_id, id3)
-    assert_eq(c1.frame_seq, 3L)
-    match c1.status {
-      Succeeded => ()
-      _ => fail("expected frame 3 to succeed")
-    }
-    assert_eq(c2.task_id, id1)
-    assert_eq(c2.frame_seq, 1L)
-    match c2.status {
-      Cancelled => ()
-      _ => fail("expected stale frame 1 to be cancelled")
-    }
-  }
-  if id1 == id2 || id2 == id3 {
+  if id1 == id2 || id2 == id3 || id1 == id3 {
     fail("task ids must be unique")
   }
+  let mut saw_frame1_cancelled = false
+  let mut saw_frame2_cancelled = false
+  let mut saw_frame2_succeeded = false
+  let mut saw_frame3 = false
+  let mut count = 0
+  while !saw_frame3 && count < 4 {
+    let c = require_ok_completion(q, 3_000_000L)
+    count = count + 1
+    if c.task_id == id1 {
+      assert_eq(c.frame_seq, 1L)
+      match c.status {
+        Cancelled => saw_frame1_cancelled = true
+        _ => fail("expected stale frame 1 to be cancelled")
+      }
+      if !bytes_equal(c.payload, b"frame-1") {
+        fail("cancelled frame payload mismatch")
+      }
+    } else if c.task_id == id2 {
+      assert_eq(c.frame_seq, 2L)
+      match c.status {
+        Cancelled => saw_frame2_cancelled = true
+        Succeeded => saw_frame2_succeeded = true
+      }
+      if !bytes_equal(c.payload, b"frame-2") {
+        fail("frame 2 payload mismatch")
+      }
+    } else if c.task_id == id3 {
+      assert_eq(c.frame_seq, 3L)
+      match c.status {
+        Succeeded => ()
+        _ => fail("expected frame 3 to succeed")
+      }
+      if !bytes_equal(c.payload, b"frame-3") {
+        fail("frame 3 payload mismatch")
+      }
+      saw_frame3 = true
+    } else {
+      fail("unexpected task completion")
+    }
+  }
+  if !saw_frame1_cancelled {
+    fail("frame 1 should have been cancelled")
+  }
+  if !saw_frame3 {
+    fail("frame 3 did not complete")
+  }
+  if saw_frame2_succeeded {
+    fail("frame 2 must never succeed once superseded")
+  }
+  let _ = saw_frame2_cancelled
   match q.pull_completion() {
     None => ()
-    Some(_) => fail("frame 2 should have been replaced without completion")
+    Some(_) => fail("frame 2 must not leave a stray completion")
   }
   match q.submit_latest_frame(3L, b"bad-seq", 0L) {
     Err(InvalidFrameSequence) => ()

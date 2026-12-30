@@ -237,9 +237,13 @@ Final naming scan: after removing the last residual local names (`r1`/`r2` in
 content scan reports only the 8 Windows SDK `IDXGIAdapter1` COM interface lines
 in `modules/dxgi_device/d3d11_stub.cpp` (external ABI name, retained
 deliberately); all modules/runtime/examples/scripts paths are free of task-number
-names. The `task_queue` latest-frame test's frame-1 delay was raised from 150ms
-to 1s so the test deterministically observes replacement while frame 1 is still
-running rather than racing on a slow machine.
+names. The `task_queue` latest-frame test was also de-raced: the worker may
+legitimately pick up frame 2 as running between the frame-2 and frame-3
+submissions, so the test now accepts frame 2 either having been replaced while
+pending or cancelled after becoming running, while still requiring frame 1 to be
+cancelled, frame 2 to never succeed, frame 3 to succeed and no stray completions.
+Stress-checked with 8 debug + 8 release package runs and full debug/release
+suites (242/242 each).
 Known limits / unresolved items:
 - Real OS/driver-driven device loss was not forced; controlled rebuild uses the
   injected-loss hook on real D3D11 objects and verifies swapchain resize
