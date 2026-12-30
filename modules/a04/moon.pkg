@@ -1,1 +1,9 @@
-// R1: add only the imports needed by this package.
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "moonbitlang/core/encoding/utf8",
+}
+
+options(
+  "native-stub": [ "dwrite_stub.c" ],
+  targets: { "a04.mbt": [ "native" ], "a04_test.mbt": [ "native" ] },
+)
