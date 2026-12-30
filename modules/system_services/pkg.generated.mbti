@@ -1,0 +1,59 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/system_services"
+
+// Values
+pub fn parse_drop_payload(String) -> DropEvent
+
+pub fn utf16_clipboard_roundtrip(&SystemProvider, String) -> Result[String, String]
+
+// Errors
+
+// Types and methods
+pub(all) struct DropEvent {
+  paths : Array[String]
+  canceled : Bool
+}
+
+pub(all) struct FileDialogRequest {
+  title : String
+  filters : Array[String]
+  multiple : Bool
+}
+
+pub(all) struct FileDialogResult {
+  paths : Array[String]
+  cancelled : Bool
+}
+
+pub struct MockSystemProvider {
+  mut clip_text : String
+  mut clip_fail : Bool
+  mut open_result : FileDialogResult
+  mut open_fail : String?
+  mut save_result : FileDialogResult
+  mut save_fail : String?
+  mut open_handles : Int32
+  mut clipboard_ops : Int32
+  mut dialog_ops : Int32
+}
+pub fn MockSystemProvider::clipboard_ops(Self) -> Int32
+pub fn MockSystemProvider::new() -> Self
+pub fn MockSystemProvider::open_handles(Self) -> Int32
+pub fn MockSystemProvider::release(Self) -> Int32
+pub fn MockSystemProvider::set_clipboard(Self, String) -> Unit
+pub fn MockSystemProvider::set_clipboard_fail(Self, Bool) -> Unit
+pub fn MockSystemProvider::set_open_fail(Self, String?) -> Unit
+pub fn MockSystemProvider::set_open_result(Self, FileDialogResult) -> Unit
+pub fn MockSystemProvider::set_save_fail(Self, String?) -> Unit
+pub fn MockSystemProvider::set_save_result(Self, FileDialogResult) -> Unit
+pub impl SystemProvider for MockSystemProvider
+
+// Type aliases
+
+// Traits
+pub(open) trait SystemProvider {
+  fn clipboard_get(Self) -> Result[String, String]
+  fn clipboard_set(Self, String) -> Result[Unit, String]
+  fn open_files(Self, FileDialogRequest) -> Result[FileDialogResult, String]
+  fn save_file(Self, String) -> Result[FileDialogResult, String]
+}
