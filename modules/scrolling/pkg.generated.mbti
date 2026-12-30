@@ -1,0 +1,63 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/scrolling"
+
+// Values
+pub fn apply_wheel_chain(Array[ScrollState], Double, Int64, ScrollConfig) -> Result[(Array[ScrollOutput], Double), String]
+
+// Errors
+
+// Types and methods
+pub(all) struct ScrollConfig {
+  wheel_step_dip : Double
+  smooth : Bool
+  inertia : Bool
+  friction_per_sec : Double
+  min_velocity : Double
+  max_velocity : Double
+  smooth_speed_dip_per_s : Double
+}
+pub fn ScrollConfig::default() -> Result[Self, String]
+pub fn ScrollConfig::direct(Double) -> Result[Self, String]
+pub fn ScrollConfig::legacy_24() -> Result[Self, String]
+pub fn ScrollConfig::validate(Self) -> Result[Unit, String]
+pub fn ScrollConfig::with_friction(Self, Double) -> Result[Self, String]
+pub fn ScrollConfig::with_inertia(Self, Bool) -> Self
+pub fn ScrollConfig::with_smooth(Self, Bool) -> Self
+
+pub(all) struct ScrollOutput {
+  offset : Double
+  consumed_dip : Double
+  residual_dip : Double
+  needs_next_frame : Bool
+}
+
+pub struct ScrollState {
+  mut offset : Double
+  mut viewport_extent : Double
+  mut content_extent : Double
+  mut target_offset : Double
+  mut velocity : Double
+  mut last_time_us : Int64
+}
+pub fn ScrollState::apply_wheel(Self, Double, Int64, ScrollConfig) -> Result[ScrollOutput, String]
+pub fn ScrollState::max_offset(Self) -> Double
+pub fn ScrollState::needs_animation(Self) -> Bool
+pub fn ScrollState::new(Double, Double) -> Result[Self, String]
+pub fn ScrollState::offset(Self) -> Double
+pub fn ScrollState::set_bounds(Self, Double, Double) -> Result[Unit, String]
+pub fn ScrollState::set_offset(Self, Double) -> Result[Unit, String]
+pub fn ScrollState::stop(Self) -> Unit
+pub fn ScrollState::target_offset(Self) -> Double
+pub fn ScrollState::tick(Self, Int64, ScrollConfig) -> Result[ScrollTick, String]
+pub fn ScrollState::velocity(Self) -> Double
+
+pub(all) struct ScrollTick {
+  offset : Double
+  velocity_dip_per_s : Double
+  needs_next_frame : Bool
+  clock_regressed : Bool
+}
+
+// Type aliases
+
+// Traits
