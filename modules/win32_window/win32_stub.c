@@ -85,6 +85,15 @@ typedef struct CairnWindowWindow {
   int32_t queue_head;
   int32_t queue_count;
   int32_t has_staged;
+  int32_t size_move_active;
+  int32_t size_move_enters;
+  int32_t size_move_exits;
+  int32_t wm_size_count;
+  int32_t size_move_pending;
+  int32_t size_move_timer_running;
+  int32_t size_move_timer_ticks;
+  int32_t coalesced_width_px;
+  int32_t coalesced_height_px;
   CairnWindowEvent staged;
   CairnWindowEvent queue[CAIRN_WINDOW_QUEUE_CAPACITY];
 } CairnWindowWindow;
@@ -297,10 +306,47 @@ static LRESULT CALLBACK cairn_window_wnd_proc(
   if (!ctx)
     return DefWindowProcW(hwnd, msg, wparam, lparam);
   switch (msg) {
-    case WM_SIZE:
-      ctx->width_px = (int32_t)LOWORD(lparam);
-      ctx->height_px = (int32_t)HIWORD(lparam);
+    case WM_ENTERSIZEMOVE:
+      ctx->size_move_active = 1;
+      ctx->size_move_enters += 1;
+      ctx->size_move_pending = 0;
+      if (!ctx->size_move_timer_running) {
+        SetTimer(hwnd, 1, 16, NULL);
+        ctx->size_move_timer_running = 1;
+      }
       return 0;
+    case WM_EXITSIZEMOVE:
+      ctx->size_move_active = 0;
+      ctx->size_move_exits += 1;
+      ctx->size_move_pending = 0;
+      if (ctx->size_move_timer_running) {
+        KillTimer(hwnd, 1);
+        ctx->size_move_timer_running = 0;
+      }
+      return 0;
+    case WM_TIMER:
+      if (wparam == 1 && ctx->size_move_active) {
+        if (ctx->size_move_pending) {
+          ctx->size_move_pending = 0;
+          ctx->size_move_timer_ticks += 1;
+        }
+      }
+      return 0;
+    case WM_SIZE: {
+      int32_t w = (int32_t)LOWORD(lparam);
+      int32_t h = (int32_t)HIWORD(lparam);
+      ctx->width_px = w;
+      ctx->height_px = h;
+      if (ctx->size_move_active) {
+        ctx->wm_size_count += 1;
+        if (w > 0 && h > 0) {
+          ctx->coalesced_width_px = w;
+          ctx->coalesced_height_px = h;
+          ctx->size_move_pending = 1;
+        }
+      }
+      return 0;
+    }
     case WM_DPICHANGED: {
       int32_t new_dpi = (int32_t)HIWORD(wparam);
       RECT *suggested = (RECT *)lparam;
@@ -330,6 +376,12 @@ static LRESULT CALLBACK cairn_window_wnd_proc(
       ctx->close_requested = 1;
       return 0;
     case WM_DESTROY:
+      if (ctx->size_move_timer_running) {
+        KillTimer(hwnd, 1);
+        ctx->size_move_timer_running = 0;
+      }
+      ctx->size_move_active = 0;
+      ctx->size_move_pending = 0;
       ctx->destroyed = 1;
       ctx->close_requested = 1;
       ctx->hwnd = NULL;
@@ -919,6 +971,68 @@ int64_t cairn_window_event_time_us(uint64_t handle_u64) {
   return ctx && ctx->has_staged ? ctx->staged.time_us : 0;
 }
 
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_active(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->size_move_active : 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_enters(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->size_move_enters : 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_exits(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->size_move_exits : 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_wm_size_count(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->wm_size_count : 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_pending(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->size_move_pending : 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_timer_running(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->size_move_timer_running : 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_timer_ticks(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->size_move_timer_ticks : 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_coalesced_width(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->coalesced_width_px : 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_coalesced_height(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  return ctx ? ctx->coalesced_height_px : 0;
+}
+MOONBIT_FFI_EXPORT
+void cairn_window_test_size_move_send(uint64_t handle_u64, int32_t kind, int32_t w, int32_t h) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  if (!ctx || !ctx->hwnd)
+    return;
+  if (kind == 0) {
+    SendMessageW(ctx->hwnd, WM_ENTERSIZEMOVE, 0, 0);
+  } else if (kind == 1) {
+    LPARAM lp = (LPARAM)((((uint32_t)(uint16_t)h) << 16) | ((uint32_t)(uint16_t)w));
+    SendMessageW(ctx->hwnd, WM_SIZE, SIZE_RESTORED, lp);
+  } else if (kind == 2) {
+    SendMessageW(ctx->hwnd, WM_TIMER, 1, 0);
+  } else if (kind == 3) {
+    SendMessageW(ctx->hwnd, WM_EXITSIZEMOVE, 0, 0);
+  }
+}
+
 #else /* !_WIN32 */
 
 static int32_t g_last_stage = STAGE_CREATE_WINDOW;
@@ -1102,6 +1216,28 @@ MOONBIT_FFI_EXPORT
 int64_t cairn_window_event_time_us(uint64_t handle_u64) {
   (void)handle_u64;
   return 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_active(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_enters(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_exits(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_wm_size_count(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_pending(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_timer_running(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_timer_ticks(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_coalesced_width(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_size_move_coalesced_height(uint64_t handle_u64) { (void)handle_u64; return 0; }
+MOONBIT_FFI_EXPORT
+void cairn_window_test_size_move_send(uint64_t handle_u64, int32_t kind, int32_t w, int32_t h) {
+  (void)handle_u64; (void)kind; (void)w; (void)h;
 }
 
 #endif

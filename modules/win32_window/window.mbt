@@ -347,3 +347,59 @@ pub impl @c.Window for Win32Window with fn poll(self) {
 pub impl @c.Window for Win32Window with fn invalidate(self, damage) {
   self.invalidate_region(damage)
 }
+
+///|
+pub(all) struct SizeMoveStats {
+  active : Bool
+  enters : Int32
+  exits : Int32
+  wm_size_count : Int32
+  pending_resize : Bool
+  timer_running : Bool
+  timer_ticks : Int32
+  coalesced_width_px : Int32
+  coalesced_height_px : Int32
+}
+
+///|
+pub fn Win32Window::size_move_stats(self : Win32Window) -> SizeMoveStats {
+  if self.handle == 0UL {
+    return {
+      active: false,
+      enters: 0,
+      exits: 0,
+      wm_size_count: 0,
+      pending_resize: false,
+      timer_running: false,
+      timer_ticks: 0,
+      coalesced_width_px: 0,
+      coalesced_height_px: 0,
+    }
+  }
+  {
+    active: c_size_move_active(self.handle) != 0,
+    enters: c_size_move_enters(self.handle),
+    exits: c_size_move_exits(self.handle),
+    wm_size_count: c_size_move_wm_size_count(self.handle),
+    pending_resize: c_size_move_pending(self.handle) != 0,
+    timer_running: c_size_move_timer_running(self.handle) != 0,
+    timer_ticks: c_size_move_timer_ticks(self.handle),
+    coalesced_width_px: c_size_move_coalesced_width(self.handle),
+    coalesced_height_px: c_size_move_coalesced_height(self.handle),
+  }
+}
+
+///|
+/// Send the same WM_ENTERSIZEMOVE/WM_SIZE/WM_TIMER/WM_EXITSIZEMOVE messages
+/// through the real wndproc for automated tracking tests (kind 0=enter,
+/// 1=size, 2=tick, 3=exit). Test helper only; does not replace manual drag.
+pub fn Win32Window::test_size_move_message(
+  self : Win32Window,
+  kind : Int32,
+  width_px : Int32,
+  height_px : Int32,
+) -> Unit {
+  if self.handle != 0UL {
+    c_test_size_move_send(self.handle, kind, width_px, height_px)
+  }
+}

@@ -226,3 +226,33 @@ fn raw_event_from_ffi(handle : UInt64) -> RawEvent? {
       })
   }
 }
+
+///|
+extern "C" fn c_size_move_active(handle : UInt64) -> Int32 = "cairn_window_size_move_active"
+
+///|
+extern "C" fn c_size_move_enters(handle : UInt64) -> Int32 = "cairn_window_size_move_enters"
+
+///|
+extern "C" fn c_size_move_exits(handle : UInt64) -> Int32 = "cairn_window_size_move_exits"
+
+///|
+extern "C" fn c_size_move_wm_size_count(handle : UInt64) -> Int32 = "cairn_window_size_move_wm_size_count"
+
+///|
+extern "C" fn c_size_move_pending(handle : UInt64) -> Int32 = "cairn_window_size_move_pending"
+
+///|
+extern "C" fn c_size_move_timer_running(handle : UInt64) -> Int32 = "cairn_window_size_move_timer_running"
+
+///|
+extern "C" fn c_size_move_timer_ticks(handle : UInt64) -> Int32 = "cairn_window_size_move_timer_ticks"
+
+///|
+extern "C" fn c_size_move_coalesced_width(handle : UInt64) -> Int32 = "cairn_window_size_move_coalesced_width"
+
+///|
+extern "C" fn c_size_move_coalesced_height(handle : UInt64) -> Int32 = "cairn_window_size_move_coalesced_height"
+
+///|
+extern "C" fn c_test_size_move_send(handle : UInt64, kind : Int32, w : Int32, h : Int32) = "cairn_window_test_size_move_send"

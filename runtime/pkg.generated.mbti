@@ -163,6 +163,24 @@ pub(all) enum RecoveryCategory {
   Ordinary
 }
 
+pub struct ResizeCoalescer {
+  // private fields
+}
+pub fn ResizeCoalescer::begin(Self, Int64, Int32, Int32) -> Unit
+pub fn ResizeCoalescer::close(Self) -> Unit
+pub fn ResizeCoalescer::emissions(Self) -> Int32
+pub fn ResizeCoalescer::end(Self, Int64) -> (Int32, Int32)?
+pub fn ResizeCoalescer::has_pending(Self) -> Bool
+pub fn ResizeCoalescer::is_active(Self) -> Bool
+pub fn ResizeCoalescer::is_minimized(Self) -> Bool
+pub fn ResizeCoalescer::new(Int64) -> Result[Self, String]
+pub fn ResizeCoalescer::on_dpi_change(Self, Int32, Int32) -> Bool
+pub fn ResizeCoalescer::on_minimize(Self) -> Unit
+pub fn ResizeCoalescer::on_restore(Self, Int32, Int32) -> Bool
+pub fn ResizeCoalescer::on_size(Self, Int32, Int32) -> Bool
+pub fn ResizeCoalescer::tick(Self, Int64) -> (Int32, Int32)?
+pub fn ResizeCoalescer::timer_running(Self) -> Bool
+
 pub struct RuntimeMetrics {
   // private fields
 }
