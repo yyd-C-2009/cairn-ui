@@ -8,15 +8,74 @@ import {
 // Values
 pub fn encode_trace_event(Int64, String, TraceClock, Int64, Int64) -> Bytes
 
+pub fn etw_capture_count() -> Int32
+
+pub fn etw_capture_dropped() -> Int32
+
+pub fn etw_session_probe() -> EtwSessionProbe
+
+pub fn etw_take_captured() -> Array[TraceEventRecord]
+
+pub fn qpc_frequency() -> Int64
+
+pub fn qpc_now_ticks() -> Int64
+
+pub fn qpc_now_us() -> Int64
+
+pub fn sleep_ms(Int32) -> Unit
+
 // Errors
 
 // Types and methods
+pub(all) struct EtwSessionProbe {
+  started : Bool
+  error_code : Int32
+  blocked : Bool
+}
+
 pub(all) struct FrameTiming {
   frame_seq : Int64
   phases : Array[PhaseTiming]
   pending_queries : Int32
   anomalies : Array[String]
 }
+
+pub(all) struct GpuQueryCompletion {
+  slot : Int32
+  frame_seq : Int64
+  name : String
+  begin_ns : Int64
+  end_ns : Int64
+  duration_ns : Int64
+  valid : Bool
+  status : Int32
+  device_generation : Int32
+}
+
+pub(all) struct GpuRingCounters {
+  dropped_no_slot : Int32
+  invalid_frequency : Int32
+  disjoint_invalid : Int32
+  begin_errors : Int32
+  poll_errors : Int32
+  backward_timestamp : Int32
+  in_flight : Int32
+  ready : Int32
+  capacity : Int32
+}
+
+pub struct GpuTimestampRing {
+  // private fields
+}
+pub fn GpuTimestampRing::adapter_name(Self) -> String
+pub fn GpuTimestampRing::begin(Self, Int64, String, Int32) -> Result[Int32, String]
+pub fn GpuTimestampRing::capacity(Self) -> Int32
+pub fn GpuTimestampRing::counters(Self) -> GpuRingCounters
+pub fn GpuTimestampRing::create(Bool) -> Result[Self, String]
+pub fn GpuTimestampRing::is_warp(Self) -> Bool
+pub fn GpuTimestampRing::poll(Self) -> Int32
+pub fn GpuTimestampRing::release(Self) -> Unit
+pub fn GpuTimestampRing::take_ready(Self) -> Array[GpuQueryCompletion]
 
 pub(all) struct PhaseTiming {
   frame_seq : Int64
@@ -26,12 +85,34 @@ pub(all) struct PhaseTiming {
   end : Int64
   duration : Int64
   valid : Bool
+  device_generation : Int32
 }
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TraceClock {
   Cpu
   Gpu
+}
+
+pub(all) struct TraceCounters {
+  dropped_samples : Int32
+  out_of_order : Int32
+  invalid_frequency : Int32
+  close_rejected : Int32
+  etw_events : Int32
+  etw_write_errors : Int32
+}
+
+pub(all) struct TraceEventRecord {
+  frame_seq : Int64
+  device_generation : Int32
+  clock : TraceClock
+  start : Int64
+  end : Int64
+  duration : Int64
+  valid : Bool
+  write_hresult : Int32
+  name : String
 }
 
 pub struct TraceQuery {
@@ -41,6 +122,7 @@ pub struct TraceQuery {
   begin_ns : Int64
   mut end_ns : Int64?
   mut state : Int32
+  device_generation : Int32
 }
 
 pub struct Tracer {
@@ -50,13 +132,19 @@ pub fn Tracer::anomalies(Self) -> Array[String]
 pub fn Tracer::begin_frame(Self, Int64) -> Result[Unit, String]
 pub fn Tracer::begin_gpu_query(Self, Int64, String, Int64) -> Result[Int32, String]
 pub fn Tracer::close(Self) -> Unit
+pub fn Tracer::counters(Self) -> TraceCounters
+pub fn Tracer::device_generation(Self) -> Int32
 pub fn Tracer::device_lost(Self) -> Int32
 pub fn Tracer::dropped_queries(Self) -> Int32
+pub fn Tracer::etw_enable(Self) -> Result[Unit, String]
+pub fn Tracer::etw_enabled(Self) -> Bool
 pub fn Tracer::frame_timing(Self, Int64) -> FrameTiming
 pub fn Tracer::is_closed(Self) -> Bool
 pub fn Tracer::new() -> Self
 pub fn Tracer::record_cpu_phase(Self, Int64, String, Int64, Int64) -> Result[Unit, String]
+pub fn Tracer::record_gpu_completion(Self, GpuQueryCompletion) -> Result[Unit, String]
 pub fn Tracer::resolve_gpu_query(Self, Int32, Int64) -> Result[Unit, String]
+pub fn Tracer::resolve_gpu_query_with_frequency(Self, Int32, Int64, Bool) -> Result[Unit, String]
 
 // Type aliases
 
