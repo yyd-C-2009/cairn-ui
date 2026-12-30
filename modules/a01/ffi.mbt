@@ -1,0 +1,211 @@
+///|
+/// Error stages reported across the native FFI boundary. Numeric values match
+/// `CairnA01Stage` in `win32_stub.c`.
+pub(all) enum ErrorStage {
+  None
+  Allocate
+  RegisterClass
+  DecodeTitle
+  CreateWindow
+  DpiAwareness
+  DestroyWindow
+  Invalidate
+  InvalidHandle
+  Pump
+  WaitMessage
+  Resize
+  RequestClose
+  Unknown
+}
+
+///|
+pub fn ErrorStage::from_code(code : Int32) -> ErrorStage {
+  match code {
+    0 => None
+    1 => Allocate
+    2 => RegisterClass
+    3 => DecodeTitle
+    4 => CreateWindow
+    5 => DpiAwareness
+    6 => DestroyWindow
+    7 => Invalidate
+    8 => InvalidHandle
+    9 => Pump
+    10 => WaitMessage
+    11 => Resize
+    12 => RequestClose
+    _ => Unknown
+  }
+}
+
+///|
+pub fn ErrorStage::to_code(self : ErrorStage) -> Int32 {
+  match self {
+    None => 0
+    Allocate => 1
+    RegisterClass => 2
+    DecodeTitle => 3
+    CreateWindow => 4
+    DpiAwareness => 5
+    DestroyWindow => 6
+    Invalidate => 7
+    InvalidHandle => 8
+    Pump => 9
+    WaitMessage => 10
+    Resize => 11
+    RequestClose => 12
+    Unknown => 99
+  }
+}
+
+///|
+/// Preserves the failing stage and the native error code (Win32
+/// `GetLastError()` or synthetic code). Never hides which step failed.
+pub(all) struct WindowError {
+  stage : ErrorStage
+  code : Int32
+}
+
+///|
+pub fn WindowError::new(stage : ErrorStage, code : Int32) -> WindowError {
+  { stage, code, }
+}
+
+///|
+pub fn WindowError::message(self : WindowError) -> String {
+  let stage_name = match self.stage {
+    None => "none"
+    Allocate => "allocate"
+    RegisterClass => "RegisterClassExW"
+    DecodeTitle => "decode title"
+    CreateWindow => "CreateWindowExW"
+    DpiAwareness => "DPI awareness"
+    DestroyWindow => "DestroyWindow"
+    Invalidate => "InvalidateRect"
+    InvalidHandle => "invalid window handle"
+    Pump => "message pump"
+    WaitMessage => "WaitMessage"
+    Resize => "SetWindowPos"
+    RequestClose => "PostMessage(WM_CLOSE)"
+    Unknown => "unknown"
+  }
+  stage_name + " failed (code " + self.code.to_string() + ")"
+}
+
+///|
+/// Native error code used when the Win32 API is unavailable (for example on a
+/// non-Windows build of the stub).
+pub const ERROR_NOT_IMPLEMENTED : Int32 = 120
+
+// --- Raw C FFI declarations -------------------------------------------------
+
+///|
+#borrow(title)
+extern "C" fn c_create_window(
+  title : Bytes,
+  title_len : Int32,
+  width_dip : Double,
+  height_dip : Double,
+  visible : Int32,
+) -> UInt64 = "cairn_a01_create_window"
+
+///|
+extern "C" fn c_destroy_window(handle : UInt64) -> Unit = "cairn_a01_destroy"
+
+///|
+extern "C" fn c_pump_events(handle : UInt64) -> Int32 = "cairn_a01_pump"
+
+///|
+extern "C" fn c_wait_message(handle : UInt64) -> Int32 = "cairn_a01_wait_message"
+
+///|
+extern "C" fn c_request_close(handle : UInt64) -> Int32 = "cairn_a01_request_close"
+
+///|
+extern "C" fn c_resize_client(
+  handle : UInt64,
+  width_dip : Double,
+  height_dip : Double,
+) -> Int32 = "cairn_a01_resize_client"
+
+///|
+extern "C" fn c_invalidate(handle : UInt64) -> Int32 = "cairn_a01_invalidate"
+
+///|
+extern "C" fn c_window_hwnd(handle : UInt64) -> UInt64 = "cairn_a01_hwnd"
+
+///|
+extern "C" fn c_window_dpi(handle : UInt64) -> Int32 = "cairn_a01_dpi"
+
+///|
+extern "C" fn c_window_width_px(handle : UInt64) -> Int32 = "cairn_a01_width_px"
+
+///|
+extern "C" fn c_window_height_px(handle : UInt64) -> Int32 = "cairn_a01_height_px"
+
+///|
+extern "C" fn c_window_should_close(handle : UInt64) -> Int32 = "cairn_a01_should_close"
+
+///|
+extern "C" fn c_window_is_destroyed(handle : UInt64) -> Int32 = "cairn_a01_is_destroyed"
+
+///|
+extern "C" fn c_window_dropped(handle : UInt64) -> Int32 = "cairn_a01_dropped_events"
+
+///|
+extern "C" fn c_pop_raw_event(handle : UInt64) -> Int32 = "cairn_a01_pop_event"
+
+///|
+extern "C" fn c_event_kind(handle : UInt64) -> Int32 = "cairn_a01_event_kind"
+
+///|
+extern "C" fn c_event_code(handle : UInt64) -> Int32 = "cairn_a01_event_code"
+
+///|
+extern "C" fn c_event_x_px(handle : UInt64) -> Int32 = "cairn_a01_event_x_px"
+
+///|
+extern "C" fn c_event_y_px(handle : UInt64) -> Int32 = "cairn_a01_event_y_px"
+
+///|
+extern "C" fn c_event_delta_raw(handle : UInt64) -> Int32 = "cairn_a01_event_delta_raw"
+
+///|
+extern "C" fn c_event_dpi(handle : UInt64) -> Int32 = "cairn_a01_event_dpi"
+
+///|
+extern "C" fn c_event_time_us(handle : UInt64) -> Int64 = "cairn_a01_event_time_us"
+
+///|
+extern "C" fn c_init_dpi_awareness() -> Int32 = "cairn_a01_init_dpi_awareness"
+
+///|
+extern "C" fn c_last_error_stage() -> Int32 = "cairn_a01_last_error_stage"
+
+///|
+extern "C" fn c_last_error_code() -> Int32 = "cairn_a01_last_error_code"
+
+///|
+fn last_window_error() -> WindowError {
+  WindowError::new(
+    ErrorStage::from_code(c_last_error_stage()),
+    c_last_error_code(),
+  )
+}
+
+///|
+fn raw_event_from_ffi(handle : UInt64) -> RawEvent? {
+  match RawEventKind::from_code(c_event_kind(handle)) {
+    None => None
+    Some(kind) =>
+      Some({
+        kind,
+        code: c_event_code(handle),
+        x_px: c_event_x_px(handle),
+        y_px: c_event_y_px(handle),
+        delta_raw: c_event_delta_raw(handle),
+        dpi: c_event_dpi(handle),
+        time_us: c_event_time_us(handle),
+      })
+  }
+}
