@@ -44,3 +44,23 @@ moon run --target native --release examples/desktop -- --perf
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf.ps1
 ```
+
+## R3 upper-layer packages
+
+`docs/R3-contracts.md` freezes the shared R3 contracts (`contracts/r3.mbt`),
+mock providers (`mocks/r3_mocks.mbt`), fixtures (`fixtures/`) and the
+per-package acceptance script `scripts/check-r3.ps1`. The 16 independent
+packages live under `modules/`: `controls`, `containers`, `virtual_list`,
+`scrolling`, `text_buffer`, `editor`, `theme`, `charts`, `downsampling`,
+`math_layout`, `ime`, `system_services`, `accessibility`, `canvas`,
+`compositor`, `tracing`. They are not wired into `runtime` in R3; see
+`docs/R3.md` for per-package status, commits, test counts, R4 wiring list,
+untested backends and manual verification steps.
+
+```powershell
+# Run all R3 package checks (mapping, same-round import guard, Debug/Release tests, reports)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-r3.ps1 -Package ALL
+
+# Single package
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-r3.ps1 -Package C01
+```
