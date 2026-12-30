@@ -1,0 +1,4 @@
+Cairn UI R3 fixture
+line with emoji 😀 and combining e\u0301
+中文文本与代理对 𠮷
+CRLF line one\r\nCRLF line two

@@ -8,6 +8,8 @@ import {
 // Values
 pub fn frame() -> @contracts.FrameSnapshot
 
+pub fn mock_theme(Bool) -> @contracts.ThemeSnapshot
+
 // Errors
 
 // Types and methods
@@ -18,6 +20,33 @@ pub impl @contracts.Layout for Fake
 pub impl @contracts.Measure for Fake
 pub impl @contracts.Renderer for Fake
 pub impl @contracts.Window for Fake
+
+pub struct FixedMeasure {
+  // private fields
+}
+pub fn FixedMeasure::default() -> Self
+pub fn FixedMeasure::new(Double, Double) -> Self
+pub impl @contracts.Measure for FixedMeasure
+
+pub struct MockClipboard {
+  mut text : String
+  mut fail : Bool
+  mut sets : Int32
+}
+pub fn MockClipboard::new() -> Self
+pub fn MockClipboard::set_fail(Self, Bool) -> Unit
+pub impl @contracts.Clipboard for MockClipboard
+
+pub struct MockTextStore {
+  mut content : String
+  mut rev : Int64
+  // private fields
+}
+pub fn MockTextStore::can_redo(Self) -> Bool
+pub fn MockTextStore::can_undo(Self) -> Bool
+pub fn MockTextStore::new(String) -> Self
+pub fn MockTextStore::set_fail_next(Self, Bool) -> Unit
+pub impl @contracts.TextStore for MockTextStore
 
 // Type aliases
 
