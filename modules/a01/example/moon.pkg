@@ -1,0 +1,9 @@
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/a01",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")
