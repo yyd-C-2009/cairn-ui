@@ -498,6 +498,48 @@ pub fn[T] TexturePool::native_handle(
 }
 
 ///|
+/// Upload CPU pixel bytes into a live pooled texture. The byte length must
+/// match the resource descriptor; stale or wrong-generation ResourceIds are
+/// rejected without touching the backend.
+pub fn[T : TextureDevice] TexturePool::upload(
+  self : TexturePool[T],
+  id : @c.ResourceId,
+  data : Bytes,
+) -> Result[Unit, TextureError] {
+  let idx = match pool_locate(self, id) {
+    Ok(i) => i
+    Err(e) => return Err(e)
+  }
+  match self.slots[idx].entry {
+    Some(entry) =>
+      match entry.desc.byte_size() {
+        Err(e) => Err(e)
+        Ok(expected) =>
+          if data.length().to_int64() != expected {
+            Err(InvalidDescriptor("upload byte length does not match texture"))
+          } else {
+            match self.device.update_texture(entry.handle, entry.desc, data) {
+              Err(err) => Err(DeviceError(err))
+              Ok(_) => {
+                let tick = pool_tick(self)
+                self.slots[idx].entry = Some({
+                  id: entry.id,
+                  desc: entry.desc,
+                  bytes: entry.bytes,
+                  handle: entry.handle,
+                  pin_count: entry.pin_count,
+                  last_used: tick,
+                })
+                Ok(())
+              }
+            }
+          }
+      }
+    None => Err(InvalidHandle(id))
+  }
+}
+
+///|
 pub fn[T] TexturePool::descriptor_of(
   self : TexturePool[T],
   id : @c.ResourceId,

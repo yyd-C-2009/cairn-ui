@@ -604,6 +604,15 @@ pub fn Device::dispose(self : Device) -> Unit {
 }
 
 ///|
+/// Test-only hook: mark the native device lost so `device_status()` and
+/// `recover()` can exercise a controlled rebuild without a real driver reset.
+pub fn Device::inject_loss_for_test(self : Device) -> Unit {
+  if self.native_handle != 0UL {
+    cairn_dxgi_device_test_inject_lost(self.native_handle)
+  }
+}
+
+///|
 fn disposed_error(op : String) -> GpuError {
   {
     hresult: HRESULT_E_HANDLE,

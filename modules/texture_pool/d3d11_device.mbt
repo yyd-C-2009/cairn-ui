@@ -34,6 +34,17 @@ extern "C" fn cairn_texture_texture_release(handle : UInt64) -> Int32 = "cairn_t
 extern "C" fn cairn_texture_texture_refcount(handle : UInt64) -> Int32 = "cairn_texture_texture_refcount"
 
 ///|
+#borrow(data)
+extern "C" fn cairn_texture_update_texture(
+  texture_handle : UInt64,
+  width : Int32,
+  height : Int32,
+  format_code : Int32,
+  data : Bytes,
+  data_len : Int32,
+) -> Int32 = "cairn_texture_update_texture"
+
+///|
 extern "C" fn cairn_texture_last_hresult() -> Int32 = "cairn_texture_last_hresult"
 
 ///|
@@ -87,6 +98,7 @@ fn d3d11_stage_name(code : Int32) -> String {
     8 => "ID3D11Texture2D::AddRef"
     9 => "ID3D11Texture2D::Release"
     10 => "ID3D11Device::GetDeviceRemovedReason"
+    11 => "ID3D11DeviceContext::UpdateSubresource"
     _ => "unknown D3D11 stage"
   }
 }
@@ -227,4 +239,35 @@ pub impl TextureDevice for D3D11Device with fn texture_release(_, handle) {
 ///|
 pub impl TextureDevice for D3D11Device with fn texture_ref_count(_, handle) {
   cairn_texture_texture_refcount(handle)
+}
+
+///|
+pub impl TextureDevice for D3D11Device with fn update_texture(
+  _,
+  handle,
+  desc,
+  data,
+) {
+  match desc.byte_size() {
+    Err(_) =>
+      return Err({
+        hresult: -2147024809,
+        stage: "ID3D11DeviceContext::UpdateSubresource",
+        message: "invalid texture descriptor",
+      })
+    Ok(_) => ()
+  }
+  let ok = cairn_texture_update_texture(
+    handle,
+    desc.width,
+    desc.height,
+    texture_format_code(desc.format),
+    data,
+    data.length().to_int(),
+  )
+  if ok == 0 {
+    Err(last_d3d11_error())
+  } else {
+    Ok(())
+  }
 }

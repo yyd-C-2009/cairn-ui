@@ -49,6 +49,8 @@ pub(all) enum ErrorStage {
   WaitMessage
   Resize
   RequestClose
+  Minimize
+  Restore
   Unknown
 }
 pub fn ErrorStage::from_code(Int32) -> Self
@@ -104,7 +106,9 @@ pub fn Win32Window::height_dip(Self) -> Double
 pub fn Win32Window::height_px(Self) -> Int32
 pub fn Win32Window::hwnd(Self) -> UInt64
 pub fn Win32Window::invalidate_region(Self, @contracts.DamageRegion) -> Unit
+pub fn Win32Window::is_minimized(Self) -> Bool
 pub fn Win32Window::is_open(Self) -> Bool
+pub fn Win32Window::minimize(Self) -> Result[Unit, WindowError]
 pub fn Win32Window::pending_damage_count(Self) -> Int32
 pub fn Win32Window::poll_event(Self) -> @contracts.InputEvent?
 pub fn Win32Window::pump(Self) -> Int32
@@ -112,6 +116,7 @@ pub fn Win32Window::queue_is_empty(Self) -> Bool
 pub fn Win32Window::queue_len(Self) -> Int32
 pub fn Win32Window::request_close(Self) -> Unit
 pub fn Win32Window::resize(Self, Double, Double) -> Result[Unit, WindowError]
+pub fn Win32Window::restore(Self) -> Result[Unit, WindowError]
 pub fn Win32Window::scale(Self) -> Double
 pub fn Win32Window::should_close(Self) -> Bool
 pub fn Win32Window::size_dip(Self) -> (Double, Double)

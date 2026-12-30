@@ -38,6 +38,8 @@ enum {
   STAGE_WAIT_MESSAGE = 10,
   STAGE_RESIZE = 11,
   STAGE_REQUEST_CLOSE = 12,
+  STAGE_MINIMIZE = 13,
+  STAGE_RESTORE = 14,
 };
 
 #if defined(_MSC_VER)
@@ -822,6 +824,39 @@ int32_t cairn_window_is_destroyed(uint64_t handle_u64) {
 }
 
 MOONBIT_FFI_EXPORT
+int32_t cairn_window_is_minimized(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  if (!ctx || !ctx->hwnd) return 0;
+  return IsIconic(ctx->hwnd) ? 1 : 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_minimize(uint64_t handle_u64) {
+  CairnWindowWindow *ctx;
+  cairn_window_clear_error();
+  ctx = cairn_window_get_ctx(handle_u64);
+  if (!ctx || !ctx->hwnd) {
+    cairn_window_set_error(STAGE_INVALID_HANDLE, ERROR_INVALID_WINDOW_HANDLE);
+    return 0;
+  }
+  ShowWindow(ctx->hwnd, SW_MINIMIZE);
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_restore(uint64_t handle_u64) {
+  CairnWindowWindow *ctx;
+  cairn_window_clear_error();
+  ctx = cairn_window_get_ctx(handle_u64);
+  if (!ctx || !ctx->hwnd) {
+    cairn_window_set_error(STAGE_INVALID_HANDLE, ERROR_INVALID_WINDOW_HANDLE);
+    return 0;
+  }
+  ShowWindow(ctx->hwnd, SW_RESTORE);
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT
 int32_t cairn_window_dropped_events(uint64_t handle_u64) {
   CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
   return ctx ? ctx->dropped : 0;
@@ -993,6 +1028,24 @@ int32_t cairn_window_should_close(uint64_t handle_u64) {
 
 MOONBIT_FFI_EXPORT
 int32_t cairn_window_is_destroyed(uint64_t handle_u64) {
+  (void)handle_u64;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_is_minimized(uint64_t handle_u64) {
+  (void)handle_u64;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_minimize(uint64_t handle_u64) {
+  (void)handle_u64;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_restore(uint64_t handle_u64) {
   (void)handle_u64;
   return 0;
 }

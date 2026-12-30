@@ -262,6 +262,58 @@ int32_t cairn_texture_texture_refcount(uint64_t handle) {
 }
 
 MOONBIT_FFI_EXPORT
+int32_t cairn_texture_update_texture(
+  uint64_t texture_handle,
+  int32_t width,
+  int32_t height,
+  int32_t format_code,
+  moonbit_bytes_t data,
+  int32_t data_len) {
+  if (texture_handle == 0 || width <= 0 || height <= 0 || data == NULL) {
+    cairn_texture_set_error((int32_t)0x80070057u, 11);
+    return 0;
+  }
+  int32_t bpp = format_code == 2 ? 1
+                : (format_code == 0 || format_code == 1) ? 4
+                                                          : 0;
+  if (bpp == 0) {
+    cairn_texture_set_error((int32_t)0x80070057u, 11);
+    return 0;
+  }
+  int64_t expected = (int64_t)width * (int64_t)height * (int64_t)bpp;
+  if (data_len < 0 || (int64_t)data_len != expected ||
+      data_len > Moonbit_array_length(data)) {
+    cairn_texture_set_error((int32_t)0x80070057u, 11);
+    return 0;
+  }
+  ID3D11Texture2D *texture = (ID3D11Texture2D *)(uintptr_t)texture_handle;
+  ID3D11Device *device = NULL;
+  texture->lpVtbl->GetDevice(texture, &device);
+  if (device == NULL) {
+    cairn_texture_set_error((int32_t)0x80070057u, 11);
+    return 0;
+  }
+  ID3D11DeviceContext *context = NULL;
+  device->lpVtbl->GetImmediateContext(device, &context);
+  device->lpVtbl->Release(device);
+  if (context == NULL) {
+    cairn_texture_set_error((int32_t)0x80004005u, 11);
+    return 0;
+  }
+  context->lpVtbl->UpdateSubresource(
+    context,
+    texture,
+    0,
+    NULL,
+    (const void *)data,
+    (UINT)(width * bpp),
+    0);
+  context->lpVtbl->Release(context);
+  cairn_texture_set_error(0, 11);
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT
 int32_t cairn_texture_last_hresult(void) {
   return g_last_hresult;
 }
@@ -364,6 +416,25 @@ int32_t cairn_texture_texture_release(uint64_t handle) {
 MOONBIT_FFI_EXPORT
 int32_t cairn_texture_texture_refcount(uint64_t handle) {
   (void)handle;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_texture_update_texture(
+  uint64_t texture_handle,
+  int32_t width,
+  int32_t height,
+  int32_t format_code,
+  moonbit_bytes_t data,
+  int32_t data_len) {
+  (void)texture_handle;
+  (void)width;
+  (void)height;
+  (void)format_code;
+  (void)data;
+  (void)data_len;
+  g_last_hresult = (int32_t)0x80004001u;
+  g_last_stage = 11;
   return 0;
 }
 

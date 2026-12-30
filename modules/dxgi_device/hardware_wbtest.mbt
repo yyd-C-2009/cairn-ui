@@ -8,7 +8,7 @@
 
 ///|
 /// Test-only hooks exported by the native stub for lifetime/loss verification.
-extern "C" fn cairn_dxgi_device_test_inject_lost(handle : UInt64) = "cairn_dxgi_device_test_inject_lost"
+
 
 ///|
 extern "C" fn cairn_dxgi_test_live_devices() -> Int32 = "cairn_dxgi_test_live_devices"

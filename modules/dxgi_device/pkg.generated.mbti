@@ -89,6 +89,7 @@ pub fn Device::feature_level(Self) -> Int32
 pub fn Device::feature_level_name(Self) -> String
 pub fn Device::height(Self) -> Int32
 pub fn Device::info(Self) -> DeviceInfo
+pub fn Device::inject_loss_for_test(Self) -> Unit
 pub fn Device::is_disposed(Self) -> Bool
 pub fn Device::is_warp(Self) -> Bool
 pub fn Device::options(Self) -> DeviceOptions

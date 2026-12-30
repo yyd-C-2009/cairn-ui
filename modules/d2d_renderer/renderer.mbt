@@ -1,10 +1,11 @@
 // Direct2D renderer for Cairn UI.
 //
-// Public entry point: Renderer binds a borrowed ID3D11Device* handle (passed
-// as an opaque UInt64 raw pointer), owns one AddRef on that device, and paints
-// @c.FrameSnapshot commands into an offscreen premultiplied BGRA8 texture via
-// Direct2D. Text and Image draw operations are intentionally unimplemented in
-// renderer and return explicit errors.
+// Renderer binds a borrowed ID3D11Device* handle (as UInt64), owns one AddRef
+// on that device, and paints @c.FrameSnapshot commands (fill, line, text,
+// image and clip/offset stacks) into an offscreen premultiplied BGRA8 texture.
+// It can attach a borrowed swapchain, copy the finished target to that
+// swapchain's back buffer on the GPU, and expose single-pixel readback for
+// validation.
 
 ///|
 extern "C" fn cairn_d2d_renderer_create(
@@ -59,6 +60,61 @@ extern "C" fn cairn_d2d_renderer_read_pixel(
 ) -> Int32 = "cairn_d2d_renderer_read_pixel"
 
 ///|
+#borrow(text)
+extern "C" fn cairn_d2d_renderer_text(
+  handle : UInt64,
+  text : Bytes,
+  text_len : Int32,
+  left : Double,
+  top : Double,
+  right : Double,
+  bottom : Double,
+  font_size : Double,
+  argb : UInt32,
+  clip_left : Double,
+  clip_top : Double,
+  clip_right : Double,
+  clip_bottom : Double,
+) -> Int32 = "cairn_d2d_renderer_text"
+
+///|
+extern "C" fn cairn_d2d_renderer_image(
+  handle : UInt64,
+  texture_handle : UInt64,
+  left : Double,
+  top : Double,
+  right : Double,
+  bottom : Double,
+  clip_left : Double,
+  clip_top : Double,
+  clip_right : Double,
+  clip_bottom : Double,
+) -> Int32 = "cairn_d2d_renderer_image"
+
+///|
+extern "C" fn cairn_d2d_renderer_bind_swapchain(
+  handle : UInt64,
+  swapchain : UInt64,
+) -> Int32 = "cairn_d2d_renderer_bind_swapchain"
+
+///|
+extern "C" fn cairn_d2d_renderer_resize(
+  handle : UInt64,
+  width : Int32,
+  height : Int32,
+) -> Int32 = "cairn_d2d_renderer_resize"
+
+///|
+extern "C" fn cairn_d2d_renderer_blit(handle : UInt64) -> Int32 = "cairn_d2d_renderer_blit"
+
+///|
+extern "C" fn cairn_d2d_renderer_read_backbuffer_pixel(
+  handle : UInt64,
+  x : Int32,
+  y : Int32,
+) -> Int32 = "cairn_d2d_renderer_read_backbuffer_pixel"
+
+///|
 extern "C" fn cairn_d2d_last_error_phase() -> Int32 = "cairn_d2d_last_error_phase"
 
 ///|
@@ -71,19 +127,27 @@ extern "C" fn cairn_d2d_last_pixel() -> UInt32 = "cairn_d2d_last_pixel"
 extern "C" fn cairn_d2d_now_us() -> Int64 = "cairn_d2d_now_us"
 
 ///|
+priv struct BoundImage {
+  slot : Int32
+  generation : Int32
+  texture : UInt64
+}
+
+///|
 /// A Direct2D renderer bound to a borrowed D3D11 device.
 ///
 /// The renderer holds its own COM reference to the device (AddRef on
 /// creation, Release on close). Callers must invoke close when done; there is
-/// no GC finalizer. Rendering targets a fixed-size offscreen premultiplied
+/// no GC finalizer. Rendering targets a resizable offscreen premultiplied
 /// BGRA8 texture that is cleared to transparent black at the start of each
 /// successful render.
+#warnings("-pub_struct_all_private")
 pub struct Renderer {
   priv mut handle : UInt64
-  /// Physical pixel width of the offscreen render target.
-  width_px : Int32
-  /// Physical pixel height of the offscreen render target.
-  height_px : Int32
+  priv mut width_px : Int32
+  priv mut height_px : Int32
+  priv mut images : Array[BoundImage]
+  priv mut swapchain : UInt64
 }
 
 ///|
@@ -114,6 +178,16 @@ fn phase_name(phase : Int32) -> String {
     17 => "readback_map"
     18 => "readback_bounds"
     19 => "fixture_create_device"
+    20 => "dwrite_create_factory"
+    21 => "dwrite_create_format"
+    22 => "dwrite_create_layout"
+    23 => "d2d_draw_text"
+    24 => "d2d_image_surface"
+    25 => "d2d_image_bitmap"
+    26 => "swapchain_missing"
+    27 => "swapchain_get_buffer"
+    28 => "swapchain_copy_backbuffer"
+    29 => "swapchain_readback"
     _ => "unknown(\{phase})"
   }
 }
@@ -286,11 +360,25 @@ fn validate_rect(op_name : String, r : @c.Rect) -> Result[Unit, String] {
 }
 
 ///|
+fn find_bound_image(
+  images : Array[BoundImage],
+  id : @c.ResourceId,
+) -> BoundImage? {
+  for img in images {
+    if img.slot == id.slot && img.generation == id.generation {
+      return Some(img)
+    }
+  }
+  None
+}
+
+///|
 fn validate_commands(
   width_px : Int32,
   height_px : Int32,
   scale : Double,
   commands : @c.DisplayList,
+  images : Array[BoundImage],
 ) -> Result[Unit, String] {
   if !is_finite(scale) || scale <= 0.0 {
     return Err("FrameSnapshot.scale must be finite and positive (got \{scale})")
@@ -319,14 +407,30 @@ fn validate_commands(
           )
         }
       }
-      Text(_, _, _, _) =>
-        return Err(
-          "unsupported draw op Text: Direct2D renderer has no text interface; wire a DirectWrite text adapter before emitting Text",
-        )
-      Image(_, _) =>
-        return Err(
-          "unsupported draw op Image: Direct2D renderer has no image/texture interface; wire a texture pool adapter before emitting Image",
-        )
+      Text(_, r, font_size, _) => {
+        match validate_rect("Text", r) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
+        if !is_finite(font_size) || font_size <= 0.0 {
+          return Err(
+            "Text: font size must be finite and positive (got \{font_size})",
+          )
+        }
+      }
+      Image(id, r) => {
+        match validate_rect("Image", r) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
+        match find_bound_image(images, id) {
+          None =>
+            return Err(
+              "Image: ResourceId(slot=\{id.slot}, generation=\{id.generation}) is not bound to a live texture",
+            )
+          Some(_) => ()
+        }
+      }
       PushClip(r) => {
         match validate_rect("PushClip", r) {
           Err(e) => return Err(e)
@@ -382,6 +486,7 @@ fn paint_commands(
   width_px : Int32,
   height_px : Int32,
   frame : @c.FrameSnapshot,
+  images : Array[BoundImage],
 ) -> Result[Unit, String] {
   let state = DrawState::new(width_px, height_px, frame.scale)
   for op in frame.commands.items {
@@ -426,9 +531,58 @@ fn paint_commands(
             Ok(_) => ()
           }
         }
-      Text(_, _, _, _) | Image(_, _) =>
-        // Rejected during validation; kept for exhaustiveness.
-        return Err("internal error: unsupported op reached paint pass")
+      Text(text, r, font_size, color) =>
+        if r.w > 0.0 && r.h > 0.0 && state.clip.w > 0.0 && state.clip.h > 0.0 {
+          let tr = translate_rect(r, state.off_x, state.off_y)
+          let bytes = @utf8.encode(text)
+          let status = cairn_d2d_renderer_text(
+            handle,
+            bytes,
+            bytes.length().to_int(),
+            tr.x,
+            tr.y,
+            rect_right(tr),
+            rect_bottom(tr),
+            font_size,
+            color,
+            state.clip.x,
+            state.clip.y,
+            rect_right(state.clip),
+            rect_bottom(state.clip),
+          )
+          match check_ffi_status("Renderer::render(Text)", status) {
+            Err(e) => return Err(e)
+            Ok(_) => ()
+          }
+        }
+      Image(id, r) =>
+        if r.w > 0.0 && r.h > 0.0 && state.clip.w > 0.0 && state.clip.h > 0.0 {
+          match find_bound_image(images, id) {
+            None =>
+              return Err(
+                "Image: ResourceId(slot=\{id.slot}, generation=\{id.generation}) is not bound to a live texture",
+              )
+            Some(img) => {
+              let tr = translate_rect(r, state.off_x, state.off_y)
+              let status = cairn_d2d_renderer_image(
+                handle,
+                img.texture,
+                tr.x,
+                tr.y,
+                rect_right(tr),
+                rect_bottom(tr),
+                state.clip.x,
+                state.clip.y,
+                rect_right(state.clip),
+                rect_bottom(state.clip),
+              )
+              match check_ffi_status("Renderer::render(Image)", status) {
+                Err(e) => return Err(e)
+                Ok(_) => ()
+              }
+            }
+          }
+        }
       PushClip(r) =>
         match state.push_clip(r) {
           Err(e) => return Err(e)
@@ -477,7 +631,7 @@ pub fn Renderer::new(
   if handle == 0UL {
     Err(ffi_error("Renderer::new", cairn_d2d_last_error_phase(), cairn_d2d_last_error_hr()))
   } else {
-    Ok({ handle, width_px, height_px, })
+    Ok({ handle, width_px, height_px, images: [], swapchain: 0UL, })
   }
 }
 
@@ -507,6 +661,8 @@ pub fn Renderer::close(self : Renderer) -> Unit {
     cairn_d2d_renderer_destroy(self.handle)
     self.handle = 0UL
   }
+  self.images = []
+  self.swapchain = 0UL
 }
 
 ///|
@@ -530,6 +686,7 @@ pub fn Renderer::render_frame(
       self.height_px,
       frame.scale,
       frame.commands,
+      self.images,
     ) {
     Err(e) => return Err(e)
     Ok(_) => ()
@@ -540,7 +697,7 @@ pub fn Renderer::render_frame(
     Err(e) => return Err(e)
     Ok(_) => ()
   }
-  match paint_commands(self.handle, self.width_px, self.height_px, frame) {
+  match paint_commands(self.handle, self.width_px, self.height_px, frame, self.images) {
     Err(e) => return Err(e)
     Ok(_) => ()
   }
@@ -573,6 +730,157 @@ pub fn Renderer::read_pixel(
   }
   let status = cairn_d2d_renderer_read_pixel(self.handle, x, y)
   match check_ffi_status("Renderer::read_pixel", status) {
+    Err(e) => Err(e)
+    Ok(_) => Ok(cairn_d2d_last_pixel())
+  }
+}
+
+///|
+/// Create a renderer and attach a borrowed swapchain for direct back-buffer
+/// presentation. The renderer takes its own AddRef on the swapchain; the
+/// caller keeps ownership of its original reference.
+pub fn Renderer::new_for_swapchain(
+  device : UInt64,
+  swapchain : UInt64,
+  width_px : Int32,
+  height_px : Int32,
+) -> Result[Renderer, String] {
+  match Renderer::new(device, width_px, height_px) {
+    Err(e) => Err(e)
+    Ok(renderer) =>
+      match renderer.attach_swapchain(swapchain) {
+        Ok(_) => Ok(renderer)
+        Err(e) => {
+          renderer.close()
+          Err(e)
+        }
+      }
+  }
+}
+
+///|
+/// Attach a borrowed IDXGISwapChain1* for back-buffer copies. The renderer
+/// AddRefs the swapchain and releases it on close or replacement.
+pub fn Renderer::attach_swapchain(
+  self : Renderer,
+  swapchain : UInt64,
+) -> Result[Unit, String] {
+  if self.handle == 0UL {
+    return Err("Renderer::attach_swapchain: renderer is closed")
+  }
+  if swapchain == 0UL {
+    return Err("Renderer::attach_swapchain: swapchain handle is null")
+  }
+  let status = cairn_d2d_renderer_bind_swapchain(self.handle, swapchain)
+  match check_ffi_status("Renderer::attach_swapchain", status) {
+    Err(e) => Err(e)
+    Ok(_) => {
+      self.swapchain = swapchain
+      Ok(())
+    }
+  }
+}
+
+///|
+pub fn Renderer::has_swapchain(self : Renderer) -> Bool {
+  self.handle != 0UL && self.swapchain != 0UL
+}
+
+///|
+/// Resize the offscreen render target. Existing image bindings are unchanged;
+/// callers resize the swapchain separately with the owning device.
+pub fn Renderer::resize(
+  self : Renderer,
+  width_px : Int32,
+  height_px : Int32,
+) -> Result[Unit, String] {
+  if self.handle == 0UL {
+    return Err("Renderer::resize: renderer is closed")
+  }
+  if width_px <= 0 || height_px <= 0 {
+    return Err(
+      "Renderer::resize: target width/height must be positive (got \{width_px}x\{height_px})",
+    )
+  }
+  let status = cairn_d2d_renderer_resize(self.handle, width_px, height_px)
+  match check_ffi_status("Renderer::resize", status) {
+    Err(e) => Err(e)
+    Ok(_) => {
+      self.width_px = width_px
+      self.height_px = height_px
+      Ok(())
+    }
+  }
+}
+
+///|
+/// Bind a live texture handle to a contract ResourceId for Image draw ops. The
+/// caller must keep the texture alive (for example by pinning it in the
+/// texture pool) for the duration of the render call.
+pub fn Renderer::bind_image(
+  self : Renderer,
+  id : @c.ResourceId,
+  texture : UInt64,
+) -> Result[Unit, String] {
+  if self.handle == 0UL {
+    return Err("Renderer::bind_image: renderer is closed")
+  }
+  if texture == 0UL {
+    return Err("Renderer::bind_image: texture handle is null")
+  }
+  let kept : Array[BoundImage] = []
+  for img in self.images {
+    if !(img.slot == id.slot && img.generation == id.generation) {
+      kept.push(img)
+    }
+  }
+  kept.push({ slot: id.slot, generation: id.generation, texture, })
+  self.images = kept
+  Ok(())
+}
+
+///|
+pub fn Renderer::clear_images(self : Renderer) -> Unit {
+  self.images = []
+}
+
+///|
+/// Copy the finished offscreen target to the attached swapchain's back buffer
+/// on the GPU. Must be called after render_frame has completed EndDraw and
+/// before the owning device presents. No back-buffer reference is retained
+/// after this call, so ResizeBuffers is safe afterwards.
+pub fn Renderer::blit_to_backbuffer(self : Renderer) -> Result[Unit, String] {
+  if self.handle == 0UL {
+    return Err("Renderer::blit_to_backbuffer: renderer is closed")
+  }
+  if self.swapchain == 0UL {
+    return Err("Renderer::blit_to_backbuffer: no swapchain attached")
+  }
+  let status = cairn_d2d_renderer_blit(self.handle)
+  check_ffi_status("Renderer::blit_to_backbuffer", status)
+}
+
+///|
+/// Single-pixel validation readback from the attached swapchain's current back
+/// buffer. Intended for tests and smoke checks, not per-frame presentation.
+pub fn Renderer::read_backbuffer_pixel(
+  self : Renderer,
+  x : Int32,
+  y : Int32,
+) -> Result[UInt32, String] {
+  if self.handle == 0UL {
+    return Err("Renderer::read_backbuffer_pixel: renderer is closed")
+  }
+  if self.swapchain == 0UL {
+    return Err("Renderer::read_backbuffer_pixel: no swapchain attached")
+  }
+  if x < 0 || y < 0 || x >= self.width_px || y >= self.height_px {
+    return Err(
+      "Renderer::read_backbuffer_pixel: pixel (\{x},\{y}) is outside \{self.width_px}x\{self.height_px} target",
+    )
+  }
+  let status = cairn_d2d_renderer_read_backbuffer_pixel(self.handle, x, y)
+  match check_ffi_status("Renderer::read_backbuffer_pixel", status) {
     Err(e) => Err(e)
     Ok(_) => Ok(cairn_d2d_last_pixel())
   }

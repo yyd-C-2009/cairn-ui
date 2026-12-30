@@ -17,6 +17,7 @@ pub struct MockDevice {
   mut fail_next_create : Bool
   mut created_textures : Int32
   mut released_textures : Int32
+  mut uploads : Int32
   mut bad_ops : Int32
   textures : Array[MockTexture]
 }
@@ -31,6 +32,7 @@ pub fn MockDevice::new() -> MockDevice {
     fail_next_create: false,
     created_textures: 0,
     released_textures: 0,
+    uploads: 0,
     bad_ops: 0,
     textures,
   }
@@ -163,6 +165,38 @@ pub impl TextureDevice for MockDevice with fn texture_ref_count(self, handle) {
 }
 
 ///|
+pub impl TextureDevice for MockDevice with fn update_texture(
+  self,
+  handle,
+  desc,
+  data,
+) {
+  if self.destroyed {
+    self.bad_ops = self.bad_ops + 1
+    return Err(mock_error(-2147467259, "mock.update_texture", "device is destroyed"))
+  }
+  let idx = mock_find_texture(self, handle)
+  if idx < 0 || !self.textures[idx].live {
+    self.bad_ops = self.bad_ops + 1
+    return Err(mock_error(-2147024890, "mock.update_texture", "invalid texture handle"))
+  }
+  match desc.byte_size() {
+    Err(_) =>
+      return Err(
+        mock_error(-2147024809, "mock.update_texture", "invalid texture descriptor"),
+      )
+    Ok(expected) =>
+      if data.length().to_int64() != expected {
+        self.bad_ops = self.bad_ops + 1
+        Err(mock_error(-2147024809, "mock.update_texture", "byte length does not match texture"))
+      } else {
+        self.uploads = self.uploads + 1
+        Ok(())
+      }
+  }
+}
+
+///|
 pub fn MockDevice::inject_create_failure(self : MockDevice) -> Unit {
   self.fail_next_create = true
 }
@@ -201,6 +235,11 @@ pub fn MockDevice::released_texture_count(self : MockDevice) -> Int32 {
 ///|
 pub fn MockDevice::bad_operation_count(self : MockDevice) -> Int32 {
   self.bad_ops
+}
+
+///|
+pub fn MockDevice::upload_count(self : MockDevice) -> Int32 {
+  self.uploads
 }
 
 ///|

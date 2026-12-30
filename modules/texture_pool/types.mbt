@@ -135,6 +135,15 @@ pub(open) trait TextureDevice {
 
   /// Current reference count of a texture handle (diagnostics/tests).
   fn texture_ref_count(Self, UInt64) -> Int32
+
+  /// Upload CPU pixel bytes into an existing texture. `data` length must
+  /// equal `desc.byte_size()`; bytes are borrowed only for this call.
+  fn update_texture(
+    Self,
+    UInt64,
+    TextureDesc,
+    Bytes,
+  ) -> Result[Unit, NativeError]
 }
 
 ///|

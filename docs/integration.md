@@ -93,3 +93,20 @@ Scan residual after cleanup:
 
 Re-verification after rename: `moon check` exit 0 (0 errors, 25 existing
 warnings), `moon build` exit 0, `moon test` exit 0 with 228/228 tests passed.
+
+## Phase 3: module wiring extensions
+
+- `d2d_renderer`: `Renderer` now supports `Text` (DirectWrite `Segoe UI` /
+  `en-US`, same wrapping policy as `directwrite`), `Image` via bound texture
+  handles, resizeable offscreen targets, borrowed swapchain attachment,
+  GPU-to-GPU back-buffer copy (`blit_to_backbuffer`), single-pixel back-buffer
+  readback for validation, and explicit errors for unbound image resources.
+  Module tests updated to 15 (text/image/resize).
+- `texture_pool`: `TextureDevice` gained `update_texture`; real D3D11 stub
+  uploads CPU pixel bytes through `UpdateSubresource`; pool gains `upload`;
+  mock device tracks uploads. Stale handles still rejected before backend.
+- `win32_window`: added `is_minimized`, `minimize`, `restore` FFI/methods and
+  error stages; existing 11 tests still pass.
+- `dxgi_device`: added public test-only `Device::inject_loss_for_test` used by
+  controlled runtime rebuild verification.
+- Re-verification: `moon test --target native` exit 0, 228/228 passed.

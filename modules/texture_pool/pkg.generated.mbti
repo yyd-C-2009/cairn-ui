@@ -42,6 +42,7 @@ pub struct MockDevice {
   mut fail_next_create : Bool
   mut created_textures : Int32
   mut released_textures : Int32
+  mut uploads : Int32
   mut bad_ops : Int32
   textures : Array[MockTexture]
 }
@@ -55,6 +56,7 @@ pub fn MockDevice::new() -> Self
 pub fn MockDevice::refs_of_texture(Self, UInt64) -> Int32
 pub fn MockDevice::released_texture_count(Self) -> Int32
 pub fn MockDevice::texture_format_tag(Self, UInt64) -> Int32
+pub fn MockDevice::upload_count(Self) -> Int32
 pub impl TextureDevice for MockDevice
 
 pub struct MockTexture {
@@ -175,6 +177,7 @@ pub fn[T : TextureDevice] TexturePool::reset(Self[T]) -> Result[ResetReport, Tex
 pub fn[T] TexturePool::stats(Self[T]) -> PoolStats
 pub fn[T] TexturePool::touch(Self[T], @contracts.ResourceId) -> Result[Unit, TextureError]
 pub fn[T : TextureDevice] TexturePool::unpin(Self[T], @contracts.ResourceId) -> Result[Unit, TextureError]
+pub fn[T : TextureDevice] TexturePool::upload(Self[T], @contracts.ResourceId, Bytes) -> Result[Unit, TextureError]
 pub fn[T] TexturePool::used_bytes(Self[T]) -> Int64
 
 // Type aliases
@@ -188,4 +191,5 @@ pub(open) trait TextureDevice {
   fn texture_add_ref(Self, UInt64) -> Int32
   fn texture_release(Self, UInt64) -> Int32
   fn texture_ref_count(Self, UInt64) -> Int32
+  fn update_texture(Self, UInt64, TextureDesc, Bytes) -> Result[Unit, NativeError]
 }

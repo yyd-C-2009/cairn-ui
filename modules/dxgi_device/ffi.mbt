@@ -191,6 +191,9 @@ extern "C" fn cairn_dxgi_device_check_status(handle : UInt64) -> UInt64 = "cairn
 extern "C" fn cairn_dxgi_device_release(handle : UInt64) = "cairn_dxgi_device_release"
 
 ///|
+extern "C" fn cairn_dxgi_device_test_inject_lost(handle : UInt64) = "cairn_dxgi_device_test_inject_lost"
+
+///|
 fn decode_utf8(bytes : Bytes) -> String {
   @utf8.decode_lossy(bytes)
 }

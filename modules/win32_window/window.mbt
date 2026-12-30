@@ -99,6 +99,39 @@ pub fn Win32Window::is_open(self : Win32Window) -> Bool {
 }
 
 ///|
+pub fn Win32Window::is_minimized(self : Win32Window) -> Bool {
+  self.handle != 0UL && c_window_is_minimized(self.handle) != 0
+}
+
+///|
+/// Minimizes the window with ShowWindow(SW_MINIMIZE). The resulting zero
+/// client size is observed after pumping messages.
+pub fn Win32Window::minimize(self : Win32Window) -> Result[Unit, WindowError] {
+  if self.handle == 0UL {
+    return Err(WindowError::new(ErrorStage::InvalidHandle, 6))
+  }
+  if c_window_minimize(self.handle) == 0 {
+    return Err(last_window_error())
+  }
+  self.sync_from_ffi()
+  Ok(())
+}
+
+///|
+/// Restores a minimized window with ShowWindow(SW_RESTORE). The restored
+/// client size arrives through the following message pump.
+pub fn Win32Window::restore(self : Win32Window) -> Result[Unit, WindowError] {
+  if self.handle == 0UL {
+    return Err(WindowError::new(ErrorStage::InvalidHandle, 6))
+  }
+  if c_window_restore(self.handle) == 0 {
+    return Err(last_window_error())
+  }
+  self.sync_from_ffi()
+  Ok(())
+}
+
+///|
 pub fn Win32Window::dpi(self : Win32Window) -> Int32 {
   self.model.dpi()
 }

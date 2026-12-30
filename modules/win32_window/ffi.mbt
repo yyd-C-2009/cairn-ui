@@ -15,6 +15,8 @@ pub(all) enum ErrorStage {
   WaitMessage
   Resize
   RequestClose
+  Minimize
+  Restore
   Unknown
 }
 
@@ -34,6 +36,8 @@ pub fn ErrorStage::from_code(code : Int32) -> ErrorStage {
     10 => WaitMessage
     11 => Resize
     12 => RequestClose
+    13 => Minimize
+    14 => Restore
     _ => Unknown
   }
 }
@@ -54,6 +58,8 @@ pub fn ErrorStage::to_code(self : ErrorStage) -> Int32 {
     WaitMessage => 10
     Resize => 11
     RequestClose => 12
+    Minimize => 13
+    Restore => 14
     Unknown => 99
   }
 }
@@ -87,6 +93,8 @@ pub fn WindowError::message(self : WindowError) -> String {
     WaitMessage => "WaitMessage"
     Resize => "SetWindowPos"
     RequestClose => "PostMessage(WM_CLOSE)"
+    Minimize => "ShowWindow(SW_MINIMIZE)"
+    Restore => "ShowWindow(SW_RESTORE)"
     Unknown => "unknown"
   }
   stage_name + " failed (code " + self.code.to_string() + ")"
@@ -148,6 +156,15 @@ extern "C" fn c_window_should_close(handle : UInt64) -> Int32 = "cairn_window_sh
 
 ///|
 extern "C" fn c_window_is_destroyed(handle : UInt64) -> Int32 = "cairn_window_is_destroyed"
+
+///|
+extern "C" fn c_window_is_minimized(handle : UInt64) -> Int32 = "cairn_window_is_minimized"
+
+///|
+extern "C" fn c_window_minimize(handle : UInt64) -> Int32 = "cairn_window_minimize"
+
+///|
+extern "C" fn c_window_restore(handle : UInt64) -> Int32 = "cairn_window_restore"
 
 ///|
 extern "C" fn c_window_dropped(handle : UInt64) -> Int32 = "cairn_window_dropped_events"

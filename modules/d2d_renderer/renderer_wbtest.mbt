@@ -15,6 +15,17 @@ extern "C" fn cairn_d2d_fixture_device(handle : UInt64) -> UInt64 = "cairn_d2d_f
 extern "C" fn cairn_d2d_fixture_refcount(handle : UInt64) -> Int32 = "cairn_d2d_fixture_refcount"
 
 ///|
+extern "C" fn cairn_d2d_fixture_create_texture(
+  handle : UInt64,
+  width : Int32,
+  height : Int32,
+  argb : UInt32,
+) -> UInt64 = "cairn_d2d_fixture_create_texture"
+
+///|
+extern "C" fn cairn_d2d_fixture_release_texture(texture : UInt64) -> Unit = "cairn_d2d_fixture_release_texture"
+
+///|
 extern "C" fn cairn_d2d_fixture_free(handle : UInt64) -> Unit = "cairn_d2d_fixture_free"
 
 ///|
@@ -434,25 +445,81 @@ test "PopClip and PopOffset report stack errors atomically" {
 }
 
 ///|
-test "Text and Image operations return explicit unsupported errors" {
+test "Text, Image and resize render through Direct2D" {
   let fx = fixture_with_bgra()
   let dev = cairn_d2d_fixture_device(fx)
-  let renderer = unwrap_renderer(Renderer::new(dev, 8, 8))
+  let renderer = unwrap_renderer(Renderer::new(dev, 32, 32))
+  let _ = render_or_fail(
+    renderer,
+    f(1L, 1.0, [
+      Fill(r(0.0, 0.0, 32.0, 32.0), 0xFF000000U),
+      Text("A", r(2.0, 2.0, 28.0, 28.0), 20.0, 0xFFFFFFFFU),
+    ]),
+  )
+  let mut found_text = false
+  for y in 0..<32 {
+    for x in 0..<32 {
+      match renderer.read_pixel(x, y) {
+        Ok(px) =>
+          if ((px >> 16) & 0xFFU) > 128U {
+            found_text = true
+          }
+        Err(_) => ()
+      }
+    }
+  }
+  if !found_text {
+    fail("Text did not draw any bright glyph pixels")
+  }
   let e1 = expect_render_err(
     renderer,
-    f(1L, 1.0, [Text("hello", r(0.0, 0.0, 8.0, 8.0), 12.0, 0xFF000000U)]),
-    "Text unsupported",
+    f(2L, 1.0, [
+      Text("x", r(0.0, 0.0, 8.0, 8.0), 0.0, 0xFFFFFFFFU),
+    ]),
+    "zero font size",
   )
-  assert_contains(e1, "Text", "Text unsupported")
-  assert_contains(e1, "no text interface", "Text unsupported")
+  assert_contains(e1, "font size", "zero font size")
   let e2 = expect_render_err(
     renderer,
-    f(2L, 1.0, [Image({ slot: 1, generation: 1, }, r(0.0, 0.0, 8.0, 8.0))]),
-    "Image unsupported",
+    f(3L, 1.0, [Image({ slot: 1, generation: 1, }, r(0.0, 0.0, 8.0, 8.0))]),
+    "unbound image",
   )
-  assert_contains(e2, "Image", "Image unsupported")
-  assert_contains(e2, "no image/texture interface", "Image unsupported")
-  assert_pixel(renderer, 4, 4, 0x00000000U, 0)
+  assert_contains(e2, "not bound", "unbound image")
+  let tex = cairn_d2d_fixture_create_texture(fx, 4, 4, 0xFF00FF00U)
+  if tex == 0UL {
+    fail("fixture texture creation failed")
+  }
+  match renderer.bind_image({ slot: 1, generation: 1, }, tex) {
+    Ok(_) => ()
+    Err(e) => fail("bind_image failed: \{e}")
+  }
+  let _ = render_or_fail(
+    renderer,
+    f(4L, 1.0, [
+      Fill(r(0.0, 0.0, 32.0, 32.0), 0xFF000000U),
+      Image({ slot: 1, generation: 1, }, r(4.0, 4.0, 16.0, 16.0)),
+    ]),
+  )
+  match renderer.read_pixel(8, 8) {
+    Ok(px) =>
+      if !pixel_close(px, 0xFF00FF00U, 2) {
+        fail("image pixel mismatch 0x\{px.to_string(radix=16)}")
+      }
+    Err(e) => fail(e)
+  }
+  renderer.clear_images()
+  cairn_d2d_fixture_release_texture(tex)
+  match renderer.resize(16, 16) {
+    Ok(_) => ()
+    Err(e) => fail("resize failed: \{e}")
+  }
+  assert_eq(renderer.width(), 16)
+  assert_eq(renderer.height(), 16)
+  let _ = render_or_fail(
+    renderer,
+    f(5L, 1.0, [Fill(r(0.0, 0.0, 16.0, 16.0), 0xFF112233U)]),
+  )
+  assert_pixel(renderer, 1, 1, 0xFF112233U, 0)
   renderer.close()
   cairn_d2d_fixture_free(fx)
 }
