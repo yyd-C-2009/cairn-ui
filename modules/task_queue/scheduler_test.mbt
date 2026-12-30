@@ -264,7 +264,7 @@ test "owned byte copies are isolated from caller mutation" {
 test "latest frame replaces pending and cancels stale running frame" {
   let q = expect_queue(@task_queue.TaskQueue::new(3, 1))
   defer q.release()
-  let id1 = expect_id(q.submit_latest_frame(1L, b"frame-1", 150_000L))
+  let id1 = expect_id(q.submit_latest_frame(1L, b"frame-1", 1_000_000L))
   wait_until_running(q, 1L, 1_000_000L)
   let id2 = expect_id(q.submit_latest_frame(2L, b"frame-2", 100_000L))
   let id3 = expect_id(q.submit_latest_frame(3L, b"frame-3", 5_000L))

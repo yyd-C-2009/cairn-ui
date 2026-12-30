@@ -479,7 +479,7 @@ pub fn GraphicsStack::rebuild_after_loss(
       Err("GraphicsStack::rebuild_after_loss: device is disposed")
     @dxgi_device.DeviceStatus::Lost(_) => {
       // Release the renderer first so no swap-chain or device refs remain
-      // when A02 releases its old native device during recovery.
+      // when the DXGI device releases its old native device during recovery.
       self.renderer.close()
       let info = match self.device.recover() {
         Err(e) => return Err("device recover failed: " + e.to_string())

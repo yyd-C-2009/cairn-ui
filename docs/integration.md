@@ -179,7 +179,8 @@ Build/test results:
   module lint warnings + 10 runtime unused-field/error-annotation warnings).
 - `moon build --target native`: exit 0.
 - `moon build --target native --release`: exit 0 (desktop.exe built).
-- `moon test --target native`: exit 0, 242/242 passed.
+- `moon test --target native`: exit 0, 242/242 passed (re-verified twice
+  after final cleanup, plus 10 repeated task_queue package runs).
 - `moon test --target native --release`: exit 0, 242/242 passed.
 - Interactive release launch check: process stayed alive after 4 seconds with
   no auto-exit timer, then was terminated externally.
@@ -231,10 +232,14 @@ reported as a stage timing only.
 | b07 | spatial_index | rect/damage normalization, row visibility query | 17 |
 | b08 | frame_stats | RenderStats aggregation, frame series, JSON | 25 |
 
-Final naming scan: the documented content scan reports only the 8 Windows SDK
-`IDXGIAdapter1` COM interface lines in `modules/dxgi_device/d3d11_stub.cpp`
-(external ABI name, retained deliberately); all modules/runtime/examples/scripts
-paths are free of task-number names.
+Final naming scan: after removing the last residual local names (`r1`/`r2` in
+`runtime/scheduling_wbtest.mbt`) and one comment reference, the documented
+content scan reports only the 8 Windows SDK `IDXGIAdapter1` COM interface lines
+in `modules/dxgi_device/d3d11_stub.cpp` (external ABI name, retained
+deliberately); all modules/runtime/examples/scripts paths are free of task-number
+names. The `task_queue` latest-frame test's frame-1 delay was raised from 150ms
+to 1s so the test deterministically observes replacement while frame 1 is still
+running rather than racing on a slow machine.
 Known limits / unresolved items:
 - Real OS/driver-driven device loss was not forced; controlled rebuild uses the
   injected-loss hook on real D3D11 objects and verifies swapchain resize

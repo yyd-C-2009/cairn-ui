@@ -49,17 +49,18 @@ fn frames_equal(a : @c.FrameSnapshot, b : @c.FrameSnapshot) -> Bool {
   }
   for i in 0..<a.commands.items.length() {
     let ok = match (a.commands.items[i], b.commands.items[i]) {
-      (@c.DrawOp::Fill(r1, c1), @c.DrawOp::Fill(r2, c2)) =>
-        rect_equal(r1, r2) && c1 == c2
+      (@c.DrawOp::Fill(a_rect, c1), @c.DrawOp::Fill(b_rect, c2)) =>
+        rect_equal(a_rect, b_rect) && c1 == c2
       (@c.DrawOp::Line(x1, y1, x2, y2, w1, c1), @c.DrawOp::Line(
         x3, y3, x4, y4, w2, c2,
       )) => x1 == x3 && y1 == y3 && x2 == x4 && y2 == y4 && w1 == w2 && c1 == c2
-      (@c.DrawOp::Text(t1, r1, s1, c1), @c.DrawOp::Text(t2, r2, s2, c2)) =>
-        t1 == t2 && rect_equal(r1, r2) && s1 == s2 && c1 == c2
-      (@c.DrawOp::Image(id1, r1), @c.DrawOp::Image(id2, r2)) =>
+      (@c.DrawOp::Text(t1, a_rect, s1, c1), @c.DrawOp::Text(t2, b_rect, s2, c2)) =>
+        t1 == t2 && rect_equal(a_rect, b_rect) && s1 == s2 && c1 == c2
+      (@c.DrawOp::Image(id1, a_rect), @c.DrawOp::Image(id2, b_rect)) =>
         id1.slot == id2.slot && id1.generation == id2.generation &&
-        rect_equal(r1, r2)
-      (@c.DrawOp::PushClip(r1), @c.DrawOp::PushClip(r2)) => rect_equal(r1, r2)
+        rect_equal(a_rect, b_rect)
+      (@c.DrawOp::PushClip(a_rect), @c.DrawOp::PushClip(b_rect)) =>
+        rect_equal(a_rect, b_rect)
       (@c.DrawOp::PopClip, @c.DrawOp::PopClip) => true
       (@c.DrawOp::PushOffset(dx1, dy1), @c.DrawOp::PushOffset(dx2, dy2)) =>
         dx1 == dx2 && dy1 == dy2
