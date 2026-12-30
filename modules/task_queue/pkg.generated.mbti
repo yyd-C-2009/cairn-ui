@@ -50,6 +50,7 @@ pub(all) struct QueueStats {
   cancelled : Int64
   replaced : Int64
   submitted : Int64
+  failed : Int64
   full_rejects : Int64
   held_bytes : Int64
 }

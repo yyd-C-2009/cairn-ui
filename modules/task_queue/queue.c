@@ -166,6 +166,8 @@ typedef struct Task {
   uint8_t *payload;
   int32_t payload_len;
   int32_t cancelled;
+  int32_t replaced;
+  int32_t terminal_counted;
   struct Task *next;
 } Task;
 
@@ -204,6 +206,7 @@ typedef struct TaskQueue {
   int64_t completed;
   int64_t cancelled;
   int64_t replaced;
+  int64_t failed;
   int64_t full_rejects;
   int64_t held_bytes;
   Task *head;
@@ -334,6 +337,10 @@ static void cairn_task_shutdown_locked(TaskQueue *q) {
   Task *t = q->head;
   while (t) {
     Task *next = t->next;
+    if (!t->terminal_counted) {
+      t->terminal_counted = 1;
+      q->failed++;
+    }
     cairn_task_discard_counted_task_locked(q, t);
     t = next;
   }
@@ -341,6 +348,10 @@ static void cairn_task_shutdown_locked(TaskQueue *q) {
   q->tail = NULL;
 
   if (q->latest_pending) {
+    if (!q->latest_pending->terminal_counted) {
+      q->latest_pending->terminal_counted = 1;
+      q->failed++;
+    }
     cairn_task_discard_counted_task_locked(q, q->latest_pending);
     q->latest_pending = NULL;
   }
@@ -415,6 +426,15 @@ static CAIRN_TASK_THREAD_RET cairn_task_worker_entry(CAIRN_TASK_THREAD_ARG arg) 
       cairn_task_mutex_lock(&q->lock);
       w->current = NULL;
       q->running_count--;
+      if (!t->terminal_counted) {
+        t->terminal_counted = 1;
+        if (t->replaced) {
+        } else if (t->cancelled) {
+          q->cancelled++;
+        } else {
+          q->failed++;
+        }
+      }
       cairn_task_discard_counted_task_locked(q, t);
       cairn_task_mutex_unlock(&q->lock);
       continue;
@@ -441,6 +461,12 @@ static CAIRN_TASK_THREAD_RET cairn_task_worker_entry(CAIRN_TASK_THREAD_ARG arg) 
 
     Completion *c = (Completion *)calloc(1, sizeof(Completion));
     if (!c) {
+      if (!t->terminal_counted) {
+        t->terminal_counted = 1;
+        if (!t->replaced) {
+          q->failed++;
+        }
+      }
       cairn_task_discard_counted_task_locked(q, t);
       cairn_task_mutex_unlock(&q->lock);
       continue;
@@ -452,6 +478,8 @@ static CAIRN_TASK_THREAD_RET cairn_task_worker_entry(CAIRN_TASK_THREAD_ARG arg) 
     c->finished_us = cairn_task_monotonic_us_impl();
     c->payload = t->payload;
     c->payload_len = t->payload_len;
+    int32_t was_counted = t->terminal_counted;
+    int32_t was_replaced = t->replaced;
     /* Ownership of the payload bytes moves from Task to Completion. */
     free(t);
 
@@ -459,6 +487,15 @@ static CAIRN_TASK_THREAD_RET cairn_task_worker_entry(CAIRN_TASK_THREAD_ARG arg) 
       cairn_task_cond_wait(&q->cv, &q->lock);
     }
     if (q->closing) {
+      if (!was_counted) {
+        if (!was_replaced) {
+          if (cancelled) {
+            q->cancelled++;
+          } else {
+            q->failed++;
+          }
+        }
+      }
       if (c->payload) {
         free(c->payload);
       }
@@ -479,10 +516,12 @@ static CAIRN_TASK_THREAD_RET cairn_task_worker_entry(CAIRN_TASK_THREAD_ARG arg) 
     }
     q->comp_tail = c;
     q->comp_count++;
-    if (cancelled) {
-      q->cancelled++;
-    } else {
-      q->completed++;
+    if (!was_counted && !was_replaced) {
+      if (cancelled) {
+        q->cancelled++;
+      } else {
+        q->completed++;
+      }
     }
     cairn_task_cond_broadcast(&q->cv);
     cairn_task_mutex_unlock(&q->lock);
@@ -699,7 +738,10 @@ int64_t cairn_task_queue_submit_latest(int64_t handle, int64_t frame_seq,
     Task *old = q->latest_pending;
     q->latest_pending = NULL;
     q->pending_count--;
-    q->replaced++;
+    if (!old->terminal_counted) {
+      old->terminal_counted = 1;
+      q->replaced++;
+    }
     cairn_task_discard_counted_task_locked(q, old);
   }
 
@@ -709,7 +751,11 @@ int64_t cairn_task_queue_submit_latest(int64_t handle, int64_t frame_seq,
     if (cur && cur->frame_seq > 0 && cur->frame_seq < frame_seq &&
         !cur->cancelled) {
       cur->cancelled = 1;
-      q->replaced++;
+      if (!cur->terminal_counted) {
+        cur->terminal_counted = 1;
+        cur->replaced = 1;
+        q->replaced++;
+      }
     }
   }
 
@@ -937,6 +983,9 @@ int64_t cairn_task_queue_stat(int64_t handle, int32_t which) {
     break;
   case 11:
     v = q->held_bytes;
+    break;
+  case 12:
+    v = q->failed;
     break;
   default:
     v = -1;

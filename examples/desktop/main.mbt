@@ -320,8 +320,45 @@ fn run_smoke(force_warp : Bool) -> Unit {
   let frames = rt.frames_rendered()
   close_runtime(rt)
   sm_expect(rt.is_closed(), "runtime did not close")
+  let final = match rt.final_queue_stats() {
+    Some(s) => s
+    None => {
+      sm_expect(false, "final queue stats missing after close")
+      {
+        submitted: 0L,
+        completed: 0L,
+        replaced: 0L,
+        cancelled: 0L,
+        failed: 0L,
+        pending: 0L,
+        validation_errors: 0L,
+        frames_rendered: 0L,
+        timed_out: false,
+        finalized: false,
+      }
+    }
+  }
+  match
+    @runtime.validate_queue_final(
+      final.submitted,
+      final.completed,
+      frames,
+      final.pending,
+      final.failed,
+      final.cancelled,
+      final.replaced,
+      final.validation_errors,
+    ) {
+    Ok(_) => ()
+    Err(e) => sm_expect(false, "final queue accounting: " + e)
+  }
+  sm_expect(final.submitted == frames && final.completed == frames, "final submitted/completed/frames mismatch")
+  sm_expect(!final.timed_out, "finalization timed out")
   println(
-    "SMOKE PASS frames=\{frames} queue_submitted=\{rt.queue_submitted_count()} queue_completed=\{rt.queue_completed_count()}",
+    "SMOKE QUEUE_FINAL submitted=\{final.submitted} completed=\{final.completed} frames=\{frames} replaced=\{final.replaced} cancelled=\{final.cancelled} failed=\{final.failed} pending=\{final.pending} validation_errors=\{final.validation_errors} timed_out=\{final.timed_out}",
+  )
+  println(
+    "SMOKE PASS frames=\{frames} queue_submitted=\{final.submitted} queue_completed=\{final.completed}",
   )
   exit(0)
 }
@@ -382,7 +419,9 @@ fn run_perf(force_warp : Bool) -> Unit {
     } else if rt.scroll_y() <= 0.001 {
       down = true
     }
-    let delta = if down { -3.0 } else { 3.0 }
+    // Fixed displacement trajectory: 1.5 notches * 48 DIP = 72 DIP/step,
+    // matching legacy 3 notches * 24 DIP so step comparisons are meaningful.
+    let delta = if down { -1.5 } else { 1.5 }
     let now = @task_queue.monotonic_time_us()
     match rt.inject_wheel_at(vx, vy, delta, now) {
       Err(e) => {
@@ -437,6 +476,18 @@ fn run_perf(force_warp : Bool) -> Unit {
   )
   println("PERF_METRICS_JSON " + rt.metrics_json())
   close_runtime(rt)
+  let fq = match rt.final_queue_stats() {
+    Some(s) => s
+    None => {
+      println("PERF FAIL: final queue stats missing")
+      exit(1)
+      abort("missing final queue stats")
+    }
+  }
+  println(
+    "PERF_FINAL_QUEUE submitted=\{fq.submitted} completed=\{fq.completed} frames=\{rt.frames_rendered()} replaced=\{fq.replaced} cancelled=\{fq.cancelled} failed=\{fq.failed} pending=\{fq.pending} validation_errors=\{fq.validation_errors} timed_out=\{fq.timed_out}",
+  )
+  println("PERF_METRICS_JSON_FINAL " + rt.metrics_json())
   exit(0)
 }
 

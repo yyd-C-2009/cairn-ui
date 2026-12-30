@@ -52,6 +52,50 @@ fn demo_image_bytes(width : Int32, height : Int32) -> Bytes {
 }
 
 ///|
+pub(all) struct FinalQueueStats {
+  submitted : Int64
+  completed : Int64
+  replaced : Int64
+  cancelled : Int64
+  failed : Int64
+  pending : Int64
+  validation_errors : Int64
+  frames_rendered : Int64
+  timed_out : Bool
+  finalized : Bool
+}
+
+///|
+pub fn validate_queue_final(
+  submitted : Int64,
+  completed : Int64,
+  rendered_frames : Int64,
+  pending : Int64,
+  failed : Int64,
+  cancelled : Int64,
+  replaced : Int64,
+  validation_errors : Int64,
+) -> Result[Unit, String] {
+  if submitted != completed {
+    return Err(
+      "queue accounting mismatch: submitted=\{submitted} completed=\{completed}",
+    )
+  }
+  if completed != rendered_frames {
+    return Err(
+      "queue rendered-frame mismatch: completed=\{completed} frames=\{rendered_frames}",
+    )
+  }
+  if pending != 0L || failed != 0L || cancelled != 0L || replaced != 0L ||
+    validation_errors != 0L {
+    return Err(
+      "queue terminal states not all clear: pending=\{pending} failed=\{failed} cancelled=\{cancelled} replaced=\{replaced} validation_errors=\{validation_errors}",
+    )
+  }
+  Ok(())
+}
+
+///|
 /// End-to-end desktop runtime owner. Constructed on the UI main thread.
 #warnings("-pub_struct_all_private")
 pub struct DesktopRuntime {
@@ -75,6 +119,8 @@ pub struct DesktopRuntime {
   priv mut last_submit_us : Int64
   priv mut demo_texture_id : @c.ResourceId?
   priv mut pending_recovery : RecoveryCategory?
+  priv mut queue_validation_errors : Int64
+  priv mut final_queue_stats : FinalQueueStats?
 }
 
 ///|
@@ -176,6 +222,8 @@ pub fn DesktopRuntime::create_with_wheel_step(
     last_submit_us: 0L,
     demo_texture_id: None,
     pending_recovery: None,
+    queue_validation_errors: 0L,
+    final_queue_stats: None,
   }
   match runtime.attach_demo_texture() {
     Err(e) => {
@@ -209,42 +257,66 @@ fn DesktopRuntime::attach_demo_texture(
 }
 
 ///|
+fn DesktopRuntime::validate_completion(
+  self : DesktopRuntime,
+  comp : @task_queue.TaskCompletion,
+) -> Result[Unit, String] {
+  let calc = @task_queue.checksum64(comp.payload)
+  if calc != comp.checksum {
+    self.checksum_mismatches = self.checksum_mismatches + 1L
+    self.queue_validation_errors = self.queue_validation_errors + 1L
+    return Err("queued frame payload checksum mismatch")
+  }
+  match comp.status {
+    @task_queue.CompletionStatus::Succeeded =>
+      if comp.frame_seq > 0L {
+        match decode_frame_snapshot(comp.payload) {
+          Err(e) => {
+            self.queue_validation_errors = self.queue_validation_errors + 1L
+            return Err("queued frame payload decode failed: " + e)
+          }
+          Ok(snap) =>
+            if snap.seq != comp.frame_seq {
+              self.queue_validation_errors = self.queue_validation_errors + 1L
+              return Err(
+                "queued frame sequence mismatch: expected \{comp.frame_seq} got \{snap.seq}",
+              )
+            }
+        }
+      }
+    @task_queue.CompletionStatus::Cancelled => ()
+  }
+  Ok(())
+}
+
+///|
 fn DesktopRuntime::drain_completions(
   self : DesktopRuntime,
 ) -> Result[Int32, String] {
   let mut drained = 0
+  let mut first_error : String? = None
   let mut done = false
   while !done {
     match self.queue.pull_completion() {
       None => done = true
       Some(comp) => {
         self.queue_completed = self.queue_completed + 1L
-        let calc = @task_queue.checksum64(comp.payload)
-        if calc != comp.checksum {
-          self.checksum_mismatches = self.checksum_mismatches + 1L
-          return Err("queued frame payload checksum mismatch")
-        }
-        match comp.status {
-          @task_queue.CompletionStatus::Succeeded =>
-            if comp.frame_seq > 0L {
-              match decode_frame_snapshot(comp.payload) {
-                Err(e) =>
-                  return Err("queued frame payload decode failed: " + e)
-                Ok(snap) =>
-                  if snap.seq != comp.frame_seq {
-                    return Err(
-                      "queued frame sequence mismatch: expected \{comp.frame_seq} got \{snap.seq}",
-                    )
-                  }
-              }
+        match self.validate_completion(comp) {
+          Ok(_) => ()
+          Err(e) =>
+            match first_error {
+              None => first_error = Some(e)
+              Some(_) => ()
             }
-          @task_queue.CompletionStatus::Cancelled => ()
         }
         drained = drained + 1
       }
     }
   }
-  Ok(drained)
+  match first_error {
+    Some(e) => Err(e)
+    None => Ok(drained)
+  }
 }
 
 ///|
@@ -888,15 +960,25 @@ pub fn DesktopRuntime::close(self : DesktopRuntime) -> Unit {
   if self.closed {
     return
   }
-  // 1. Stop production and wake/join queue consumers.
+  // 1. Stop production, bounded-wait/drain completions, capture final stats
+  //    before releasing the queue.
   self.closed = true
-  self.queue.shutdown()
-  ignore(self.queue.release())
+  self.finalize_queue()
   // 2. Release UI/GPU resources before destroying the owning window.
   self.scene.dispose()
   self.graphics.close()
   // 3. Destroy the window last.
   self.win.close()
+}
+
+///|
+pub fn DesktopRuntime::final_queue_stats(self : DesktopRuntime) -> FinalQueueStats? {
+  self.final_queue_stats
+}
+
+///|
+pub fn DesktopRuntime::queue_validation_errors(self : DesktopRuntime) -> Int64 {
+  self.queue_validation_errors
 }
 
 ///|
@@ -1005,4 +1087,95 @@ pub fn DesktopRuntime::demo_texture_id(self : DesktopRuntime) -> @c.ResourceId? 
 ///|
 pub fn DesktopRuntime::is_texture_valid(self : DesktopRuntime, id : @c.ResourceId) -> Bool {
   self.graphics.is_texture_valid(id)
+}
+
+///|
+/// Bounded, event-driven queue finalization: stop submitting, drain and wait
+/// for workers with a monotonic deadline (no fixed sleeps), shutdown to drop
+/// leftovers, consume remaining completions, save final stats, then release.
+/// Repeated close is guarded by `closed`.
+fn DesktopRuntime::finalize_queue(self : DesktopRuntime) -> Unit {
+  let start = @task_queue.monotonic_time_us()
+  let deadline = start + 500_000L
+  let mut timed_out = false
+  let mut first_error : String? = None
+  let mut done = false
+  while !done {
+    match self.drain_completions() {
+      Ok(_) => ()
+      Err(e) =>
+        match first_error {
+          None => first_error = Some(e)
+          Some(_) => ()
+        }
+    }
+    match self.queue.stats() {
+      Err(_) => done = true
+      Ok(s) =>
+        if s.pending == 0L && s.running == 0L && s.queued_completions == 0L {
+          done = true
+        } else {
+          let now = @task_queue.monotonic_time_us()
+          if now >= deadline {
+            timed_out = true
+            done = true
+          } else {
+            let rem = (deadline - now).min(50_000L).max(1L)
+            match self.queue.wait_completion(rem) {
+              Ok(comp) => {
+                self.queue_completed = self.queue_completed + 1L
+                match self.validate_completion(comp) {
+                  Ok(_) => ()
+                  Err(e) =>
+                    match first_error {
+                      None => first_error = Some(e)
+                      Some(_) => ()
+                    }
+                }
+              }
+              Err(@task_queue.QueueError::Timeout) => ()
+              Err(_) => done = true
+            }
+          }
+        }
+    }
+  }
+  self.queue.shutdown()
+  match self.drain_completions() {
+    Ok(_) => ()
+    Err(e) =>
+      match first_error {
+        None => first_error = Some(e)
+        Some(_) => ()
+      }
+  }
+  ignore(first_error)
+  match self.queue.stats() {
+    Ok(s) => {
+      let pending = (s.submitted - s.completed - s.replaced - s.cancelled - s.failed)
+        .max(0L)
+      let finalized : FinalQueueStats = {
+        submitted: s.submitted,
+        completed: s.completed,
+        replaced: s.replaced,
+        cancelled: s.cancelled,
+        failed: s.failed,
+        pending,
+        validation_errors: self.queue_validation_errors,
+        frames_rendered: self.graphics.frames_rendered(),
+        timed_out,
+        finalized: true,
+      }
+      self.final_queue_stats = Some(finalized)
+      self.metrics.record_queue(
+        s.submitted,
+        s.completed,
+        s.replaced,
+        self.queue_validation_errors,
+        self.last_payload_bytes,
+      )
+    }
+    Err(_) => ()
+  }
+  ignore(self.queue.release())
 }

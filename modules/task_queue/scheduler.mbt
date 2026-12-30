@@ -56,6 +56,7 @@ pub(all) struct QueueStats {
   cancelled : Int64
   replaced : Int64
   submitted : Int64
+  failed : Int64
   full_rejects : Int64
   held_bytes : Int64
 }
@@ -372,6 +373,7 @@ pub fn TaskQueue::stats(self : TaskQueue) -> Result[QueueStats, QueueError] {
     cancelled: queue_stat_ffi(h, 7),
     replaced: queue_stat_ffi(h, 8),
     submitted: queue_stat_ffi(h, 9),
+    failed: queue_stat_ffi(h, 12),
     full_rejects: queue_stat_ffi(h, 10),
     held_bytes: queue_stat_ffi(h, 11),
   })

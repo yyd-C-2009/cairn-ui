@@ -18,6 +18,8 @@ pub fn decode_frame_snapshot(Bytes) -> Result[@contracts.FrameSnapshot, String]
 
 pub fn encode_frame_snapshot(@contracts.FrameSnapshot) -> Bytes
 
+pub fn validate_queue_final(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
+
 // Errors
 
 // Types and methods
@@ -35,6 +37,7 @@ pub fn DesktopRuntime::create(Bool, String, Double, Double, Bool) -> Result[Self
 pub fn DesktopRuntime::create_with_wheel_step(Bool, String, Double, Double, Bool, Double) -> Result[Self, String]
 pub fn DesktopRuntime::demo_texture_id(Self) -> @contracts.ResourceId?
 pub fn DesktopRuntime::device_info(Self) -> @dxgi_device.DeviceInfo
+pub fn DesktopRuntime::final_queue_stats(Self) -> FinalQueueStats?
 pub fn DesktopRuntime::focus_id(Self) -> Int32
 pub fn DesktopRuntime::frame_series_json(Self) -> String
 pub fn DesktopRuntime::frame_series_summary(Self) -> @frame_stats.FrameSeriesSummary
@@ -62,6 +65,7 @@ pub fn DesktopRuntime::pump_and_dispatch(Self, Int64) -> Result[Int64, String]
 pub fn DesktopRuntime::queue_checksum_mismatches(Self) -> Int64
 pub fn DesktopRuntime::queue_completed_count(Self) -> Int64
 pub fn DesktopRuntime::queue_submitted_count(Self) -> Int64
+pub fn DesktopRuntime::queue_validation_errors(Self) -> Int64
 pub fn DesktopRuntime::read_offscreen_pixel_at_dip(Self, Double, Double) -> Result[UInt32, String]
 pub fn DesktopRuntime::recovery_count(Self) -> Int32
 pub fn DesktopRuntime::removable_bounds(Self) -> @contracts.Rect?
@@ -88,6 +92,19 @@ pub fn DesktopRuntime::window_hwnd(Self) -> UInt64
 pub fn DesktopRuntime::window_scale(Self) -> Double
 pub fn DesktopRuntime::window_width_dip(Self) -> Double
 pub fn DesktopRuntime::window_width_px(Self) -> Int32
+
+pub(all) struct FinalQueueStats {
+  submitted : Int64
+  completed : Int64
+  replaced : Int64
+  cancelled : Int64
+  failed : Int64
+  pending : Int64
+  validation_errors : Int64
+  frames_rendered : Int64
+  timed_out : Bool
+  finalized : Bool
+}
 
 pub(all) struct GraphicsError {
   category : RecoveryCategory
