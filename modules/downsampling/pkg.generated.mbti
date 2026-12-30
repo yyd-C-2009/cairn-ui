@@ -1,0 +1,39 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/downsampling"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn downsample(Array[Sample], Double, Double, Int32, DownsampleStrategy) -> Result[DownsampleResult, String]
+
+pub fn visible_indices(Array[Sample], Double, Double) -> Array[Int32]
+
+// Errors
+
+// Types and methods
+pub(all) struct DownsampleResult {
+  segments : Array[Array[Int32]]
+  strategy : DownsampleStrategy
+  budget : Int32
+  source_count : Int32
+  scanned : Int32
+}
+pub fn DownsampleResult::flat_indices(Self) -> Array[Int32]
+pub fn DownsampleResult::segment_count(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DownsampleStrategy {
+  Lttb
+  MinMax
+}
+
+pub(all) struct Sample {
+  x : Double
+  y : Double
+}
+
+// Type aliases
+
+// Traits
