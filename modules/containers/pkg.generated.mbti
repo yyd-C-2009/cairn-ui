@@ -1,0 +1,86 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/containers"
+
+import {
+  "moonbitlang/core/debug",
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+pub fn layout_container(ContainerSpec, @contracts.Constraints) -> Result[ContainerLayout, String]
+
+// Errors
+
+// Types and methods
+pub(all) struct ChildSpec {
+  id : Int32
+  min_w : Double
+  max_w : Double
+  min_h : Double
+  max_h : Double
+  pref_w : Double
+  pref_h : Double
+  flex : Double
+  col_span : Int32
+  row_span : Int32
+  margin : Double
+  z : Int32
+}
+pub fn ChildSpec::bounded(Int32, Double, Double, Double, Double, Double, Double) -> Self
+pub fn ChildSpec::fixed(Int32, Double, Double) -> Self
+pub fn ChildSpec::with_flex(Self, Double) -> Self
+pub fn ChildSpec::with_margin(Self, Double) -> Self
+pub fn ChildSpec::with_span(Self, Int32, Int32) -> Self
+pub fn ChildSpec::with_z(Self, Int32) -> Self
+
+pub struct ContainerCache {
+  mut last_spec : ContainerSpec?
+  mut last_constraints : @contracts.Constraints?
+  mut last_layout : ContainerLayout?
+}
+pub fn ContainerCache::layout(Self, ContainerSpec, @contracts.Constraints) -> Result[ContainerLayout, String]
+pub fn ContainerCache::new() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ContainerKind {
+  Row
+  Column
+  Stack
+  Grid
+}
+
+pub(all) struct ContainerLayout {
+  children : Array[PlacedChild]
+  content_w : Double
+  content_h : Double
+  overflow_x : Bool
+  overflow_y : Bool
+  recomputed_children : Int32
+}
+pub fn ContainerLayout::child(Self, Int32) -> PlacedChild?
+
+pub(all) struct ContainerSpec {
+  kind : ContainerKind
+  children : Array[ChildSpec]
+  gap : Double
+  pad_left : Double
+  pad_top : Double
+  pad_right : Double
+  pad_bottom : Double
+  grid_columns : Int32
+}
+pub fn ContainerSpec::add(Self, ChildSpec) -> Self
+pub fn ContainerSpec::new(ContainerKind) -> Self
+pub fn ContainerSpec::with_columns(Self, Int32) -> Self
+pub fn ContainerSpec::with_gap(Self, Double) -> Self
+pub fn ContainerSpec::with_padding(Self, Double, Double, Double, Double) -> Self
+
+pub(all) struct PlacedChild {
+  id : Int32
+  rect : @contracts.Rect
+  z : Int32
+}
+
+// Type aliases
+
+// Traits
