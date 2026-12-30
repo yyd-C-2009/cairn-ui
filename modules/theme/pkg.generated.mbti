@@ -1,0 +1,76 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/theme"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn theme_diff(ResolvedStyle, ResolvedStyle) -> Invalidation
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ControlVisualState {
+  Normal
+  Hover
+  Pressed
+  Focused
+  Disabled
+  Checked
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Invalidation {
+  None
+  RepaintOnly
+  Relayout
+}
+
+pub(all) struct ResolvedStyle {
+  node_id : Int32
+  state : ControlVisualState
+  mode : ThemeMode
+  color : UInt32
+  background : UInt32
+  border_color : UInt32
+  border_width : Double
+  radius : Double
+  font_size : Double
+  padding : Double
+  gap : Double
+  missing_tokens : Array[String]
+  fallback_tokens : Array[String]
+}
+
+pub struct Theme {
+  mut mode : ThemeMode
+  // private fields
+}
+pub fn Theme::add_node(Self, Int32, Int32, Array[(String, TokenValue)], Array[(ControlVisualState, Array[(String, TokenValue)])]) -> Result[Unit, String]
+pub fn Theme::mode(Self) -> ThemeMode
+pub fn Theme::new(ThemeMode) -> Self
+pub fn Theme::resolve(Self, Int32, ControlVisualState) -> Result[ResolvedStyle, String]
+pub fn Theme::set_mode(Self, ThemeMode) -> Unit
+pub fn Theme::set_parent(Self, Int32, Int32) -> Result[Unit, String]
+pub fn Theme::set_token(Self, String, TokenValue) -> Unit
+pub fn Theme::token(Self, String) -> TokenValue?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ThemeMode {
+  Light
+  Dark
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TokenValue {
+  Color(UInt32)
+  Number(Double)
+  Text(String)
+  Bool(Bool)
+}
+
+// Type aliases
+
+// Traits
