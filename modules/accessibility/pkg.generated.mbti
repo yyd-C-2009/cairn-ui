@@ -1,0 +1,83 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/accessibility"
+
+import {
+  "moonbitlang/core/debug",
+  "yyd-C-2009/cairn-ui/contracts",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) struct AccessibilityEvent {
+  kind : AccessibilityEventKind
+  node_id : Int32
+  detail : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AccessibilityEventKind {
+  FocusChanged
+  PropertyChanged
+  NodeRemoved
+  WindowClosed
+  Invoke
+  ValueChanged
+}
+
+pub struct AccessibilityModel {
+  // private fields
+}
+pub fn AccessibilityModel::add_node(Self, AriaRole, String, @contracts.Rect, Int32, Array[String]) -> Result[Int32, String]
+pub fn AccessibilityModel::close(Self) -> Unit
+pub fn AccessibilityModel::events(Self) -> Array[AccessibilityEvent]
+pub fn AccessibilityModel::invoke(Self, Int32) -> Result[String, String]
+pub fn AccessibilityModel::new(Int64) -> Self
+pub fn AccessibilityModel::provider_add_ref(Self, Int64) -> Int32
+pub fn AccessibilityModel::provider_create(Self) -> Int32
+pub fn AccessibilityModel::provider_release(Self, Int64) -> Int32
+pub fn AccessibilityModel::query_node(Self, Int64, Int32) -> Result[SemanticNode, String]
+pub fn AccessibilityModel::remove_node(Self, Int32) -> Bool
+pub fn AccessibilityModel::set_focus(Self, Int32) -> Bool
+pub fn AccessibilityModel::set_name(Self, Int32, String) -> Bool
+pub fn AccessibilityModel::stats(Self) -> ProviderStats
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AriaRole {
+  Window
+  Button
+  Text
+  List
+  ListItem
+  CheckBox
+  Slider
+  Group
+}
+
+pub(all) struct ProviderStats {
+  creates : Int32
+  releases : Int32
+  live : Int32
+  late_calls : Int32
+  foreign_thread_calls : Int32
+  deadlocks_observed : Int32
+}
+
+pub(all) struct SemanticNode {
+  id : Int32
+  role : AriaRole
+  name : String
+  value : String
+  bounds : @contracts.Rect
+  enabled : Bool
+  focusable : Bool
+  parent : Int32
+  children : Array[Int32]
+  patterns : Array[String]
+}
+
+// Type aliases
+
+// Traits
