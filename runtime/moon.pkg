@@ -29,6 +29,7 @@ import {
   "yyd-C-2009/cairn-ui/modules/math_layout" @math_layout,
   "yyd-C-2009/cairn-ui/modules/vector_graphics" @vg,
   "yyd-C-2009/cairn-ui/modules/math_typeset" @math_typeset,
+  "yyd-C-2009/cairn-ui/modules/mathjax" @mathjax,
   "yyd-C-2009/cairn-ui/modules/svg" @svg,
   "yyd-C-2009/cairn-ui/modules/chart_adapter" @chart_adapter,
   "yyd-C-2009/cairn-ui/modules/canvas" @canvas,

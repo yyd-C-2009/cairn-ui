@@ -532,8 +532,14 @@ pub fn R4ShowcaseRuntime::chart_count(Self) -> Int32
 pub fn R4ShowcaseRuntime::close(Self) -> Unit
 pub fn R4ShowcaseRuntime::content_rect(Self) -> @contracts.Rect
 pub fn R4ShowcaseRuntime::create(R4ShowcaseMode, Bool, String, Double, Double, Bool) -> Result[Self, String]
+pub fn R4ShowcaseRuntime::create_with_options(R4ShowcaseMode, Bool, String, Double, Double, Bool, String) -> Result[Self, String]
+pub fn R4ShowcaseRuntime::debug_scene_line(Self) -> String
 pub fn R4ShowcaseRuntime::device_info(Self) -> @dxgi_device.DeviceInfo
+pub fn R4ShowcaseRuntime::engine_status_line(Self) -> String
 pub fn R4ShowcaseRuntime::frames_rendered(Self) -> Int64
+pub fn R4ShowcaseRuntime::has_pending_math_async(Self) -> Bool
+pub fn R4ShowcaseRuntime::inject_click(Self, Double, Double) -> Unit
+pub fn R4ShowcaseRuntime::inject_key(Self, Int32, Bool, Bool, Bool, Int64) -> Unit
 pub fn R4ShowcaseRuntime::inject_math_backspace(Self) -> Unit
 pub fn R4ShowcaseRuntime::inject_math_char(Self, String) -> Unit
 pub fn R4ShowcaseRuntime::is_warp(Self) -> Bool

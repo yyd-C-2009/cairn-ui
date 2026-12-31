@@ -348,6 +348,7 @@ pub struct R4Worksheet {
   priv doc_crlf : Map[Int32, Bool]
   priv mut doc_version_counter : Int64
   priv mut vector_requests : Array[@vg.VectorDrawRequest]
+  priv mut math_service : @mathjax.MathTypesetService?
 }
 
 ///|
@@ -448,9 +449,16 @@ fn R4Worksheet::compute_block_height(
         font_size_dip: 18.0,
         color: @vg.ThemeForeground,
       }.with_width(w)
-      let layout = @math_typeset.math_engine_layout(
-        @math_typeset.Latex(r4_latex_formula_sample()), opts, measure,
-      )
+      let layout = match self.math_service {
+        Some(svc) =>
+          svc.layout_latex(
+            r4_latex_formula_sample(), opts, measure, 1L,
+          ).layout
+        None =>
+          @math_typeset.math_engine_layout(
+            @math_typeset.Latex(r4_latex_formula_sample()), opts, measure,
+          )
+      }
       if !layout.has_errors() && layout.height > 0.0 {
         R4_BLOCK_MARGIN_V + 12.0 + layout.height + 6.0 + R4_EDITOR_FOOTER_H
       } else {
@@ -680,6 +688,11 @@ fn R4Worksheet::new_core(
     doc_crlf: {},
     doc_version_counter: 0L,
     vector_requests: [],
+    math_service: if clipboard_is_native {
+      Some(@mathjax.MathTypesetService::create(true))
+    } else {
+      None
+    },
   }
   match ws.recompute_block_heights(false) {
     Err(e) => return Err(e)
@@ -1434,8 +1447,8 @@ pub fn R4Worksheet::build_snapshot(
                 font_size_dip: 18.0,
                 color: @vg.ThemeForeground,
               }.with_width((bw - 20.0).max(20.0))
-              let layout = @math_typeset.math_engine_layout(
-                @math_typeset.Latex(r4_latex_formula_sample()), opts, measure,
+              let layout = self.math_formula_layout(
+                opts, measure,
               )
               if !layout.has_errors() && layout.vector_scene.items.length() > 0 {
                 let theme = if self.dark {
@@ -1779,6 +1792,11 @@ pub fn R4Worksheet::dispose(self : R4Worksheet) -> Unit {
     }
   }
   self.editors.clear()
+  match self.math_service {
+    Some(svc) => svc.close()
+    None => ()
+  }
+  self.math_service = None
 }
 
 ///|
@@ -4909,5 +4927,21 @@ pub fn R4Worksheet::block_kind(self : R4Worksheet, idx : Int32) -> R4BlockKind? 
     None
   } else {
     Some(self.blocks[idx])
+  }
+}
+
+///|
+fn R4Worksheet::math_formula_layout(
+  self : R4Worksheet,
+  opts : @math_typeset.MathRenderOptions,
+  measure : &@c.Measure,
+) -> @math_typeset.MathLayout {
+  match self.math_service {
+    Some(svc) =>
+      svc.layout_latex(r4_latex_formula_sample(), opts, measure, 1L).layout
+    None =>
+      @math_typeset.math_engine_layout(
+        @math_typeset.Latex(r4_latex_formula_sample()), opts, measure,
+      )
   }
 }

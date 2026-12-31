@@ -548,10 +548,11 @@ fn run_showcase_entry(
   force_warp : Bool,
   width : Double,
   height : Double,
+  math_engine : String,
 ) -> Unit {
   let rt = match
-    @runtime.R4ShowcaseRuntime::create(
-      mode, true, title, width, height, force_warp,
+    @runtime.R4ShowcaseRuntime::create_with_options(
+      mode, true, title, width, height, force_warp, math_engine,
     ) {
     Err(e) => {
       println("Failed to start showcase runtime: " + e)
@@ -570,6 +571,7 @@ fn run_showcase_entry(
     " charts=" + rt.chart_count().to_string() +
     " vector_samples=" + rt.vector_sample_count().to_string(),
   )
+  println("R4_MATH_ENGINE " + rt.engine_status_line())
   while !rt.should_close() {
     let now = @task_queue.monotonic_time_us()
     match rt.step(now, 1) {
@@ -582,9 +584,9 @@ fn run_showcase_entry(
         if rt.should_close() {
           break
         }
-        if !rendered && events == 0L {
+        if !rendered && events == 0L && !rt.has_pending_math_async() {
           rt.wait_for_message()
-        } else if rendered {
+        } else if rendered || rt.has_pending_math_async() {
           @task_queue.sleep_us(2_000L)
         }
       }
@@ -633,13 +635,90 @@ fn run_showcase_smoke(force_warp : Bool) -> Unit {
           }
         Err(_) => ()
       }
-      x = x + 17.0
+      x = x + 8.0
     }
-    y = y + 17.0
+    y = y + 8.0
   }
   sm_expect(bright > 20, "math dark frame has light formula ink")
   let math_status = math.status_line()
   println("SHOWCASE SMOKE MATH: " + math_status)
+  sm_expect(math_status.contains("engine=MathJax4"), "math engine MathJax4")
+  sm_expect(
+    math_status.contains("font=NewComputerModern"),
+    "math font NewComputerModern",
+  )
+  sm_expect(math_status.contains("worker=ready"), "math worker ready")
+  sm_expect(math_status.contains("fallback=false"), "math not fallback")
+  // Editing interaction regression: ordinary letters/space must type instead
+  // of toggling theme/debug; incomplete TeX keeps the last valid preview and
+  // recovers after backspace; toolbar click and Ctrl shortcuts work.
+  math.inject_math_char("\\zzz")
+  let mut wait_tries = 0
+  while wait_tries < 200 && !math.status_line().contains("preview=error") {
+    @task_queue.sleep_us(2_000L)
+    ignore(math.render_frame(0L, 1))
+    wait_tries = wait_tries + 1
+  }
+  let invalid_st = math.status_line()
+  sm_expect(invalid_st.contains("preview=error"), "invalid preview status")
+  sm_expect(invalid_st.contains("stale=true"), "stale preview flag")
+  sm_expect(math.source_text().contains("\\zzz"), "invalid source retained")
+  math.inject_math_backspace()
+  math.inject_math_backspace()
+  math.inject_math_backspace()
+  math.inject_math_backspace()
+  wait_tries = 0
+  while wait_tries < 200 && !math.status_line().contains("preview=ok") {
+    @task_queue.sleep_us(2_000L)
+    ignore(math.render_frame(0L, 1))
+    wait_tries = wait_tries + 1
+  }
+  sm_expect(math.status_line().contains("preview=ok"), "preview recovered")
+  sm_expect(math.status_line().contains("stale=false"), "stale cleared")
+  let dark_before = math.status_line().contains("theme=dark")
+  for ch in [
+      "t", "a", "b", "i", "l", "r", " ", "=", "-", "+", "\\", "/", "_", "^",
+      "{", "}", "[", "]", "(", ")", "&", "%", "#",
+    ] {
+    math.inject_math_char(ch)
+  }
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math typed chars frame")
+  let typed_st = math.status_line()
+  sm_expect(math.source_text().contains("tabilr "), "letters and space typed")
+  sm_expect(
+    typed_st.contains("theme=dark") == dark_before,
+    "letters must not toggle theme",
+  )
+  sm_expect(
+    typed_st.contains("debug[B=false A=false I=false L=false]"),
+    "letters must not toggle debug",
+  )
+  // Toolbar Reset button click (4th button) restores default source/font.
+  let cr_math = math.content_rect()
+  math.inject_click(cr_math.x + 258.0, cr_math.y + 16.0)
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math toolbar reset frame")
+  let reset_st = math.status_line()
+  sm_expect(reset_st.contains("font_size=16"), "toolbar reset font size")
+  sm_expect(reset_st.contains("preview=ok"), "toolbar reset preview ok")
+  // Ctrl+T, Ctrl+=, Ctrl+0 shortcuts.
+  math.inject_key(84, true, false, false, 1L)
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math ctrl+t frame")
+  sm_expect(
+    math.status_line().contains("theme=light"),
+    "ctrl+t toggles theme",
+  )
+  math.inject_key(187, true, false, false, 2L)
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math ctrl+= frame")
+  sm_expect(
+    math.status_line().contains("font_size=18"),
+    "ctrl+= increases font size",
+  )
+  math.inject_key(48, true, false, false, 3L)
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math ctrl+0 frame")
+  sm_expect(
+    math.status_line().contains("font_size=16"),
+    "ctrl+0 resets font size",
+  )
   ignore(math.resize_window(760.0, 560.0))
   ignore(math.render_frame(0L, 1))
   math.close()
@@ -709,6 +788,7 @@ fn main {
   let mut force_warp = false
   let mut diagnostics = false
   let mut mode = 0
+  let mut math_engine = "mathjax"
   let mut i = 1
   let n = args.length()
   while i < n {
@@ -717,6 +797,11 @@ fn main {
       force_warp = true
     } else if a == "--diagnostics" {
       diagnostics = true
+    } else if a.has_prefix("--math-engine=") {
+      math_engine = a[14:].to_string()
+    } else if a == "--math-engine" && i + 1 < n {
+      math_engine = args[i + 1].to_string()
+      i = i + 1
     } else if a == "--smoke" {
       mode = 1
     } else if a == "--perf" {
@@ -737,7 +822,7 @@ fn main {
      mode = 9
    } else if a == "--help" || a == "-h" {
       println(
-        "Usage: desktop [--warp] [--diagnostics] [--worksheet-smoke | --interaction-test | --math-test | --vector-test | --measure-chart-test | --showcase-smoke | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --diagnostics: print focus/DPI/input/IME/candidate/wheel/frame/GPU display validity (no raw text)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --interaction-test: R4.2 manual acceptance window with prefilled mixed editors/chart/paragraphs\n  --math-test: R4.3 manual math typesetting entry (LaTeX samples, live edit preview, theme/font/debug guides)\n  --vector-test: R4.3 manual vector graphics entry (SVG samples, open/export, zoom/pan, clip/images)\n  --measure-chart-test: R4.3 manual Cairn-Measure chart entry (real fixtures, residual panel, math labels)\n  --showcase-smoke: scripted R4.3 math/vector/chart showcase validation\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
+        "Usage: desktop [--warp] [--diagnostics] [--math-engine=mathjax|native] [--worksheet-smoke | --interaction-test | --math-test | --vector-test | --measure-chart-test | --showcase-smoke | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --diagnostics: print focus/DPI/input/IME/candidate/wheel/frame/GPU display validity (no raw text)\n  --math-engine=mathjax|native: math backend for --math-test (default mathjax; native for comparison/fallback)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --interaction-test: R4.2 manual acceptance window with prefilled mixed editors/chart/paragraphs\n  --math-test: R4.4 manual math typesetting entry (MathJax 4 samples, toolbar, R4EditorSession source editor, live preview)\n  --vector-test: R4.3 manual vector graphics entry (SVG samples, open/export, zoom/pan, clip/images)\n  --measure-chart-test: R4.3 manual Cairn-Measure chart entry (real fixtures, residual panel, math labels)\n  --showcase-smoke: scripted R4.3 math/vector/chart showcase validation\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
       )
       exit(0)
     }
@@ -755,18 +840,18 @@ fn main {
     run_worksheet_interaction_test(force_warp, diagnostics)
   } else if mode == 6 {
     run_showcase_entry(
-      @runtime.R4ShowcaseMode::ShowcaseMath, "Cairn R4.3 Math Test",
-      force_warp, 1100.0, 780.0,
+      @runtime.R4ShowcaseMode::ShowcaseMath, "Cairn R4.4 Math Test",
+      force_warp, 1100.0, 780.0, math_engine,
     )
   } else if mode == 7 {
     run_showcase_entry(
       @runtime.R4ShowcaseMode::ShowcaseVector, "Cairn R4.3 Vector Test",
-      force_warp, 1000.0, 720.0,
+      force_warp, 1000.0, 720.0, math_engine,
     )
   } else if mode == 8 {
     run_showcase_entry(
       @runtime.R4ShowcaseMode::ShowcaseMeasureChart,
-      "Cairn R4.3 Measure Chart Test", force_warp, 1000.0, 720.0,
+      "Cairn R4.3 Measure Chart Test", force_warp, 1000.0, 720.0, math_engine,
     )
   } else if mode == 9 {
     run_showcase_smoke(force_warp)

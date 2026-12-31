@@ -47,19 +47,45 @@ pub struct R4ShowcaseRuntime {
   priv mut frames : Int64
   priv mut content_rect : @c.Rect
   priv mut status_text : String
+  priv math_service : @mathjax.MathTypesetService
+  priv mut math_editor : R4EditorSession?
+  priv math_editor_error : String
+  priv mut math_source_version : Int64
+  priv mut math_last_good_layout : @math_typeset.MathLayout?
+  priv mut math_last_good_source : String
+  priv mut math_error_text : String
+  priv mut math_preview_stale : Bool
+  priv mut math_preview_ok : Bool
+  priv mut math_scroll_y : Double
+  priv mut math_selecting : Bool
+  priv mut math_editor_rect : @c.Rect
+  priv clipboard : R4ClipboardAdapter
+  priv clipboard_mock : @system_services.MockSystemProvider?
 }
+
+///|
+const SHOWCASE_MATH_MAX_SOURCE : Int32 = 4000
 
 ///|
 fn showcase_math_samples() -> Array[String] {
   [
     "y=\\frac{x^2}{a_n}",
+    "x_i^2+y_i^2=z^2",
     "\\frac{1}{1+\\frac{1}{x}}",
-    "\\sqrt{x^2+y^2}\\quad\\sqrt[n]{x}",
-    "\\sum_{i=1}^{n}i^2\\quad\\prod_{k=1}^{n}k\\quad\\int_0^\\infty e^{-x^2}\\,dx",
-    "\\lim_{x\\to0}\\frac{\\sin x}{x}\\quad\\left(\\frac{x+1}{x-1}\\right)^2",
-    "\\alpha+\\beta=\\gamma\\quad\\mathbf{A}\\mathbf{x}=\\mathbf{b}",
-    "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}\\quad\\begin{cases}x^2&x\\ge0\\\\-x&x<0\\end{cases}",
-    "\\begin{aligned}a&=b+c\\\\d&=e+f\\end{aligned}\\quad\\bar{x}=\\frac{1}{n}\\sum_{i=1}^{n}x_i",
+    "\\sqrt{x^2+y^2}",
+    "\\sqrt[n]{x}",
+    "\\sum_{i=1}^{n}i^2",
+    "\\prod_{k=1}^{n}k",
+    "\\int_0^\\infty e^{-x^2}\\,dx",
+    "\\lim_{x\\to0}\\frac{\\sin x}{x}",
+    "\\left(\\frac{x+1}{x-1}\\right)^2",
+    "\\alpha+\\beta=\\gamma",
+    "\\mathbf{A}\\mathbf{x}=\\mathbf{b}",
+    "\\mathbb{R}^{n\\times n}",
+    "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}",
+    "\\begin{cases}x^2&x\\geq0\\\\-x&x<0\\end{cases}",
+    "\\begin{aligned}a&=b+c\\\\d&=e+f\\end{aligned}",
+    "\\bar{x}=\\frac{1}{n}\\sum_{i=1}^{n}x_i",
     "u_A=\\sqrt{\\frac{\\sum_{i=1}^{n}(x_i-\\bar{x})^2}{n(n-1)}}",
     "u_c^2=\\sum_{i,j}\\frac{\\partial f}{\\partial x_i}\\frac{\\partial f}{\\partial x_j}\\operatorname{cov}(x_i,x_j)",
     "y=(1.234\\pm0.005)\\,\\mathrm{m}",
@@ -122,6 +148,21 @@ pub fn R4ShowcaseRuntime::create(
   height_dip : Double,
   force_warp : Bool,
 ) -> Result[R4ShowcaseRuntime, String] {
+  R4ShowcaseRuntime::create_with_options(
+    mode, visible, title, width_dip, height_dip, force_warp, "mathjax",
+  )
+}
+
+///|
+pub fn R4ShowcaseRuntime::create_with_options(
+  mode : R4ShowcaseMode,
+  visible : Bool,
+  title : String,
+  width_dip : Double,
+  height_dip : Double,
+  force_warp : Bool,
+  math_engine : String,
+) -> Result[R4ShowcaseRuntime, String] {
   ignore(@win32_window.init_dpi_awareness())
   let win = if visible {
     match @win32_window.create_visible_window(title, width_dip, height_dip) {
@@ -147,9 +188,47 @@ pub fn R4ShowcaseRuntime::create(
     }
     Ok(g) => g
   }
-  let system_bridge = match R4SystemBridge::new(win.hwnd()) {
-    Ok(b) => Some(b)
-    Err(_) => None
+  let (system_bridge, clipboard_mock, clipboard) = match
+    R4SystemBridge::new(win.hwnd()) {
+    Ok(b) => {
+      let adapter = R4ClipboardAdapter::new(b.as_provider())
+      (Some(b), None, adapter)
+    }
+    Err(_) => {
+      let mock = @system_services.MockSystemProvider::new()
+      let adapter = R4ClipboardAdapter::new(mock)
+      (None, Some(mock), adapter)
+    }
+  }
+  let prefer_jax = mode is ShowcaseMath && math_engine != "native"
+  let math_service = @mathjax.MathTypesetService::create(prefer_jax)
+  let initial_source = "y=\\frac{x^2}{a_n}"
+  let mut math_editor : R4EditorSession? = None
+  let mut math_editor_error = ""
+  if mode is ShowcaseMath {
+    let clip_iface : &@c.Clipboard = clipboard
+    match
+      R4EditorSession::new(
+        initial_source,
+        graphics.r4_text_engine(),
+        clip_iface,
+        15.0,
+        120.0,
+        (width_dip - 48.0).max(120.0) * 0.48,
+        win.dpi(),
+      ) {
+      Ok(ed) => {
+        ed.focus(true)
+        ignore(ed.key(65, true, false, 0L))
+        ignore(ed.key(39, false, false, 0L))
+        match ed.open_ime_host("Cairn Math IME", 320.0, 200.0, true) {
+          Ok(_) => ()
+          Err(_) => ()
+        }
+        math_editor = Some(ed)
+      }
+      Err(e) => math_editor_error = e
+    }
   }
   let vector_samples = showcase_vector_samples()
   let vector_view = match
@@ -218,9 +297,32 @@ pub fn R4ShowcaseRuntime::create(
       h: (height_dip - 86.0).max(40.0),
     },
     status_text: "",
+    math_service,
+    math_editor,
+    math_editor_error,
+    math_source_version: 1L,
+    math_last_good_layout: None,
+    math_last_good_source: "",
+    math_error_text: "",
+    math_preview_stale: false,
+    math_preview_ok: false,
+    math_scroll_y: 0.0,
+    math_selecting: false,
+    math_editor_rect: {
+      x: 22.0,
+      y: (height_dip - 220.0).max(48.0),
+      w: (width_dip - 44.0).max(40.0) * 0.48,
+      h: 150.0,
+    },
+    clipboard,
+    clipboard_mock,
   }
   if rt.chart_docs.length() > 0 {
     rt.chart_show_residual = rt.chart_docs[0].residuals is Some(_)
+  }
+  if mode is ShowcaseMath {
+    let measure = rt.graphics.as_measure()
+    rt.prewarm_math_cache(measure)
   }
   rt.update_content_rect(win.width_dip(), win.height_dip())
   Ok(rt)
@@ -293,6 +395,12 @@ pub fn R4ShowcaseRuntime::close(self : R4ShowcaseRuntime) -> Unit {
     return
   }
   self.closed = true
+  match self.math_editor {
+    Some(ed) => ed.dispose()
+    None => ()
+  }
+  self.math_editor = None
+  self.math_service.close()
   match self.system_bridge {
     Some(b) => b.release()
     None => ()
@@ -310,6 +418,13 @@ pub fn R4ShowcaseRuntime::frames_rendered(self : R4ShowcaseRuntime) -> Int64 {
 ///|
 pub fn R4ShowcaseRuntime::status_line(self : R4ShowcaseRuntime) -> String {
   self.status_text
+}
+
+///|
+pub fn R4ShowcaseRuntime::engine_status_line(
+  self : R4ShowcaseRuntime,
+) -> String {
+  self.math_service.engine_status_line()
 }
 
 ///|
@@ -478,7 +593,7 @@ fn showcase_add_math_layout(
 }
 
 ///|
-fn showcase_build_math_scene(
+fn showcase_build_math_scene_legacy(
   self : R4ShowcaseRuntime,
   measure : &@c.Measure,
 ) -> @vg.VectorScene {
@@ -898,6 +1013,11 @@ pub fn R4ShowcaseRuntime::render_frame(
   now_us : Int64,
   sync_interval : Int32,
 ) -> Result[Bool, String] {
+  if self.mode is ShowcaseMath && !self.closed {
+    if self.math_service.pump_async() > 0L {
+      self.dirty = true
+    }
+  }
   if self.closed || !self.dirty {
     return Ok(false)
   }
@@ -955,18 +1075,29 @@ fn R4ShowcaseRuntime::math_input_char(
   self : R4ShowcaseRuntime,
   text : String,
 ) -> Unit {
-  if self.mode is ShowcaseMath && self.math_source.length() < 240 {
-    self.math_source = self.math_source + text
-    self.dirty = true
-  }
+  self.math_input_editor_text(text)
 }
 
 ///|
 fn R4ShowcaseRuntime::math_backspace(self : R4ShowcaseRuntime) -> Unit {
-  if self.mode is ShowcaseMath && self.math_source.length() > 0 {
-    let n = self.math_source.length()
-    self.math_source = self.math_source[:n - 1].to_string()
-    self.dirty = true
+  if !(self.mode is ShowcaseMath) {
+    return
+  }
+  match self.math_editor {
+    Some(ed) => {
+      let out = ed.key(8, false, false, @task_queue.monotonic_time_us())
+      if out.changed {
+        self.sync_math_source()
+      }
+      self.dirty = true
+    }
+    None =>
+      if self.math_source.length() > 0 {
+        let n = self.math_source.length()
+        self.math_source = self.math_source[:n - 1].to_string()
+        self.math_source_version = self.math_source_version + 1L
+        self.dirty = true
+      }
   }
 }
 
@@ -1071,7 +1202,7 @@ fn R4ShowcaseRuntime::pan_content(
 fn R4ShowcaseRuntime::reset_content(self : R4ShowcaseRuntime) -> Unit {
   match self.mode {
     ShowcaseMath => {
-      self.math_source = "y=\\frac{x^2}{a_n}"
+      self.set_math_source("y=\\frac{x^2}{a_n}")
       self.dirty = true
     }
     ShowcaseVector => {
@@ -1249,7 +1380,10 @@ fn R4ShowcaseRuntime::dispatch_message(
   now_us : Int64,
 ) -> Unit {
   match msg.kind {
-    0 =>
+    0 => {
+      if self.math_pointer_move(msg.x_dip(), msg.y_dip()) {
+        return
+      }
       if self.dragging {
         let dx = msg.x_dip() - self.drag_last_x
         let dy = msg.y_dip() - self.drag_last_y
@@ -1257,16 +1391,24 @@ fn R4ShowcaseRuntime::dispatch_message(
         self.drag_last_y = msg.y_dip()
         self.pan_content(dx, dy)
       }
+    }
     1 =>
       if msg.code == 1 {
+        if self.math_pointer_down(msg.x_dip(), msg.y_dip()) {
+          return
+        }
         self.dragging = true
         self.drag_last_x = msg.x_dip()
         self.drag_last_y = msg.y_dip()
       }
     2 =>
       if msg.code == 1 {
+        if self.math_pointer_up(msg.x_dip(), msg.y_dip()) {
+          return
+        }
         self.dragging = false
-        if now_us - self.last_click_us <= 350_000L &&
+        if !(self.mode is ShowcaseMath) &&
+          now_us - self.last_click_us <= 350_000L &&
           (msg.x_dip() - self.last_click_x).abs() < 6.0 &&
           (msg.y_dip() - self.last_click_y).abs() < 6.0 {
           self.reset_content()
@@ -1279,7 +1421,12 @@ fn R4ShowcaseRuntime::dispatch_message(
       }
     3 => {
       let notches = @win32_window.wheel_delta_notches(msg.delta_raw)
-      if msg.ctrl() && notches != 0.0 {
+      if self.mode is ShowcaseMath {
+        if notches != 0.0 {
+          self.math_scroll_y = (self.math_scroll_y - notches * 64.0).max(0.0)
+          self.dirty = true
+        }
+      } else if msg.ctrl() && notches != 0.0 {
         let factor = if notches > 0.0 {
           1.15
         } else {
@@ -1288,13 +1435,24 @@ fn R4ShowcaseRuntime::dispatch_message(
         self.zoom_content_at(factor, msg.x_dip(), msg.y_dip())
       }
     }
-    4 => self.handle_key(msg.code, msg.ctrl(), now_us)
+    4 =>
+      if self.mode is ShowcaseMath {
+        ignore(
+          self.math_editor_key(
+            msg.code, msg.ctrl(), msg.shift(), msg.alt(), now_us,
+          ),
+        )
+      } else {
+        self.handle_key(msg.code, msg.ctrl(), now_us)
+      }
     8 => {
       let code = msg.utf16
-      if code > 0x20 && code != 0x7F {
-        match code.to_char() {
-          Some(ch) => self.math_input_char(ch.to_string())
-          None => ()
+      if self.mode is ShowcaseMath {
+        if code >= 0x20 && code != 0x7F {
+          match code.to_char() {
+            Some(ch) => self.math_input_char(ch.to_string())
+            None => ()
+          }
         }
       }
     }
@@ -1318,6 +1476,27 @@ pub fn R4ShowcaseRuntime::pump_and_dispatch(
         self.dispatch_message(msg, now_us)
         count = count + 1L
       }
+    }
+  }
+  if self.mode is ShowcaseMath {
+    match self.math_editor {
+      Some(ed) =>
+        if ed.has_ime_host() {
+          match ed.pump_ime() {
+            Ok(n) =>
+              if n > 0 {
+                self.sync_math_source()
+                self.dirty = true
+              }
+            Err(_) => ()
+          }
+        }
+      None => ()
+    }
+    let done = self.math_service.pump_async()
+    if done > 0L {
+      self.dirty = true
+      count = count + done
     }
   }
   Ok(count)
@@ -1460,4 +1639,999 @@ pub fn R4ShowcaseRuntime::read_pixel_at_dip(
 ///|
 pub fn R4ShowcaseRuntime::content_rect(self : R4ShowcaseRuntime) -> @c.Rect {
   self.content_rect
+}
+
+// --- R4.4 MathJax math showcase UI ---------------------------------------
+
+///|
+fn showcase_math_trim(s : String, max_len : Int32) -> String {
+  if s.length() > max_len {
+    s[:max_len].to_string() + "..."
+  } else {
+    s
+  }
+}
+
+///|
+fn showcase_math_toolbar_rects(
+  self : R4ShowcaseRuntime,
+) -> Array[(String, @c.Rect)] {
+  let cr = self.content_rect
+  let labels : Array[String] = [
+    "Theme", "Font -", "Font +", "Reset", "Baseline", "Math Axis", "Bounds",
+  ]
+  let widths : Array[Double] = [68.0, 66.0, 66.0, 64.0, 82.0, 88.0, 74.0]
+  let out : Array[(String, @c.Rect)] = []
+  let mut x = cr.x + 8.0
+  let y = cr.y + 2.0
+  for i, label in labels {
+    let r : @c.Rect = { x, y, w: widths[i], h: 28.0 }
+    out.push((label, r))
+    x = x + widths[i] + 6.0
+  }
+  out
+}
+
+///|
+fn showcase_math_button_at(
+  self : R4ShowcaseRuntime,
+  x : Double,
+  y : Double,
+) -> String? {
+  for (label, r) in showcase_math_toolbar_rects(self) {
+    if x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h {
+      return Some(label)
+    }
+  }
+  None
+}
+
+///|
+fn showcase_draw_button(
+  scene : @vg.VectorScene,
+  r : @c.Rect,
+  label : String,
+  dark : Bool,
+  active : Bool,
+) -> Unit {
+  let fill = if active {
+    if dark {
+      0xFF1D4ED8U
+    } else {
+      0xFF2563EBU
+    }
+  } else if dark {
+    0xFF1E293BU
+  } else {
+    0xFFE8EEF6U
+  }
+  showcase_fill_rect(scene, r.x, r.y, r.w, r.h, @vg.ExplicitColor(fill))
+  showcase_stroke_rect(
+    scene, r.x, r.y, r.w, r.h, @vg.ThemeSecondary, 1.0,
+  )
+  let vt = @vg.VectorText::new(label, r.x + r.w / 2.0, r.y + 19.0, 12.0)
+  let vt = { ..vt, anchor: @vg.AnchorMiddle }
+  let brush = if active {
+    @vg.ExplicitColor(0xFFFFFFFFU)
+  } else {
+    @vg.ThemeForeground
+  }
+  scene.add_text(vt, brush, @vg.VectorTransform::identity())
+}
+
+///|
+fn showcase_math_apply_button(self : R4ShowcaseRuntime, label : String) -> Unit {
+  match label {
+    "Theme" => self.dark = !self.dark
+    "Font -" => self.font_size = (self.font_size - 2.0).max(8.0)
+    "Font +" => self.font_size = (self.font_size + 2.0).min(72.0)
+    "Reset" => {
+      self.font_size = 16.0
+      self.show_baseline = false
+      self.show_math_axis = false
+      self.show_ink_bounds = false
+      self.show_logical_bounds = false
+      self.math_scroll_y = 0.0
+      self.set_math_source("y=\\frac{x^2}{a_n}")
+    }
+    "Baseline" => self.show_baseline = !self.show_baseline
+    "Math Axis" => self.show_math_axis = !self.show_math_axis
+    "Bounds" => {
+      let v = !self.show_ink_bounds
+      self.show_ink_bounds = v
+      self.show_logical_bounds = v
+    }
+    _ => ()
+  }
+  self.dirty = true
+}
+
+///|
+fn R4ShowcaseRuntime::set_math_source(
+  self : R4ShowcaseRuntime,
+  source : String,
+) -> Unit {
+  match self.math_editor {
+    Some(ed) => {
+      let n = ed.utf16_len()
+      ignore(ed.replace_range(0, n, source))
+      ignore(ed.key(65, true, false, 0L))
+      ignore(ed.key(39, false, false, 0L))
+      self.sync_math_source()
+    }
+    None => {
+      self.math_source = source
+      self.math_source_version = self.math_source_version + 1L
+    }
+  }
+  self.dirty = true
+}
+
+///|
+fn R4ShowcaseRuntime::sync_math_source(self : R4ShowcaseRuntime) -> Unit {
+  match self.math_editor {
+    None => ()
+    Some(ed) => {
+      let mut t = ed.text()
+      if t.length() > SHOWCASE_MATH_MAX_SOURCE {
+        let total = ed.utf16_len()
+        ignore(ed.replace_range(SHOWCASE_MATH_MAX_SOURCE, total, ""))
+        t = ed.text()
+      }
+      if t != self.math_source {
+        self.math_source = t
+        self.math_source_version = self.math_source_version + 1L
+        self.dirty = true
+      }
+    }
+  }
+}
+
+///|
+fn R4ShowcaseRuntime::math_input_editor_text(
+  self : R4ShowcaseRuntime,
+  text : String,
+) -> Unit {
+  if !(self.mode is ShowcaseMath) || text.length() == 0 {
+    return
+  }
+  match self.math_editor {
+    Some(ed) => {
+      if ed.utf16_len() + text.length() <= SHOWCASE_MATH_MAX_SOURCE {
+        ignore(ed.text_input(text, @task_queue.monotonic_time_us()))
+        ed.refresh_candidate()
+        self.sync_math_source()
+        self.dirty = true
+      } else {
+        self.dirty = true
+      }
+    }
+    None =>
+      if self.math_source.length() + text.length() <= SHOWCASE_MATH_MAX_SOURCE {
+        self.math_source = self.math_source + text
+        self.math_source_version = self.math_source_version + 1L
+        self.dirty = true
+      }
+  }
+}
+
+///|
+fn R4ShowcaseRuntime::math_editor_key(
+  self : R4ShowcaseRuntime,
+  code : Int32,
+  ctrl : Bool,
+  shift : Bool,
+  alt : Bool,
+  now_us : Int64,
+) -> Bool {
+  if !(self.mode is ShowcaseMath) {
+    return false
+  }
+  if ctrl {
+    match code {
+      84 => {
+        self.dark = !self.dark
+        self.dirty = true
+        return true
+      }
+      187 | 107 => {
+        self.font_size = (self.font_size + 2.0).min(72.0)
+        self.dirty = true
+        return true
+      }
+      189 | 109 => {
+        self.font_size = (self.font_size - 2.0).max(8.0)
+        self.dirty = true
+        return true
+      }
+      48 => {
+        self.font_size = 16.0
+        self.dirty = true
+        return true
+      }
+      _ => ()
+    }
+  }
+  let editing = ctrl ||
+    code == 8 ||
+    code == 46 ||
+    code == 37 ||
+    code == 39 ||
+    code == 38 ||
+    code == 40 ||
+    code == 36 ||
+    code == 35 ||
+    code == 13
+  if !editing {
+    return false
+  }
+  match self.math_editor {
+    Some(ed) => {
+      let out = ed.key_with_mods(code, ctrl, shift, alt, now_us)
+      ed.refresh_candidate()
+      if out.changed {
+        self.sync_math_source()
+      }
+      self.dirty = true
+      true
+    }
+    None => false
+  }
+}
+
+///|
+fn R4ShowcaseRuntime::math_pointer_down(
+  self : R4ShowcaseRuntime,
+  x : Double,
+  y : Double,
+) -> Bool {
+  if !(self.mode is ShowcaseMath) {
+    return false
+  }
+  match showcase_math_button_at(self, x, y) {
+    Some(label) => {
+      showcase_math_apply_button(self, label)
+      return true
+    }
+    None => ()
+  }
+  let er = self.math_editor_rect
+  let text_x = er.x + 8.0
+  let text_y = er.y + 24.0
+  if x >= er.x && x <= er.x + er.w && y >= er.y && y <= er.y + er.h {
+    self.math_selecting = true
+    match self.math_editor {
+      Some(ed) => {
+        ed.focus(true)
+        ed.pointer_down(x - text_x, y - text_y)
+      }
+      None => ()
+    }
+    self.dirty = true
+    return true
+  }
+  false
+}
+
+///|
+fn R4ShowcaseRuntime::math_pointer_move(
+  self : R4ShowcaseRuntime,
+  x : Double,
+  y : Double,
+) -> Bool {
+  if self.mode is ShowcaseMath && self.math_selecting {
+    let er = self.math_editor_rect
+    match self.math_editor {
+      Some(ed) => ed.pointer_move(x - (er.x + 8.0), y - (er.y + 24.0))
+      None => ()
+    }
+    self.dirty = true
+    true
+  } else {
+    false
+  }
+}
+
+///|
+fn R4ShowcaseRuntime::math_pointer_up(
+  self : R4ShowcaseRuntime,
+  x : Double,
+  y : Double,
+) -> Bool {
+  if self.mode is ShowcaseMath && self.math_selecting {
+    let er = self.math_editor_rect
+    match self.math_editor {
+      Some(ed) => ed.pointer_up(x - (er.x + 8.0), y - (er.y + 24.0))
+      None => ()
+    }
+    self.math_selecting = false
+    self.dirty = true
+    true
+  } else {
+    false
+  }
+}
+
+///|
+fn showcase_draw_math_editor(
+  self : R4ShowcaseRuntime,
+  scene : @vg.VectorScene,
+  rect : @c.Rect,
+) -> Unit {
+  let text_x = rect.x + 8.0
+  let text_y0 = rect.y + 24.0
+  let text_w = (rect.w - 16.0).max(20.0)
+  let text_h = (rect.h - 32.0).max(20.0)
+  let label = "Source (editable, R4EditorSession, max 4000 UTF-16):"
+  scene.add_text(
+    @vg.VectorText::new(label, rect.x + 8.0, rect.y + 16.0, 11.5),
+    @vg.ThemeSecondary,
+    @vg.VectorTransform::identity(),
+  )
+  match self.math_editor {
+    None => {
+      let msg = if self.math_editor_error.length() > 0 {
+        "editor unavailable: " + self.math_editor_error
+      } else {
+        "editor unavailable"
+      }
+      scene.add_text(
+        @vg.VectorText::new(msg, text_x, text_y0 + 16.0, 12.0),
+        @vg.ExplicitColor(0xFFDC2626U),
+        @vg.VectorTransform::identity(),
+      )
+    }
+    Some(ed) => {
+      ignore(ed.set_viewport(text_w, self.win.dpi(), text_h))
+      ed.set_candidate_offset(text_x, text_y0)
+      let content = @vg.VectorScene::new(
+        @vg.VectorViewport::new(0.0, 0.0, 1.0, 1.0),
+      )
+      let line_count = ed.line_count()
+      let scroll = ed.scroll_offset()
+      let mut line = ed.line_at_y(scroll).max(0)
+      let mut drawn = 0
+      while line < line_count && drawn < 200 {
+        let y_local = ed.line_y(line) - scroll
+        let lh = ed.line_height_for(line).max(1.0)
+        if y_local >= text_h {
+          break
+        }
+        if y_local + lh > 0.0 {
+          let text = match ed.read_line(line) {
+            Ok(t) => t
+            Err(_) => ""
+          }
+          let abs_x = text_x
+          let abs_y = text_y0 + y_local
+          for r in ed.selection_rects_line(line) {
+            content.add_shape(
+              showcase_rect_path_vg(abs_x + r.x, abs_y + r.y, r.w, r.h),
+              @vg.VectorStyle::fill_only(@vg.ExplicitColor(0x332563EBU)),
+              @vg.VectorTransform::identity(),
+            )
+          }
+          if text.length() > 0 {
+            let baseline = abs_y + lh * 0.78
+            let vt = @vg.VectorText::new(text, abs_x, baseline, 15.0)
+            content.add_text(
+              { ..vt, font_family: "Segoe UI" },
+              @vg.ThemeForeground,
+              @vg.VectorTransform::identity(),
+            )
+          }
+        }
+        line = line + 1
+        drawn = drawn + 1
+      }
+      let cur = ed.cursor_rect()
+      let preedit = ed.preedit()
+      if preedit.length() > 0 {
+        let (pw, ph) = ed.preedit_layout_metrics()
+        let prx = text_x + cur.x
+        let pry = text_y0 + cur.y
+        let pw2 = pw.max(2.0)
+        let ph2 = ph.max(cur.h).max(12.0)
+        content.add_shape(
+          showcase_rect_path_vg(prx, pry, pw2, ph2),
+          @vg.VectorStyle::fill_only(@vg.ExplicitColor(0x335B9DFFU)),
+          @vg.VectorTransform::identity(),
+        )
+        content.add_text(
+          @vg.VectorText::new(preedit, prx, pry + ph2 * 0.78, 15.0),
+          @vg.ThemeForeground,
+          @vg.VectorTransform::identity(),
+        )
+      }
+      let caret : @c.Rect = {
+        x: text_x + cur.x,
+        y: text_y0 + cur.y,
+        w: 2.0,
+        h: cur.h.max(12.0),
+      }
+      content.add_shape(
+        showcase_rect_path_vg(caret.x, caret.y, caret.w, caret.h),
+        @vg.VectorStyle::fill_only(
+          @vg.ExplicitColor(showcase_accent_color(self.dark)),
+        ),
+        @vg.VectorTransform::identity(),
+      )
+      let clip = @vg.VectorClip::new(
+        showcase_rect_path_vg(text_x, text_y0, text_w, text_h),
+        @vg.NonZero,
+      )
+      scene.add(
+        @vg.VectorItem::Group(
+          content.items,
+          @vg.VectorTransform::identity(),
+          Some(clip),
+        ),
+      )
+    }
+  }
+}
+
+///|
+fn showcase_build_math_scene(
+  self : R4ShowcaseRuntime,
+  measure : &@c.Measure,
+) -> @vg.VectorScene {
+  let cr = self.content_rect
+  let scene = @vg.VectorScene::new(
+    @vg.VectorViewport::new(0.0, 0.0, cr.x * 2.0 + cr.w, cr.y + cr.h + 16.0),
+  )
+  let fs = self.font_size
+  let margin = 10.0
+  let toolbar_h = 34.0
+  let inline_h = (fs * 1.7 + 6.0).max(32.0)
+  let editor_h = (cr.h * 0.30).max(136.0).min(220.0)
+  let editor_y = cr.y + cr.h - editor_h
+  let gallery_top = cr.y + toolbar_h + inline_h + 6.0
+  let gallery_bottom = editor_y - 8.0
+  let gallery_rect : @c.Rect = {
+    x: cr.x + 6.0,
+    y: gallery_top,
+    w: (cr.w - 12.0).max(40.0),
+    h: (gallery_bottom - gallery_top).max(40.0),
+  }
+  let half_w = ((cr.w - 18.0) / 2.0).max(80.0)
+  let editor_rect : @c.Rect = {
+    x: cr.x + 6.0,
+    y: editor_y,
+    w: half_w,
+    h: editor_h,
+  }
+  let preview_rect : @c.Rect = {
+    x: cr.x + 12.0 + half_w,
+    y: editor_y,
+    w: (cr.w - 18.0 - half_w).max(80.0),
+    h: editor_h,
+  }
+  self.math_editor_rect = editor_rect
+  let buttons = showcase_math_toolbar_rects(self)
+  for (label, r) in buttons {
+    let active = match label {
+      "Baseline" => self.show_baseline
+      "Math Axis" => self.show_math_axis
+      "Bounds" => self.show_ink_bounds
+      "Theme" => self.dark
+      _ => false
+    }
+    showcase_draw_button(scene, r, label, self.dark, active)
+  }
+  let text_before = "Normal text + inline math: "
+  let inline_src = "x_i^2 + y_i^2 = z^2"
+  let t_metrics = measure.measure(
+    text_before, fs, fs * (text_before.length().to_double() * 2.0 + 4.0),
+  )
+  let inline_opts = {
+    ..@math_typeset.MathRenderOptions::default(false),
+    font_size_dip: fs,
+    color: @vg.ThemeForeground,
+  }
+  let inline_cached = self.math_service.layout_latex_cached(
+    inline_src, inline_opts, measure, 0L,
+  )
+  let inline_layout_opt : @math_typeset.MathLayout? = match inline_cached {
+    Some(r) =>
+      if r.layout.has_errors() {
+        None
+      } else {
+        Some(r.layout)
+      }
+    None => {
+      ignore(self.math_service.prefetch_async(inline_src, false, 0L))
+      None
+    }
+  }
+  let layout_ascent = match inline_layout_opt {
+    Some(l) => l.ascent
+    None => 0.0
+  }
+  let layout_descent = match inline_layout_opt {
+    Some(l) => l.descent
+    None => 0.0
+  }
+  let line_ascent = t_metrics.baseline.max(layout_ascent).max(fs * 0.8)
+  let line_descent = (t_metrics.height - t_metrics.baseline)
+    .max(layout_descent)
+    .max(fs * 0.2)
+  let baseline_y = cr.y + toolbar_h + line_ascent + 3.0
+  let vt = @vg.VectorText::new(text_before, cr.x + margin, baseline_y, fs)
+  scene.add_text(vt, @vg.ThemeForeground, @vg.VectorTransform::identity())
+  let math_x = cr.x + margin + t_metrics.width
+  match inline_layout_opt {
+    Some(inline_layout) =>
+      if inline_layout.width > 0.0 {
+        showcase_add_math_layout(
+          scene, inline_layout, math_x, baseline_y - inline_layout.baseline,
+          self.show_baseline, self.show_math_axis, self.show_ink_bounds,
+          self.show_logical_bounds,
+        )
+      }
+    None => ()
+  }
+  let tail_x = math_x +
+    (match inline_layout_opt {
+      Some(l) => if l.width > 0.0 {
+        l.width
+      } else {
+        0.0
+      }
+      None => 0.0
+    }) +
+    fs * 0.35
+  let tail = @vg.VectorText::new(
+    " (baseline aligned)", tail_x, baseline_y, fs * 0.85,
+  )
+  scene.add_text(
+    { ..tail, italic: true }, @vg.ThemeSecondary,
+    @vg.VectorTransform::identity(),
+  )
+  let _ = line_descent
+  let col_gap = 14.0
+  let col_w = ((gallery_rect.w - col_gap * 3.0) / 2.0).max(80.0)
+  let col0_x = gallery_rect.x + col_gap
+  let col1_x = gallery_rect.x + col_gap * 2.0 + col_w
+  let samples = showcase_math_samples()
+  let gallery_items : Array[@vg.VectorItem] = []
+  let col0_ys : Array[Double] = []
+  let col1_ys : Array[Double] = []
+  let start_y = gallery_rect.y + 6.0
+  for i, src in samples {
+    let col = i % 2
+    let base_x = if col == 0 {
+      col0_x
+    } else {
+      col1_x
+    }
+    let base_y = if col == 0 {
+      match col0_ys.last() {
+        Some(v) => v
+        None => start_y
+      }
+    } else {
+      match col1_ys.last() {
+        Some(v) => v
+        None => start_y
+      }
+    }
+    let opts = {
+      ..@math_typeset.MathRenderOptions::default(true),
+      font_size_dip: fs,
+      color: @vg.ThemeForeground,
+    }.with_width((col_w - 10.0).max(40.0))
+    let cached = self.math_service.layout_latex_cached(src, opts, measure, 0L)
+    match cached {
+      None => {
+        ignore(self.math_service.prefetch_async(src, true, 0L))
+        let draw_y = base_y - self.math_scroll_y
+        if draw_y + fs * 1.6 >= gallery_rect.y &&
+          draw_y <= gallery_rect.y + gallery_rect.h {
+          gallery_items.push(
+            @vg.VectorItem::Text(
+              @vg.VectorText::new(
+                "typesetting...", base_x, draw_y + fs, fs * 0.78,
+              ),
+              @vg.ThemeSecondary,
+              @vg.VectorTransform::identity(),
+            ),
+          )
+        }
+        let next_y = base_y + fs * 1.6 + 8.0
+        if col == 0 {
+          col0_ys.push(next_y)
+        } else {
+          col1_ys.push(next_y)
+        }
+      }
+      Some(res) => {
+        let layout = res.layout
+        if !layout.has_errors() && layout.width > 0.0 {
+          let draw_y = base_y - self.math_scroll_y
+          if draw_y + layout.height >= gallery_rect.y &&
+            draw_y <= gallery_rect.y + gallery_rect.h {
+            let tmp = @vg.VectorScene::new(
+              @vg.VectorViewport::new(0.0, 0.0, 1.0, 1.0),
+            )
+            showcase_add_math_layout(
+              tmp, layout, base_x, draw_y, self.show_baseline,
+              self.show_math_axis, self.show_ink_bounds,
+              self.show_logical_bounds,
+            )
+            for it in tmp.items {
+              gallery_items.push(it)
+            }
+          }
+          let next_y = base_y + layout.height + 14.0
+          if col == 0 {
+            col0_ys.push(next_y)
+          } else {
+            col1_ys.push(next_y)
+          }
+        } else {
+          let draw_y = base_y - self.math_scroll_y
+          if draw_y + fs * 1.6 >= gallery_rect.y &&
+            draw_y <= gallery_rect.y + gallery_rect.h {
+            let err = @vg.VectorText::new(
+              "error: " + showcase_math_trim(res.diagnostic, 80),
+              base_x,
+              draw_y + fs,
+              fs * 0.78,
+            )
+            gallery_items.push(
+              @vg.VectorItem::Text(
+                err, @vg.ThemeSecondary, @vg.VectorTransform::identity(),
+              ),
+            )
+          }
+          let next_y = base_y + fs * 1.6 + 8.0
+          if col == 0 {
+            col0_ys.push(next_y)
+          } else {
+            col1_ys.push(next_y)
+          }
+        }
+      }
+    }
+  }
+  let columns_bottom = match (col0_ys.last(), col1_ys.last()) {
+    (Some(a), Some(b)) => a.max(b)
+    (Some(a), None) => a
+    (None, Some(b)) => b
+    _ => start_y
+  }
+  let content_h = (columns_bottom - start_y).max(0.0)
+  let max_scroll = (content_h - gallery_rect.h + 8.0).max(0.0)
+  if self.math_scroll_y > max_scroll {
+    self.math_scroll_y = max_scroll
+  }
+  if gallery_items.length() > 0 {
+    let gallery_clip = @vg.VectorClip::new(
+      showcase_rect_path_vg(
+        gallery_rect.x, gallery_rect.y, gallery_rect.w, gallery_rect.h,
+      ),
+      @vg.NonZero,
+    )
+    scene.add(
+      @vg.VectorItem::Group(
+        gallery_items,
+        @vg.VectorTransform::identity(),
+        Some(gallery_clip),
+      ),
+    )
+  }
+  showcase_stroke_rect(
+    scene, gallery_rect.x, gallery_rect.y, gallery_rect.w, gallery_rect.h,
+    @vg.ThemeSecondary, 1.0,
+  )
+  showcase_fill_rect(
+    scene, editor_rect.x, editor_rect.y, editor_rect.w, editor_rect.h,
+    @vg.ExplicitColor(showcase_panel_color(self.dark)),
+  )
+  showcase_stroke_rect(
+    scene, editor_rect.x, editor_rect.y, editor_rect.w, editor_rect.h,
+    @vg.ThemeSecondary, 1.0,
+  )
+  showcase_draw_math_editor(self, scene, editor_rect)
+  showcase_fill_rect(
+    scene, preview_rect.x, preview_rect.y, preview_rect.w, preview_rect.h,
+    @vg.ExplicitColor(showcase_panel_color(self.dark)),
+  )
+  showcase_stroke_rect(
+    scene, preview_rect.x, preview_rect.y, preview_rect.w, preview_rect.h,
+    @vg.ThemeSecondary, 1.0,
+  )
+  scene.add_text(
+    @vg.VectorText::new(
+      "Live preview (MathJax 4 + New Computer Modern)",
+      preview_rect.x + 8.0,
+      preview_rect.y + 16.0,
+      11.5,
+    ),
+    @vg.ThemeSecondary,
+    @vg.VectorTransform::identity(),
+  )
+  let preview_opts = {
+    ..@math_typeset.MathRenderOptions::default(true),
+    font_size_dip: fs * 1.05,
+    color: @vg.ThemeForeground,
+  }.with_width((preview_rect.w - 20.0).max(40.0))
+  let preview_layout = self.update_math_preview(preview_opts, measure)
+  let mut content_y = preview_rect.y + 34.0
+  if self.math_error_text.length() > 0 {
+    scene.add_text(
+      @vg.VectorText::new(
+        "error: " + showcase_math_trim(self.math_error_text, 120),
+        preview_rect.x + 8.0,
+        content_y,
+        11.0,
+      ),
+      @vg.ExplicitColor(0xFFDC2626U),
+      @vg.VectorTransform::identity(),
+    )
+    content_y = content_y + 18.0
+  }
+  if self.math_last_layout_text == "pending" {
+    scene.add_text(
+      @vg.VectorText::new(
+        "typesetting asynchronously...", preview_rect.x + 8.0, content_y, 10.5,
+      ),
+      @vg.ExplicitColor(0xFFD97706U),
+      @vg.VectorTransform::identity(),
+    )
+    content_y = content_y + 16.0
+  }
+  if self.math_preview_stale {
+    scene.add_text(
+      @vg.VectorText::new(
+        "preview not updated - showing last valid: " +
+        showcase_math_trim(self.math_last_good_source, 60),
+        preview_rect.x + 8.0,
+        content_y,
+        10.5,
+      ),
+      @vg.ExplicitColor(0xFFD97706U),
+      @vg.VectorTransform::identity(),
+    )
+    content_y = content_y + 16.0
+  }
+  match preview_layout {
+    Some(layout) =>
+      showcase_add_math_layout(
+        scene, layout, preview_rect.x + 10.0, content_y,
+        self.show_baseline, self.show_math_axis, self.show_ink_bounds,
+        self.show_logical_bounds,
+      )
+    None => ()
+  }
+  let theme_name = if self.dark {
+    "dark"
+  } else {
+    "light"
+  }
+  let engine_line = self.math_service.engine_status_line()
+  self.status_text = "MATH_TEST theme=\{theme_name} font_size=\{self.font_size} " +
+    "source_len=\{self.math_source.length()} preview=\{self.math_last_layout_text} " +
+    "stale=\{self.math_preview_stale} \{engine_line} " +
+    "debug[B=\{self.show_baseline} A=\{self.show_math_axis} I=\{self.show_ink_bounds} L=\{self.show_logical_bounds}]"
+  if self.math_editor_error.length() > 0 {
+    self.status_text = self.status_text + " editor_error=" + self.math_editor_error
+  }
+  scene
+}
+
+///|
+pub fn R4ShowcaseRuntime::debug_scene_line(
+  self : R4ShowcaseRuntime,
+) -> String {
+  let scene = self.build_scene()
+  let flat = scene.flatten(showcase_theme(self.dark))
+  let mut shapes = 0
+  let mut bright = 0
+  let mut texts = 0
+  let mut clips = 0
+  for op in flat.ops {
+    match op {
+      @vg.FlatShape(_, st, _) => {
+        shapes = shapes + 1
+        match st.fill {
+          Some(c) =>
+            if ((c >> 16) & 0xFFU).reinterpret_as_int() > 180 {
+              bright = bright + 1
+            }
+          None => ()
+        }
+      }
+      @vg.FlatText(_, _, _) => texts = texts + 1
+      @vg.FlatPushClip(_, _) => clips = clips + 1
+      _ => ()
+    }
+  }
+  let ib = scene.ink_bounds()
+  let mut in_sample = 0
+  for op in flat.ops {
+    match op {
+      @vg.FlatShape(key, st, t) => {
+        let bright_fill = match st.fill {
+          Some(c) => ((c >> 16) & 0xFFU).reinterpret_as_int() > 180
+          None => false
+        }
+        if bright_fill {
+          for g in flat.geometries {
+            if g.key == key {
+              let b = t.transform_bounds(@vg.path_geometry_bounds(g.path))
+              let cx = b.x + b.w / 2.0
+              let cy = b.y + b.h / 2.0
+              if cx >= 26.0 && cx <= 1074.0 && cy >= 88.0 && cy <= 562.0 {
+                in_sample = in_sample + 1
+              }
+            }
+          }
+        }
+      }
+      _ => ()
+    }
+  }
+  "scene_items=\{scene.items.length()} geometries=\{flat.geometries.length()} " +
+  "shapes=\{shapes} bright_shapes=\{bright} in_sample=\{in_sample} " +
+  "texts=\{texts} clips=\{clips} ink=[\{ib.x},\{ib.y},\{ib.w},\{ib.h}]"
+}
+
+///|
+pub fn R4ShowcaseRuntime::inject_key(
+  self : R4ShowcaseRuntime,
+  code : Int32,
+  ctrl : Bool,
+  shift : Bool,
+  alt : Bool,
+  now_us : Int64,
+) -> Unit {
+  if self.mode is ShowcaseMath {
+    ignore(self.math_editor_key(code, ctrl, shift, alt, now_us))
+  } else {
+    self.handle_key(code, ctrl, now_us)
+  }
+}
+
+///|
+pub fn R4ShowcaseRuntime::inject_click(
+  self : R4ShowcaseRuntime,
+  x : Double,
+  y : Double,
+) -> Unit {
+  if self.math_pointer_down(x, y) {
+    ignore(self.math_pointer_up(x, y))
+  }
+}
+
+///|
+fn R4ShowcaseRuntime::prewarm_math_cache(
+  self : R4ShowcaseRuntime,
+  measure : &@c.Measure,
+) -> Unit {
+  let opts_d = {
+    ..@math_typeset.MathRenderOptions::default(true),
+    font_size_dip: 16.0,
+    color: @vg.ThemeForeground,
+  }.with_width(400.0)
+  for src in showcase_math_samples() {
+    ignore(self.math_service.layout_latex(src, opts_d, measure, 0L))
+  }
+  let opts_i = {
+    ..@math_typeset.MathRenderOptions::default(false),
+    font_size_dip: 16.0,
+    color: @vg.ThemeForeground,
+  }
+  ignore(
+    self.math_service.layout_latex(
+      "x_i^2 + y_i^2 = z^2", opts_i, measure, 0L,
+    ),
+  )
+}
+
+///|
+fn R4ShowcaseRuntime::update_math_preview(
+  self : R4ShowcaseRuntime,
+  opts : @math_typeset.MathRenderOptions,
+  measure : &@c.Measure,
+) -> @math_typeset.MathLayout? {
+  let cached = self.math_service.layout_latex_cached(
+    self.math_source, opts, measure, self.math_source_version,
+  )
+  match cached {
+    None => {
+      ignore(
+        self.math_service.prefetch_async(
+          self.math_source, true, self.math_source_version,
+        ),
+      )
+      self.math_last_layout_text = "pending"
+      self.math_error_text = ""
+      self.math_preview_ok = false
+      match self.math_last_good_layout {
+        Some(last) => {
+          self.math_preview_stale = self.math_last_good_source != self.math_source
+          match
+            self.math_service.layout_latex_cached(
+              self.math_last_good_source, opts, measure,
+              self.math_source_version,
+            ) {
+            Some(good) =>
+              if !good.layout.has_errors() {
+                Some(good.layout)
+              } else {
+                Some(last)
+              }
+            None => Some(last)
+          }
+        }
+        None => {
+          self.math_preview_stale = false
+          None
+        }
+      }
+    }
+    Some(preview_res) => {
+      self.math_last_layout_text = if preview_res.layout.has_errors() {
+        "error"
+      } else {
+        "ok"
+      }
+      if !preview_res.layout.has_errors() &&
+        preview_res.layout.vector_scene.items.length() > 0 {
+        self.math_last_good_layout = Some(preview_res.layout)
+        self.math_last_good_source = self.math_source
+        self.math_error_text = ""
+        self.math_preview_stale = false
+        self.math_preview_ok = true
+        Some(preview_res.layout)
+      } else {
+        let diag = if preview_res.layout.has_errors() {
+          preview_res.layout.diagnostics_line()
+        } else {
+          preview_res.diagnostic
+        }
+        self.math_error_text = if diag.length() > 0 {
+          diag
+        } else {
+          "typesetting failed"
+        }
+        self.math_preview_ok = false
+        match self.math_last_good_layout {
+          Some(last_layout) =>
+            if self.math_last_good_source != self.math_source {
+              self.math_preview_stale = true
+              match
+                self.math_service.layout_latex_cached(
+                  self.math_last_good_source, opts, measure,
+                  self.math_source_version,
+                ) {
+                Some(good_res) =>
+                  if !good_res.layout.has_errors() {
+                    Some(good_res.layout)
+                  } else {
+                    Some(last_layout)
+                  }
+                None => Some(last_layout)
+              }
+            } else {
+              self.math_preview_stale = false
+              Some(last_layout)
+            }
+          None => {
+            self.math_preview_stale = false
+            None
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn R4ShowcaseRuntime::has_pending_math_async(
+  self : R4ShowcaseRuntime,
+) -> Bool {
+  self.math_service.has_pending_async()
 }
