@@ -112,3 +112,14 @@ Direct2D 渲染器（`modules/d2d_renderer`）：
 - 缓存按 `Renderer` 生命周期存活，不跨渲染器/进程持久化；没有按缓存大小/字节数的淘汰策略（只有显式 `clear_vector_cache` 与 `close` 释放）。
 - SVG 导入不导出字体轮廓；SVG 导出中的 `<text>` 仍是文本元素，不转路径。
 - 全量 SVG 单元测试为逻辑/场景断言；真实像素验证只针对 Direct2D 矢量渲染（WARP 测试）与数学/矢量/图表 showcase 冒烟（见 R4.3.md）。
+
+## R4.4 更新：真实 MathJax 4 SVG 兼容性
+
+`modules/svg` 已用 35 个真实 MathJax 4.1.3 SVG 夹具（`fixtures/mathjax/formula_*.svg`，由 `tools/mathjax/smoke.mjs` 生成）回归验证（`modules/svg/mathjax_svg_test.mbt`），无需放宽任何安全检查：
+
+- 支持负 y 起点 `viewBox="0 -ascent width height"`（MathJax 坐标单位为 1000/em）；`ex` 单位 `width/height` 仅作元数据，`style="vertical-align:..."`、`data-*`、`aria-*`、`role`、`focusable` 等无绘制属性被忽略。
+- 支持 MathJax 顶层 `transform="scale(1,-1)"` 与嵌套 `translate(...) scale(...)`：变换按 SVG 矩阵积分顺序 `parent.mul(local)` 组合，Y 翻转仅应用一次（夹具测试断言所有形状世界变换行列式为负），字形不镜像、分式上下顺序与上下标位置正确。
+- 支持 `<path>`、`<rect>` 规则线、`<g>` 图元、`fill="currentColor"`/`stroke="currentColor"`（保留 `CurrentColor` 画刷，主题切换仅重解析颜色，不重排版）；`stroke-width="0"` 视为无描边。
+- 保持拒绝 `<script>`、事件属性、外部 `href`/`url(...)`、`DOCTYPE`、非法路径、循环 `use`、超限输入等安全限制；未支持 `<text>` 的 MathJax 错误输出（worker 端已把 MathJax 错误识别为 `TEX_PARSE_ERROR`，不返回含 `<text>` 的 SVG）。
+- worker 端规范化为仅提取真实 `<svg>` 元素与必要布局信息，不输出 `<mjx-container>` 外层 HTML；默认 `fontCache:'none'` 使所有字形展开为独立路径，SVG 导出不出现 `<image>`/base64。
+- 渲染链路与 R4.3 一致：`VectorScene` -> `VectorFlatScene` -> Direct2D `ID2D1PathGeometry` 缓存；DPI 仍只在渲染器应用一次。

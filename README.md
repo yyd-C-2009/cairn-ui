@@ -64,3 +64,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-r3.ps1 -Packag
 # Single package
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-r3.ps1 -Package C01
 ```
+
+## R4.4 MathJax 4 数学排版（运行说明）
+
+- 依赖：本机 Node.js 20+；首次或切换依赖后执行：
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-mathjax.ps1
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-mathjax.ps1
+  ```
+- 构建并启动数学测试页（EXE 可从任意当前目录启动）：
+  ```powershell
+  moon build --target native --release examples/desktop
+  & "C:\workspace\Projects\cairnui\cairn-ui\_build\native\release\build\examples\desktop\desktop.exe" --math-test
+  # 原生引擎对照
+  & "C:\workspace\Projects\cairnui\cairn-ui\_build\native\release\build\examples\desktop\desktop.exe" --math-test --math-engine=native
+  ```
+- 数学页操作：顶部按钮 `Theme / Font - / Font + / Reset / Baseline / Math Axis / Bounds`；`Ctrl+T` 主题，`Ctrl+=`/`Ctrl+-`/`Ctrl+0` 字号；普通字母/空格/LaTeX 字符输入到 `R4EditorSession` 源码编辑器（上限 4000 UTF-16），支持鼠标定位/选区/复制粘贴/撤销/重做/多行与中文 Unicode；错误源码保留上次有效预览并标记 `stale=true`。
+- 诊断状态：`engine=MathJax4 font=NewComputerModern worker=ready fallback=false`；状态栏与启动输出 `R4_MATH_ENGINE` 均显示。
+- 文档：`docs/MATHJAX-INTEGRATION.md`、`docs/R4.4.md`、`docs/R4.4-MANUAL.md`；worker 说明见 `tools/mathjax/README.md`。

@@ -116,3 +116,18 @@
 - `MathBlockState::error_status()` 在存在任何诊断（包括仅 Warning）时返回 `error: ...`，即使 `update` 返回 `Ok`。
 - `\mathsf`/`\mathcal`/`\mathbb` 无专用字形（见第 3.1 节）；`\dfrac`/`\tfrac` 与 `\frac` 行为相同（无显示样式强制）。
 - 未实现行内数学在编辑器行布局中的嵌入（仅 showcase 的普通文本 + 数学组合演示）；未实现高亮/语法检查编辑器。
+
+## R4.4 更新：MathJax 4 引擎接入（2026-12）
+
+自 R4.4 起，默认生产数学排版优先使用 **MathJax 4（4.1.3）+ New Computer Modern + 常驻 Node.js worker + SVG -> `VectorScene` -> Direct2D**。详见 `docs/MATHJAX-INTEGRATION.md`、`docs/R4.4.md`。
+
+- 新增模块 `modules/mathjax`：
+  - `MathJaxClient`：隐藏控制台 Node.js 进程生命周期、UTF-8 JSONL 协议（ping/typeset/typeset_batch/shutdown）、请求 id、非阻塞 poll、stderr 捕获、超时/崩溃诊断。
+  - `MathJaxEngine`：worker SVG -> `@svg.svg_parse` -> `@math_typeset.MathLayout`；L1（source+display -> SVG/metrics）与 L2（source+display -> `VectorScene`）有界缓存（256 项 FIFO）；异步队列（去重、64 上限、超时、最多 3 次 worker 重启）。
+  - `MathTypesetService`：引擎选择与结果记录（`engine_name`/`engine_version`/`font_family`/`source_version`/`fallback`/`diagnostic`/`cache_hit`/`svg_cache_hit`/`scene_cache_hit`）。
+- 度量：`widthEm/heightEm/depthEm/ascentEm/axisEm/exEm/unitsPerEm` 来自真实 MathJax SVG `viewBox` 与字体参数（`x_height=0.442`、`axis_height=0.25`，不假设 `1ex=0.5em`），布局统一换算为 DIP；`baseline = ascent`，`math_axis = (ascentEm - axisEm) * fs`；`available_width_dip` 仍只用于缩小或水平滚动，绝不作为字号/scale。
+- `MathRenderOptions` 字段语义、`MathEngine` 原生接口、`MathLayout`/`MathMetrics`/`MathBlockState`/`MathInlineMetrics` 公共契约保持不变；原有 MoonBit LaTeX 子集引擎保留为 `NativeMathEngine`（`engine_name=Native430`）。
+- 行内数学继续共享真实基线（`display_style=false`）；独立公式支持左/中/右对齐与超宽策略。
+- 显式降级：`--math-engine=native` 强制原生；MathJax 启动不可用时服务记录 `fallback=true` 并输出 `engine=Native430` 状态；MathJax 的 TeX 解析错误不回退，仍报告 MathJax 错误。
+- 展示页 `--math-test` 状态栏显示实际引擎：`engine=MathJax4 font=NewComputerModern worker=ready fallback=false`。
+- 尚未接入：`modules/chart_adapter` 的数学轴标签仍调用原生引擎（见 `docs/MATHJAX-INTEGRATION.md` 第 9 节）。
