@@ -1,0 +1,181 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/mathjax"
+
+import {
+  "moonbitlang/core/debug",
+  "yyd-C-2009/cairn-ui/contracts",
+  "yyd-C-2009/cairn-ui/modules/math_typeset",
+}
+
+// Values
+pub fn mathjax_active_worker_processes() -> Int32
+
+pub fn mathjax_current_working_set() -> Int64
+
+pub fn mathjax_now_ms() -> Int64
+
+pub fn mathjax_now_us() -> Int64
+
+pub fn native_math_layout(String, @math_typeset.MathRenderOptions, &@contracts.Measure) -> @math_typeset.MathLayout
+
+pub fn native_math_result(String, @math_typeset.MathRenderOptions, &@contracts.Measure, Int64, Bool, String) -> MathTypesetResult
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum MathBackend {
+  MathBackendMathJax
+  MathBackendNative
+}
+
+pub(all) struct MathCacheStats {
+  l1_hits : Int64
+  l1_misses : Int64
+  l2_hits : Int64
+  l2_misses : Int64
+  l1_entries : Int32
+  l2_entries : Int32
+  l1_limit : Int32
+  l2_limit : Int32
+  worker_requests : Int64
+}
+
+pub(all) enum MathClientPoll {
+  NoResponse
+  Response(MathJaxResult)
+  Closed(String)
+}
+
+pub struct MathJaxClient {
+  // private fields
+}
+pub fn MathJaxClient::close(Self) -> Unit
+pub fn MathJaxClient::is_ready(Self) -> Bool
+pub fn MathJaxClient::kill_process_for_test(Self) -> Unit
+pub fn MathJaxClient::new() -> Self
+pub fn MathJaxClient::ping(Self, Int32) -> Bool
+pub fn MathJaxClient::poll_async(Self, Int64, Int64) -> MathClientPoll
+pub fn MathJaxClient::ready_info(Self) -> MathJaxReadyInfo
+pub fn MathJaxClient::requests_sent(Self) -> Int64
+pub fn MathJaxClient::send_typeset_async(Self, String, Bool, Double, Int64) -> (Int64, String)
+pub fn MathJaxClient::shutdown(Self, Int32) -> Unit
+pub fn MathJaxClient::start(Self, Int32) -> Result[Unit, String]
+pub fn MathJaxClient::stderr_text(Self) -> String
+pub fn MathJaxClient::timeout_count(Self) -> Int64
+pub fn MathJaxClient::typeset(Self, String, Bool, Double, Int64, Int32) -> MathJaxResult
+pub fn MathJaxClient::typeset_batch(Self, Array[String], Bool, Int64, Int32) -> Int32
+pub fn MathJaxClient::working_set_bytes(Self) -> Int64
+
+pub struct MathJaxEngine {
+  // private fields
+}
+pub fn MathJaxEngine::async_completed_count(Self) -> Int64
+pub fn MathJaxEngine::async_dropped_count(Self) -> Int64
+pub fn MathJaxEngine::async_timeout_count(Self) -> Int64
+pub fn MathJaxEngine::cache_stats(Self) -> MathCacheStats
+pub fn MathJaxEngine::close(Self) -> Unit
+pub fn MathJaxEngine::has_l1(Self, String, Bool) -> Bool
+pub fn MathJaxEngine::has_pending_async(Self) -> Bool
+pub fn MathJaxEngine::is_ready(Self) -> Bool
+pub fn MathJaxEngine::last_async_error(Self) -> String
+pub fn MathJaxEngine::last_timings(Self) -> MathLayoutTimings
+pub fn MathJaxEngine::layout(Self, @math_typeset.MathSource, @math_typeset.MathRenderOptions, Int64) -> MathTypesetResult
+pub fn MathJaxEngine::layout_latex(Self, String, @math_typeset.MathRenderOptions, Int64) -> MathTypesetResult
+pub fn MathJaxEngine::new() -> Self
+pub fn MathJaxEngine::pump_async(Self) -> Int64
+pub fn MathJaxEngine::ready_info(Self) -> MathJaxReadyInfo
+pub fn MathJaxEngine::set_cache_limit(Self, Int32) -> Unit
+pub fn MathJaxEngine::set_request_timeout_ms(Self, Int32) -> Unit
+pub fn MathJaxEngine::start(Self, Int32) -> Result[Unit, String]
+pub fn MathJaxEngine::submit_async(Self, String, Bool, Int64) -> Bool
+pub fn MathJaxEngine::worker_requests(Self) -> Int64
+pub fn MathJaxEngine::worker_restart_count(Self) -> Int32
+pub fn MathJaxEngine::worker_working_set_bytes(Self) -> Int64
+
+pub(all) struct MathJaxMetrics {
+  width_em : Double
+  height_em : Double
+  depth_em : Double
+  ascent_em : Double
+  axis_em : Double?
+  ex_em : Double?
+  units_per_em : Double
+}
+pub fn MathJaxMetrics::default() -> Self
+
+pub(all) struct MathJaxReadyInfo {
+  mathjax_version : String
+  font : String
+  font_family : String
+  ex_em : Double?
+  axis_em : Double?
+  units_per_em : Double
+  init_ms : Double
+  protocol_version : Int32
+  extensions : String
+  pid : Int32
+}
+pub fn MathJaxReadyInfo::default() -> Self
+
+pub(all) struct MathJaxResult {
+  ok : Bool
+  svg : String
+  metrics : MathJaxMetrics
+  error_code : String
+  error_message : String
+  diagnostics : Array[String]
+  document_version : Int64
+}
+
+pub(all) struct MathLayoutTimings {
+  ipc_us : Int64
+  svg_parse_us : Int64
+  vector_build_us : Int64
+}
+
+pub(all) struct MathTypesetResult {
+  layout : @math_typeset.MathLayout
+  engine_name : String
+  engine_version : String
+  font_family : String
+  source_version : Int64
+  fallback : Bool
+  diagnostic : String
+  cache_hit : Bool
+  svg_cache_hit : Bool
+  scene_cache_hit : Bool
+}
+
+pub struct MathTypesetService {
+  // private fields
+}
+pub fn MathTypesetService::async_dropped_count(Self) -> Int64
+pub fn MathTypesetService::async_timeout_count(Self) -> Int64
+pub fn MathTypesetService::backend(Self) -> MathBackend
+pub fn MathTypesetService::cache_stats(Self) -> MathCacheStats
+pub fn MathTypesetService::clear_caches(Self) -> Unit
+pub fn MathTypesetService::close(Self) -> Unit
+pub fn MathTypesetService::create(Bool) -> Self
+pub fn MathTypesetService::diagnostic(Self) -> String
+pub fn MathTypesetService::engine_name(Self) -> String
+pub fn MathTypesetService::engine_status_line(Self) -> String
+pub fn MathTypesetService::engine_version(Self) -> String
+pub fn MathTypesetService::fallback(Self) -> Bool
+pub fn MathTypesetService::font_family(Self) -> String
+pub fn MathTypesetService::has_pending_async(Self) -> Bool
+pub fn MathTypesetService::is_mathjax_ready(Self) -> Bool
+pub fn MathTypesetService::last_timings(Self) -> MathLayoutTimings
+pub fn MathTypesetService::layout_ast(Self, @math_typeset.MathExprNode, String, @math_typeset.MathRenderOptions, &@contracts.Measure, Int64) -> MathTypesetResult
+pub fn MathTypesetService::layout_latex(Self, String, @math_typeset.MathRenderOptions, &@contracts.Measure, Int64) -> MathTypesetResult
+pub fn MathTypesetService::layout_latex_cached(Self, String, @math_typeset.MathRenderOptions, &@contracts.Measure, Int64) -> MathTypesetResult?
+pub fn MathTypesetService::prefetch_async(Self, String, Bool, Int64) -> Bool
+pub fn MathTypesetService::pump_async(Self) -> Int64
+pub fn MathTypesetService::simulate_worker_crash_for_test(Self) -> Unit
+pub fn MathTypesetService::typeset_batch(Self, Array[String], Bool, Int64, Int32) -> Int32
+pub fn MathTypesetService::worker_restart_count(Self) -> Int32
+pub fn MathTypesetService::worker_working_set_bytes(Self) -> Int64
+
+// Type aliases
+
+// Traits
