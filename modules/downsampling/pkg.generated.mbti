@@ -8,6 +8,8 @@ import {
 // Values
 pub fn downsample(Array[Sample], Double, Double, Int32, DownsampleStrategy) -> Result[DownsampleResult, String]
 
+pub fn downsample_sorted(Array[Sample], Double, Double, Int32, DownsampleStrategy) -> Result[DownsampleResult, String]
+
 pub fn visible_indices(Array[Sample], Double, Double) -> Array[Int32]
 
 // Errors

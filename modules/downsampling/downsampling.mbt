@@ -469,3 +469,299 @@ pub fn downsample(
     scanned,
   })
 }
+///|
+fn ds_minmax_range(
+  samples : Array[Sample],
+  start : Int32,
+  end : Int32,
+  target : Int32,
+) -> Array[Int32] {
+  let n = end - start
+  let out : Array[Int32] = []
+  if n <= target || target >= n {
+    for k in 0..<n {
+      out.push(start + k)
+    }
+    return out
+  }
+  if target <= 1 {
+    return [start]
+  }
+  if target == 2 {
+    return [start, start + n - 1]
+  }
+  out.push(start)
+  let m = target - 2
+  let interior = n - 2
+  let buckets = (m + 1) / 2
+  let mut b = 0
+  while b < buckets {
+    let bstart = bucket_edge(b, interior, buckets)
+    let bend = bucket_edge(b + 1, interior, buckets)
+    let odd_last = (m % 2 == 1) && (b == buckets - 1)
+    if odd_last {
+      let mut best = bstart
+      // Deviation from the endpoint line for a contiguous range.
+      let first_p = samples[start]
+      let last_p = samples[start + n - 1]
+      let dx = last_p.x - first_p.x
+      let mut best_dev = {
+        let p = samples[start + bstart]
+        let interp_y = if dx == 0.0 {
+          let t = bstart.to_double() / (n - 1).to_double()
+          first_p.y + (last_p.y - first_p.y) * t
+        } else {
+          first_p.y + (last_p.y - first_p.y) * ((p.x - first_p.x) / dx)
+        }
+        (p.y - interp_y).abs()
+      }
+      let mut k = bstart + 1
+      while k < bend {
+        let p = samples[start + k]
+        let interp_y = if dx == 0.0 {
+          let t = k.to_double() / (n - 1).to_double()
+          first_p.y + (last_p.y - first_p.y) * t
+        } else {
+          first_p.y + (last_p.y - first_p.y) * ((p.x - first_p.x) / dx)
+        }
+        let dev = (p.y - interp_y).abs()
+        if dev > best_dev {
+          best_dev = dev
+          best = k
+        }
+        k = k + 1
+      }
+      out.push(start + best)
+    } else {
+      let mut min_i = bstart
+      let mut max_i = bstart
+      let mut k = bstart + 1
+      while k < bend {
+        if samples[start + k].y < samples[start + min_i].y {
+          min_i = k
+        }
+        if samples[start + k].y > samples[start + max_i].y {
+          max_i = k
+        }
+        k = k + 1
+      }
+      let lo = min_i.min(max_i)
+      let hi = min_i.max(max_i)
+      out.push(start + lo)
+      if hi != lo {
+        out.push(start + hi)
+      }
+    }
+    b = b + 1
+  }
+  out.push(start + n - 1)
+  out
+}
+
+///|
+fn ds_lttb_range(
+  samples : Array[Sample],
+  start : Int32,
+  end : Int32,
+  target : Int32,
+) -> Array[Int32] {
+  let n = end - start
+  let out : Array[Int32] = []
+  if n <= target || target >= n {
+    for k in 0..<n {
+      out.push(start + k)
+    }
+    return out
+  }
+  if target <= 1 {
+    return [start]
+  }
+  if target == 2 {
+    return [start, start + n - 1]
+  }
+  out.push(start)
+  let buckets = target - 2
+  let interior = n - 2
+  let mut anchor_pos = 0
+  let mut i = 0
+  while i < buckets {
+    let bstart = bucket_edge(i, interior, buckets)
+    let bend = bucket_edge(i + 1, interior, buckets)
+    let mut avg_x = 0.0
+    let mut avg_y = 0.0
+    if i + 1 < buckets {
+      let ns = bucket_edge(i + 1, interior, buckets)
+      let ne = bucket_edge(i + 2, interior, buckets)
+      let mut count = 0
+      let mut j = ns
+      while j < ne {
+        let p = samples[start + j]
+        avg_x = avg_x + p.x
+        avg_y = avg_y + p.y
+        count = count + 1
+        j = j + 1
+      }
+      avg_x = avg_x / count.to_double()
+      avg_y = avg_y / count.to_double()
+    } else {
+      let last_p = samples[start + n - 1]
+      avg_x = last_p.x
+      avg_y = last_p.y
+    }
+    let avg_sample : Sample = { x: avg_x, y: avg_y }
+    let anchor = samples[start + anchor_pos]
+    let mut best = bstart
+    let mut best_area = ds_triangle_area(
+      anchor,
+      samples[start + bstart],
+      avg_sample,
+    )
+    let mut k = bstart + 1
+    while k < bend {
+      let area = ds_triangle_area(anchor, samples[start + k], avg_sample)
+      if area > best_area {
+        best_area = area
+        best = k
+      }
+      k = k + 1
+    }
+    out.push(start + best)
+    anchor_pos = best
+    i = i + 1
+  }
+  out.push(start + n - 1)
+  out
+}
+
+///|
+fn ds_lower_bound_x(samples : Array[Sample], x : Double, upper : Bool) -> Int32 {
+  let mut lo = 0
+  let mut hi = samples.length()
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    let mx = samples[mid].x
+    let before = if upper {
+      mx <= x
+    } else {
+      mx < x
+    }
+    if before {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///|
+/// Sorted-x fast path with identical output to `downsample`: caller contract
+/// is that every sample has finite x and samples are ordered by x
+/// non-decreasing (as for a time series). Visible bounds are located with
+/// binary search and missing samples split contiguous index ranges, so no
+/// per-sample index array is materialised.
+pub fn downsample_sorted(
+  samples : Array[Sample],
+  xmin : Double,
+  xmax : Double,
+  budget : Int32,
+  strategy : DownsampleStrategy,
+) -> Result[DownsampleResult, String] {
+  if !@c.r3_is_finite(xmin) || !@c.r3_is_finite(xmax) || xmin > xmax {
+    return Err("visible x range must be finite with xmin <= xmax")
+  }
+  if budget < 0 {
+    return Err("budget must be non-negative")
+  }
+  let scanned = samples.length()
+  let out_segments : Array[Array[Int32]] = []
+  if budget == 0 {
+    return Ok({
+      segments: out_segments,
+      strategy,
+      budget,
+      source_count: samples.length(),
+      scanned,
+    })
+  }
+  let lo = ds_lower_bound_x(samples, xmin, false)
+  let hi = ds_lower_bound_x(samples, xmax, true)
+  if lo >= hi {
+    return Ok({
+      segments: out_segments,
+      strategy,
+      budget,
+      source_count: samples.length(),
+      scanned,
+    })
+  }
+  let starts : Array[Int32] = []
+  let ends : Array[Int32] = []
+  let mut cur_start = lo
+  let mut i = lo
+  while i < hi {
+    if !ds_valid(samples[i]) {
+      if i > cur_start {
+        starts.push(cur_start)
+        ends.push(i)
+      }
+      cur_start = i + 1
+    }
+    i = i + 1
+  }
+  if hi > cur_start {
+    starts.push(cur_start)
+    ends.push(hi)
+  }
+  let seg_count = starts.length()
+  if seg_count == 0 {
+    return Ok({
+      segments: out_segments,
+      strategy,
+      budget,
+      source_count: samples.length(),
+      scanned,
+    })
+  }
+  let lengths : Array[Int32] = []
+  let mut total_visible = 0
+  for s in 0..<seg_count {
+    let len = ends[s] - starts[s]
+    lengths.push(len)
+    total_visible = total_visible + len
+  }
+  let effective_budget = budget.min(total_visible)
+  let allocs = ds_allocate(effective_budget, lengths)
+  let mut si = 0
+  while si < seg_count {
+    let st = starts[si]
+    let en = ends[si]
+    let len = en - st
+    let alloc = allocs[si].min(len).max(0)
+    if alloc == 0 {
+      // Segment skipped when budget is exhausted.
+    } else if alloc >= len {
+      let seg : Array[Int32] = []
+      for k in 0..<len {
+        seg.push(st + k)
+      }
+      out_segments.push(seg)
+    } else if alloc == 1 {
+      out_segments.push([st])
+    } else {
+      let chosen = match strategy {
+        Lttb => ds_lttb_range(samples, st, en, alloc)
+        MinMax => ds_minmax_range(samples, st, en, alloc)
+      }
+      out_segments.push(chosen)
+    }
+    si = si + 1
+  }
+  Ok({
+    segments: out_segments,
+    strategy,
+    budget,
+    source_count: samples.length(),
+    scanned,
+  })
+}
