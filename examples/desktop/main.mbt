@@ -45,6 +45,10 @@ fn run_interactive(force_warp : Bool) -> Unit {
     }
     Ok(r) => r
   }
+  match rt.r4_trace_enable(true, force_warp) {
+    Err(e) => println("Cairn UI Desktop Runtime trace enable failed: " + e)
+    Ok(_) => ()
+  }
   let info = rt.device_info()
   println("Cairn UI Desktop Runtime started: " + describe_device(info))
   let mut failed = false
@@ -80,6 +84,7 @@ fn run_interactive(force_warp : Bool) -> Unit {
     "Cairn UI Desktop Runtime closing: frames=\{rt.frames_rendered()} queue_completed=\{rt.queue_completed_count()} \{work_desc}",
   )
   rt.close()
+  println(rt.r4_trace_summary_line())
   if failed {
     exit(1)
   }
@@ -127,6 +132,10 @@ fn run_smoke(force_warp : Bool) -> Unit {
       abort("smoke runtime create failed")
     }
     Ok(r) => r
+  }
+  match rt.r4_trace_enable(true, force_warp) {
+    Err(e) => sm_expect(false, "r4 trace enable failed: " + e)
+    Ok(_) => ()
   }
   let info = rt.device_info()
   println("SMOKE START " + describe_device(info))
@@ -357,6 +366,10 @@ fn run_smoke(force_warp : Bool) -> Unit {
   println(
     "SMOKE QUEUE_FINAL submitted=\{final.submitted} completed=\{final.completed} frames=\{frames} replaced=\{final.replaced} cancelled=\{final.cancelled} failed=\{final.failed} pending=\{final.pending} validation_errors=\{final.validation_errors} timed_out=\{final.timed_out}",
   )
+  let trace_line = rt.r4_trace_summary_line()
+  println(trace_line)
+  sm_expect(trace_line.contains("replaced=0"), "smoke trace saw replaced frames")
+  sm_expect(trace_line.contains("pending=0"), "smoke trace had pending work")
   println(
     "SMOKE PASS frames=\{frames} queue_submitted=\{final.submitted} queue_completed=\{final.completed}",
   )
@@ -388,6 +401,13 @@ fn run_perf(force_warp : Bool) -> Unit {
       abort("perf runtime create failed")
     }
     Ok(r) => r
+  }
+  match rt.r4_trace_enable(true, force_warp) {
+    Err(e) => {
+      println("PERF FAIL: trace enable: " + e)
+      exit(1)
+    }
+    Ok(_) => ()
   }
   println("PERF START " + describe_device(rt.device_info()))
   let warm = @task_queue.monotonic_time_us()
@@ -488,6 +508,7 @@ fn run_perf(force_warp : Bool) -> Unit {
     "PERF_FINAL_QUEUE submitted=\{fq.submitted} completed=\{fq.completed} frames=\{rt.frames_rendered()} replaced=\{fq.replaced} cancelled=\{fq.cancelled} failed=\{fq.failed} pending=\{fq.pending} validation_errors=\{fq.validation_errors} timed_out=\{fq.timed_out}",
   )
   println("PERF_METRICS_JSON_FINAL " + rt.metrics_json())
+  println(rt.r4_trace_summary_line())
   exit(0)
 }
 

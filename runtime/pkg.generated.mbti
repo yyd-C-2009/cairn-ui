@@ -10,6 +10,7 @@ import {
   "yyd-C-2009/cairn-ui/modules/input",
   "yyd-C-2009/cairn-ui/modules/layout",
   "yyd-C-2009/cairn-ui/modules/texture_pool",
+  "yyd-C-2009/cairn-ui/modules/tracing",
   "yyd-C-2009/cairn-ui/modules/widget_tree",
 }
 
@@ -17,6 +18,12 @@ import {
 pub fn decode_frame_snapshot(Bytes) -> Result[@contracts.FrameSnapshot, String]
 
 pub fn encode_frame_snapshot(@contracts.FrameSnapshot) -> Bytes
+
+pub fn r4_check_ordinary_queue(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
+
+pub fn r4_check_replacement_queue(Int64, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
+
+pub fn r4_current_thread_id() -> Int32
 
 pub fn validate_queue_final(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
 
@@ -66,6 +73,12 @@ pub fn DesktopRuntime::queue_checksum_mismatches(Self) -> Int64
 pub fn DesktopRuntime::queue_completed_count(Self) -> Int64
 pub fn DesktopRuntime::queue_submitted_count(Self) -> Int64
 pub fn DesktopRuntime::queue_validation_errors(Self) -> Int64
+pub fn DesktopRuntime::r4_trace_enable(Self, Bool, Bool) -> Result[Unit, String]
+pub fn DesktopRuntime::r4_trace_etw_enabled(Self) -> Bool
+pub fn DesktopRuntime::r4_trace_gpu_ring_available(Self) -> Bool
+pub fn DesktopRuntime::r4_trace_jsonl(Self) -> String
+pub fn DesktopRuntime::r4_trace_records(Self) -> Array[R4FrameRecord]
+pub fn DesktopRuntime::r4_trace_summary_line(Self) -> String
 pub fn DesktopRuntime::read_offscreen_pixel_at_dip(Self, Double, Double) -> Result[UInt32, String]
 pub fn DesktopRuntime::recovery_count(Self) -> Int32
 pub fn DesktopRuntime::removable_bounds(Self) -> @contracts.Rect?
@@ -119,6 +132,7 @@ pub struct GraphicsStack {
   // private fields
 }
 pub fn GraphicsStack::as_measure(Self) -> &@contracts.Measure
+pub fn GraphicsStack::borrowed_swapchain_ptr(Self) -> UInt64
 pub fn GraphicsStack::close(Self) -> Unit
 pub fn GraphicsStack::create(UInt64, Int32, Int32, Bool) -> Result[Self, String]
 pub fn GraphicsStack::create_texture(Self, Int32, Int32, @texture_pool.TextureFormat, Bytes) -> Result[@contracts.ResourceId, String]
@@ -154,6 +168,58 @@ pub(all) struct PresentResult {
   elapsed_us : Int64
   occluded : Bool
 }
+
+pub(all) struct R4FrameRecord {
+  frame_seq : Int64
+  input_seq : Int64
+  snapshot_seq : Int64
+  presented_seq : Int64
+  thread_id : Int32
+  clock_us : Int64
+  phase_input_us : Int64
+  phase_state_us : Int64
+  phase_layout_us : Int64
+  phase_draw_us : Int64
+  phase_gpu_us : Int64
+  phase_present_us : Int64
+  frame_total_us : Int64
+  queue_submitted : Int64
+  queue_completed : Int64
+  queue_replaced : Int64
+  queue_cancelled : Int64
+  queue_failed : Int64
+  queue_pending : Int64
+  queue_validation_errors : Int64
+  queue_wait_us : Int64
+  present_returned : Bool
+  display_source : String
+  display_qpc_us : Int64
+  display_refresh_count : Int64
+  display_missing : String
+  gpu_status : String
+  gpu_device_generation : Int32
+  etw_enabled : Bool
+}
+
+pub struct R4FrameTracer {
+  // private fields
+}
+pub fn R4FrameTracer::begin_frame(Self, Int64, Int64, Int64, Int64) -> Result[Unit, String]
+pub fn R4FrameTracer::close(Self) -> Unit
+pub fn R4FrameTracer::enable_gpu_ring(Self, Bool) -> Result[Unit, String]
+pub fn R4FrameTracer::etw_enabled(Self) -> Bool
+pub fn R4FrameTracer::export_jsonl(Self) -> String
+pub fn R4FrameTracer::finish_frame(Self, Int64) -> R4FrameRecord?
+pub fn R4FrameTracer::gpu_ring_available(Self) -> Bool
+pub fn R4FrameTracer::gpu_ring_counters(Self) -> @tracing.GpuRingCounters?
+pub fn R4FrameTracer::new(Bool) -> Self
+pub fn R4FrameTracer::note_device_lost(Self) -> Int32
+pub fn R4FrameTracer::note_present(Self, UInt64, Int64, Int64) -> Unit
+pub fn R4FrameTracer::note_queue(Self, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) -> Unit
+pub fn R4FrameTracer::poll_gpu(Self) -> Int32
+pub fn R4FrameTracer::record_phase(Self, String, Int64, Int64) -> Result[Unit, String]
+pub fn R4FrameTracer::records(Self) -> Array[R4FrameRecord]
+pub fn R4FrameTracer::trace_counters(Self) -> @tracing.TraceCounters
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RecoveryCategory {

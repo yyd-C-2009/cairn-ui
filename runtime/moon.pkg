@@ -14,7 +14,27 @@ import {
   "yyd-C-2009/cairn-ui/modules/animation" @animation,
   "yyd-C-2009/cairn-ui/modules/spatial_index" @spatial_index,
   "yyd-C-2009/cairn-ui/modules/frame_stats" @frame_stats,
+  "yyd-C-2009/cairn-ui/modules/theme" @theme,
+  "yyd-C-2009/cairn-ui/modules/controls" @controls,
+  "yyd-C-2009/cairn-ui/modules/containers" @containers,
+  "yyd-C-2009/cairn-ui/modules/virtual_list" @virtual_list,
+  "yyd-C-2009/cairn-ui/modules/scrolling" @scrolling,
+  "yyd-C-2009/cairn-ui/modules/text_buffer" @text_buffer,
+  "yyd-C-2009/cairn-ui/modules/editor" @editor,
+  "yyd-C-2009/cairn-ui/modules/ime" @ime,
+  "yyd-C-2009/cairn-ui/modules/system_services" @system_services,
+  "yyd-C-2009/cairn-ui/modules/accessibility" @accessibility,
+  "yyd-C-2009/cairn-ui/modules/charts" @charts,
+  "yyd-C-2009/cairn-ui/modules/downsampling" @downsampling,
+  "yyd-C-2009/cairn-ui/modules/math_layout" @math_layout,
+  "yyd-C-2009/cairn-ui/modules/canvas" @canvas,
+  "yyd-C-2009/cairn-ui/modules/compositor" @compositor,
+  "yyd-C-2009/cairn-ui/modules/tracing" @tracing,
   "moonbitlang/core/encoding/utf8",
 }
 
 supported_targets = "native"
+
+options(
+  "native-stub": [ "r4_probe.c" ],
+)

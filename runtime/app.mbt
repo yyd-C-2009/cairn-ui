@@ -121,6 +121,10 @@ pub struct DesktopRuntime {
   priv mut pending_recovery : RecoveryCategory?
   priv mut queue_validation_errors : Int64
   priv mut final_queue_stats : FinalQueueStats?
+  priv mut r4_tracer : R4FrameTracer
+  priv mut r4_trace_active : Bool
+  priv mut r4_input_seq : Int64
+  priv mut r4_input_time_us : Int64
 }
 
 ///|
@@ -224,6 +228,10 @@ pub fn DesktopRuntime::create_with_wheel_step(
     pending_recovery: None,
     queue_validation_errors: 0L,
     final_queue_stats: None,
+    r4_tracer: R4FrameTracer::new(false),
+    r4_trace_active: false,
+    r4_input_seq: 0L,
+    r4_input_time_us: 0L,
   }
   match runtime.attach_demo_texture() {
     Err(e) => {
@@ -425,6 +433,10 @@ pub fn DesktopRuntime::pump_and_dispatch(
         let finished = @task_queue.monotonic_time_us()
         let elapsed = if finished >= started { finished - started } else { 0L }
         self.last_input_us = elapsed
+        if self.r4_trace_active {
+          self.r4_input_seq = self.r4_input_seq + 1L
+          self.r4_input_time_us = elapsed
+        }
         self.metrics.record_input_us(elapsed)
         count = count + 1L
       }
@@ -556,6 +568,16 @@ pub fn DesktopRuntime::render_if_needed(
       Ok(f) => f
     }
     let layout_us = self.scene.last_layout_us()
+    if self.r4_trace_active {
+      if attempt == 0 {
+        ignore(self.r4_tracer.begin_frame(seq, self.r4_input_seq, seq, now_us))
+      }
+      let build_us = self.scene.last_build_us()
+      let state_us = (build_us - layout_us).max(0L)
+      ignore(self.r4_tracer.record_phase("input", 0L, self.r4_input_time_us))
+      ignore(self.r4_tracer.record_phase("state", 0L, state_us))
+      ignore(self.r4_tracer.record_phase("layout", 0L, layout_us))
+    }
     self.metrics.record_scene_build_us(self.scene.last_build_us())
     let submit_start = @task_queue.monotonic_time_us()
     let payload = encode_frame_snapshot(frame)
@@ -591,6 +613,29 @@ pub fn DesktopRuntime::render_if_needed(
       Ok(stats) => {
         self.last_snapshot_seq = seq
         self.last_render_stats = Some(stats)
+        if self.r4_trace_active {
+          ignore(self.r4_tracer.record_phase("draw", 0L, stats.paint_us))
+          self.r4_tracer.note_present(
+            self.graphics.borrowed_swapchain_ptr(),
+            seq,
+            stats.present_us,
+          )
+          match self.queue.stats() {
+            Ok(qs) =>
+              self.r4_tracer.note_queue(
+                qs.submitted,
+                qs.completed,
+                qs.replaced,
+                qs.cancelled,
+                qs.failed,
+                qs.pending,
+                self.queue_validation_errors,
+                self.last_submit_us,
+              )
+            Err(_) => ()
+          }
+          ignore(self.r4_tracer.finish_frame(@task_queue.monotonic_time_us()))
+        }
         self.metrics.record_frame(stats, now_us)
         return Ok(true)
       }
@@ -964,6 +1009,10 @@ pub fn DesktopRuntime::close(self : DesktopRuntime) -> Unit {
   //    before releasing the queue.
   self.closed = true
   self.finalize_queue()
+  if self.r4_trace_active {
+    self.r4_tracer.close()
+    self.r4_trace_active = false
+  }
   // 2. Release UI/GPU resources before destroying the owning window.
   self.scene.dispose()
   self.graphics.close()
@@ -1178,4 +1227,87 @@ fn DesktopRuntime::finalize_queue(self : DesktopRuntime) -> Unit {
     Err(_) => ()
   }
   ignore(self.queue.release())
+}
+
+///|
+/// Enables R4 frame tracing on this runtime. ETW provider registration is
+/// best-effort (unavailable state is reported by counters); the asynchronous
+/// GPU timestamp ring is created on its own device and polled, never waited.
+pub fn DesktopRuntime::r4_trace_enable(
+  self : DesktopRuntime,
+  enable_etw : Bool,
+  gpu_warp : Bool,
+) -> Result[Unit, String] {
+  if self.closed {
+    return Err("runtime is closed")
+  }
+  if self.r4_trace_active {
+    self.r4_tracer.close()
+  }
+  self.r4_tracer = R4FrameTracer::new(enable_etw)
+  match self.r4_tracer.enable_gpu_ring(gpu_warp) {
+    Ok(_) => ()
+    Err(_) => ()
+  }
+  self.r4_trace_active = true
+  Ok(())
+}
+
+///|
+pub fn DesktopRuntime::r4_trace_jsonl(self : DesktopRuntime) -> String {
+  self.r4_tracer.export_jsonl()
+}
+
+///|
+pub fn DesktopRuntime::r4_trace_records(self : DesktopRuntime) -> Array[R4FrameRecord] {
+  self.r4_tracer.records()
+}
+
+///|
+pub fn DesktopRuntime::r4_trace_gpu_ring_available(self : DesktopRuntime) -> Bool {
+  self.r4_tracer.gpu_ring_available()
+}
+
+///|
+pub fn DesktopRuntime::r4_trace_etw_enabled(self : DesktopRuntime) -> Bool {
+  self.r4_tracer.etw_enabled()
+}
+
+///|
+/// Summary line used by smoke validation: frame/input/snapshot/present counts,
+/// queue conservation and tracing availability/missing fields.
+pub fn DesktopRuntime::r4_trace_summary_line(self : DesktopRuntime) -> String {
+  let recs = self.r4_tracer.records()
+  let mut last_input = 0L
+  let mut last_snapshot = 0L
+  let mut last_presented = 0L
+  let mut display_known = 0
+  let mut display_missing = 0
+  let mut gpu_ready = 0
+  let mut replaced = 0L
+  let mut last_etw = false
+  for r in recs {
+    last_input = r.input_seq
+    last_snapshot = r.snapshot_seq
+    last_presented = r.presented_seq
+    if r.display_source == "unavailable" {
+      display_missing = display_missing + 1
+    } else {
+      display_known = display_known + 1
+    }
+    if r.gpu_status == "ready" {
+      gpu_ready = gpu_ready + 1
+    }
+    replaced = r.queue_replaced
+    last_etw = r.etw_enabled
+  }
+  let gpu_ring_seen = self.r4_tracer.gpu_ring_available() || gpu_ready > 0
+  let etw_seen = self.r4_tracer.etw_enabled() || last_etw
+  let fq = self.final_queue_stats
+  let queue_line = match fq {
+    Some(s) =>
+      "submitted=\{s.submitted} completed=\{s.completed} replaced=\{s.replaced} cancelled=\{s.cancelled} failed=\{s.failed} pending=\{s.pending} validation_errors=\{s.validation_errors}"
+    None => "submitted=\{self.queue_submitted} completed=\{self.queue_completed} replaced=\{replaced} pending=live"
+  }
+  "R4_TRACE frames=\{recs.length()} last_input=\{last_input} last_snapshot=\{last_snapshot} last_presented=\{last_presented} display_known=\{display_known} display_missing=\{display_missing} gpu_ready=\{gpu_ready} etw=\{etw_seen} gpu_ring=\{gpu_ring_seen} \{queue_line}"
 }

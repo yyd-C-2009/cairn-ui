@@ -978,3 +978,9 @@ pub fn GraphicsStack::rebuild_target(
   self.recoveries = self.recoveries + 1
   Ok(self.device.info())
 }
+///|
+/// Borrowed IDXGISwapChain1 pointer for read-only presentation feedback
+/// queries (DXGI frame statistics). Valid only while the stack is alive.
+pub fn GraphicsStack::borrowed_swapchain_ptr(self : GraphicsStack) -> UInt64 {
+  self.device.borrowed_swapchain_ptr()
+}
