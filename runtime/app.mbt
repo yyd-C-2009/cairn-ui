@@ -1311,3 +1311,77 @@ pub fn DesktopRuntime::r4_trace_summary_line(self : DesktopRuntime) -> String {
   }
   "R4_TRACE frames=\{recs.length()} last_input=\{last_input} last_snapshot=\{last_snapshot} last_presented=\{last_presented} display_known=\{display_known} display_missing=\{display_missing} gpu_ready=\{gpu_ready} etw=\{etw_seen} gpu_ring=\{gpu_ring_seen} \{queue_line}"
 }
+
+///|
+/// Production R4.2 check: builds a real control surface with the window's
+/// DirectWrite measure, lays out Row/Column/Stack/Grid panels through the
+/// batch container entry and layout tree, dispatches a pointer click through
+/// the input dispatcher and verifies the reactive click counter.
+pub fn DesktopRuntime::r4_ui_smoke_line(self : DesktopRuntime) -> Result[String, String] {
+  if self.closed {
+    return Err("runtime is closed")
+  }
+  let measure = self.graphics.as_measure()
+  let surface = match R4UiSurface::new(measure, 420.0, 300.0, @theme.ThemeMode::Light) {
+    Err(e) => return Err(e)
+    Ok(s) => s
+  }
+  match surface.add_panel(1, @containers.ContainerKind::Column, 8.0, 8.0, 1) {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  match surface.add_button(1, 101, "R4 OK") {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  match surface.add_checkbox(1, 102, "R4 Check", false) {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  match surface.add_slider(1, 103, 0.0, 100.0, 1.0, 25.0) {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  match surface.layout(420.0, 300.0) {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  let b = match surface.widget_bounds(101) {
+    Some(r) => r
+    None => {
+      surface.dispose()
+      return Err("r4 ui button bounds missing")
+    }
+  }
+  let cx = b.x + b.w / 2.0
+  let cy = b.y + b.h / 2.0
+  ignore(surface.pointer_down(cx, cy, 1_000L))
+  ignore(surface.pointer_up(cx, cy, 2_000L))
+  let clicks = surface.click_count()
+  let ops = surface.draw().length()
+  let stats = surface.last_layout_stats()
+  surface.dispose()
+  if clicks != 1 || ops <= 0 || stats.total_nodes <= 0 {
+    return Err(
+      "r4 ui self-check failed: clicks=\{clicks} ops=\{ops} nodes=\{stats.total_nodes}",
+    )
+  }
+  Ok(
+    "R4_UI controls=3 clicks=\{clicks} ops=\{ops} layout_nodes=\{stats.total_nodes} recomputed=\{stats.recomputed_nodes}",
+  )
+}

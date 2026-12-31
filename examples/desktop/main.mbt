@@ -139,6 +139,13 @@ fn run_smoke(force_warp : Bool) -> Unit {
   }
   let info = rt.device_info()
   println("SMOKE START " + describe_device(info))
+  match rt.r4_ui_smoke_line() {
+    Ok(line) => {
+      println(line)
+      sm_expect(line.contains("clicks=1"), "r4 ui click did not register")
+    }
+    Err(e) => sm_expect(false, "r4 ui smoke failed: " + e)
+  }
   sm_expect(rt.window_hwnd() != 0UL, "window HWND is null")
   sm_expect(rt.window_width_px() > 0, "window width is zero")
   let mut now = @task_queue.monotonic_time_us()

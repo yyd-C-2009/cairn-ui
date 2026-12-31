@@ -5,11 +5,13 @@ import {
   "moonbitlang/core/debug",
   "yyd-C-2009/cairn-ui/contracts",
   "yyd-C-2009/cairn-ui/modules/animation",
+  "yyd-C-2009/cairn-ui/modules/containers",
   "yyd-C-2009/cairn-ui/modules/dxgi_device",
   "yyd-C-2009/cairn-ui/modules/frame_stats",
   "yyd-C-2009/cairn-ui/modules/input",
   "yyd-C-2009/cairn-ui/modules/layout",
   "yyd-C-2009/cairn-ui/modules/texture_pool",
+  "yyd-C-2009/cairn-ui/modules/theme",
   "yyd-C-2009/cairn-ui/modules/tracing",
   "yyd-C-2009/cairn-ui/modules/widget_tree",
 }
@@ -79,6 +81,7 @@ pub fn DesktopRuntime::r4_trace_gpu_ring_available(Self) -> Bool
 pub fn DesktopRuntime::r4_trace_jsonl(Self) -> String
 pub fn DesktopRuntime::r4_trace_records(Self) -> Array[R4FrameRecord]
 pub fn DesktopRuntime::r4_trace_summary_line(Self) -> String
+pub fn DesktopRuntime::r4_ui_smoke_line(Self) -> Result[String, String]
 pub fn DesktopRuntime::read_offscreen_pixel_at_dip(Self, Double, Double) -> Result[UInt32, String]
 pub fn DesktopRuntime::recovery_count(Self) -> Int32
 pub fn DesktopRuntime::removable_bounds(Self) -> @contracts.Rect?
@@ -220,6 +223,64 @@ pub fn R4FrameTracer::poll_gpu(Self) -> Int32
 pub fn R4FrameTracer::record_phase(Self, String, Int64, Int64) -> Result[Unit, String]
 pub fn R4FrameTracer::records(Self) -> Array[R4FrameRecord]
 pub fn R4FrameTracer::trace_counters(Self) -> @tracing.TraceCounters
+
+pub(all) struct R4LayoutReport {
+  recomputed_nodes : Int32
+  reused_nodes : Int32
+  total_nodes : Int32
+  repainted_controls : Int32
+  containers_recomputed : Int32
+  width : Double
+  height : Double
+}
+
+pub(all) struct R4ThemeReport {
+  invalidation : String
+  relayout_required : Bool
+  repainted_controls : Int32
+  relayout_triggered : Bool
+}
+
+pub struct R4UiSurface {
+  // private fields
+}
+pub fn R4UiSurface::accessed_nodes(Self) -> Int32
+pub fn R4UiSurface::add_button(Self, Int32, Int32, String) -> Result[Unit, String]
+pub fn R4UiSurface::add_checkbox(Self, Int32, Int32, String, Bool) -> Result[Unit, String]
+pub fn R4UiSurface::add_label(Self, Int32, Int32, String) -> Result[Unit, String]
+pub fn R4UiSurface::add_panel(Self, Int32, @containers.ContainerKind, Double, Double, Int32) -> Result[Unit, String]
+pub fn R4UiSurface::add_slider(Self, Int32, Int32, Double, Double, Double, Double) -> Result[Unit, String]
+pub fn R4UiSurface::callback_fire_count(Self) -> Int32
+pub fn R4UiSurface::captured_id(Self) -> Int32
+pub fn R4UiSurface::checked(Self) -> Bool
+pub fn R4UiSurface::click_count(Self) -> Int32
+pub fn R4UiSurface::control_focused(Self, Int32) -> Bool
+pub fn R4UiSurface::dispose(Self) -> Unit
+pub fn R4UiSurface::draw(Self) -> Array[@contracts.DrawOp]
+pub fn R4UiSurface::focus_id(Self) -> Int32
+pub fn R4UiSurface::focus_next(Self, Int64) -> Int32
+pub fn R4UiSurface::key_down(Self, Int32, Int64) -> Result[String, String]
+pub fn R4UiSurface::last_action(Self) -> String
+pub fn R4UiSurface::last_invalidation_name(Self) -> String
+pub fn R4UiSurface::last_layout_stats(Self) -> @layout.LayoutStats
+pub fn R4UiSurface::layout(Self, Double, Double) -> Result[R4LayoutReport, String]
+pub fn R4UiSurface::new(&@contracts.Measure, Double, Double, @theme.ThemeMode) -> Result[Self, String]
+pub fn R4UiSurface::panel_layout_children(Self, Int32) -> Array[Int32]
+pub fn R4UiSurface::pointer_down(Self, Double, Double, Int64) -> Result[String, String]
+pub fn R4UiSurface::pointer_move(Self, Double, Double, Int64) -> Result[String, String]
+pub fn R4UiSurface::pointer_up(Self, Double, Double, Int64) -> Result[String, String]
+pub fn R4UiSurface::refresh_theme(Self) -> R4ThemeReport
+pub fn R4UiSurface::relayout_count(Self) -> Int32
+pub fn R4UiSurface::remove_control(Self, Int32) -> Bool
+pub fn R4UiSurface::repaint_count(Self) -> Int32
+pub fn R4UiSurface::repainted_controls(Self) -> Int32
+pub fn R4UiSurface::set_action_callback(Self, ((String) -> Unit)?) -> Unit
+pub fn R4UiSurface::set_panel_children_checked(Self, Int32, Array[@contracts.NodeId]) -> Result[Unit, String]
+pub fn R4UiSurface::set_theme_mode(Self, @theme.ThemeMode) -> Unit
+pub fn R4UiSurface::set_theme_token(Self, String, @theme.TokenValue) -> Unit
+pub fn R4UiSurface::slider_value(Self) -> Int32
+pub fn R4UiSurface::theme_mode_name(Self) -> String
+pub fn R4UiSurface::widget_bounds(Self, Int32) -> @contracts.Rect?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RecoveryCategory {
