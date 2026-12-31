@@ -190,6 +190,14 @@ struct CairnImeEvent {
 
 struct CairnImeHost;
 class CairnTsfSink;
+struct CairnAttachedWindow {
+  HWND hwnd;
+  CairnImeHost *host;
+  WNDPROC old_proc;
+};
+#define CAIRN_IME_ATTACHED_CAP 16
+static CairnAttachedWindow g_attached_windows[CAIRN_IME_ATTACHED_CAP];
+static SRWLOCK g_attached_lock = SRWLOCK_INIT;
 
 struct CairnImeHost {
   uint32_t magic;
@@ -203,6 +211,9 @@ struct CairnImeHost {
   int32_t force_backend;
   int32_t actual_path;
   int32_t destroyed;
+  int32_t owns_window;
+  int32_t attached;
+  WNDPROC attached_old_proc;
   int32_t focused;
   int32_t composing;
   int32_t preedit_utf16_len;
@@ -1618,6 +1629,317 @@ static LRESULT CALLBACK cairn_ime_wndproc(
   }
 }
 
+static LRESULT CALLBACK cairn_ime_attached_wndproc(
+    HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+
+static CairnImeHost *cairn_ime_find_attached(HWND hwnd, WNDPROC *out_old) {
+  int32_t i;
+  CairnImeHost *found = nullptr;
+  if (out_old) {
+    *out_old = nullptr;
+  }
+  AcquireSRWLockShared(&g_attached_lock);
+  for (i = 0; i < CAIRN_IME_ATTACHED_CAP; ++i) {
+    if (g_attached_windows[i].hwnd == hwnd && g_attached_windows[i].host) {
+      found = g_attached_windows[i].host;
+      if (out_old) {
+        *out_old = g_attached_windows[i].old_proc;
+      }
+      break;
+    }
+  }
+  ReleaseSRWLockShared(&g_attached_lock);
+  return found;
+}
+
+static int32_t cairn_ime_attach_subclass(CairnImeHost *h, HWND hwnd) {
+  int32_t i;
+  int32_t free_slot = -1;
+  LONG_PTR old;
+  if (!h || !hwnd) {
+    return 0;
+  }
+  AcquireSRWLockExclusive(&g_attached_lock);
+  for (i = 0; i < CAIRN_IME_ATTACHED_CAP; ++i) {
+    if (g_attached_windows[i].hwnd == hwnd) {
+      ReleaseSRWLockExclusive(&g_attached_lock);
+      return 0;
+    }
+    if (!g_attached_windows[i].host && free_slot < 0) {
+      free_slot = i;
+    }
+  }
+  if (free_slot < 0) {
+    ReleaseSRWLockExclusive(&g_attached_lock);
+    return 0;
+  }
+  SetLastError(0);
+  old = SetWindowLongPtrW(
+      hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(cairn_ime_attached_wndproc));
+  if (old == 0 && GetLastError() != 0) {
+    ReleaseSRWLockExclusive(&g_attached_lock);
+    return 0;
+  }
+  g_attached_windows[free_slot].hwnd = hwnd;
+  g_attached_windows[free_slot].host = h;
+  g_attached_windows[free_slot].old_proc = reinterpret_cast<WNDPROC>(old);
+  h->attached_old_proc = reinterpret_cast<WNDPROC>(old);
+  h->attached = 1;
+  ReleaseSRWLockExclusive(&g_attached_lock);
+  return 1;
+}
+
+static void cairn_ime_detach_subclass(CairnImeHost *h) {
+  int32_t i;
+  HWND hwnd = nullptr;
+  WNDPROC old = nullptr;
+  if (!h) {
+    return;
+  }
+  AcquireSRWLockExclusive(&g_attached_lock);
+  for (i = 0; i < CAIRN_IME_ATTACHED_CAP; ++i) {
+    if (g_attached_windows[i].host == h) {
+      hwnd = g_attached_windows[i].hwnd;
+      old = g_attached_windows[i].old_proc;
+      g_attached_windows[i].hwnd = nullptr;
+      g_attached_windows[i].host = nullptr;
+      g_attached_windows[i].old_proc = nullptr;
+      break;
+    }
+  }
+  ReleaseSRWLockExclusive(&g_attached_lock);
+  if (hwnd && old && IsWindow(hwnd)) {
+    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(old));
+  }
+  h->attached = 0;
+  h->attached_old_proc = nullptr;
+}
+
+static LRESULT cairn_ime_attached_process(
+    CairnImeHost *h,
+    HWND hwnd,
+    UINT msg,
+    WPARAM wparam,
+    LPARAM lparam,
+    int32_t *handled) {
+  *handled = 0;
+  switch (msg) {
+    case WM_IME_SETCONTEXT: {
+      h->wm_ime_setcontext_count += 1;
+      if (wparam) {
+        cairn_ime_acquire_himc(h);
+      }
+      *handled = 1;
+      return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    case WM_IME_STARTCOMPOSITION: {
+      h->wm_ime_start_count += 1;
+      h->composing = 1;
+      h->preedit_utf16_len = 0;
+      h->preedit[0] = 0;
+      h->pending_high_surrogate = 0;
+      cairn_ime_acquire_himc(h);
+      cairn_ime_push_event(
+          h,
+          CAIRN_IME_EV_START,
+          cairn_ime_path_source(h),
+          nullptr,
+          0,
+          0,
+          0,
+          1);
+      *handled = 1;
+      return 0;
+    }
+    case WM_IME_COMPOSITION: {
+      DWORD flags = static_cast<DWORD>(lparam);
+      h->wm_ime_composition_count += 1;
+      cairn_ime_acquire_himc(h);
+      if (flags & GCS_COMPSTR) {
+        wchar_t comp[CAIRN_IME_WCHAR_CAP];
+        int32_t comp_len = 0;
+        int32_t cursor = 0;
+        if (h->test_payload_active) {
+          comp_len = h->test_comp_len;
+          if (comp_len > CAIRN_IME_WCHAR_CAP - 1) {
+            comp_len = CAIRN_IME_WCHAR_CAP - 1;
+          }
+          if (comp_len > 0) {
+            memcpy(comp, h->test_comp, sizeof(wchar_t) * static_cast<size_t>(comp_len));
+          }
+          comp[comp_len] = 0;
+          cursor = h->test_comp_cursor;
+        } else {
+          comp_len = cairn_ime_get_composition_string(
+              h, GCS_COMPSTR, comp, CAIRN_IME_WCHAR_CAP);
+          {
+            LONG pos = h->himc
+                           ? ImmGetCompositionStringW(h->himc, GCS_CURSORPOS, nullptr, 0)
+                           : -1;
+            if (pos >= 0 && pos <= comp_len) {
+              cursor = static_cast<int32_t>(pos);
+            } else {
+              cursor = comp_len;
+            }
+          }
+        }
+        h->composing = 1;
+        h->preedit_utf16_len = comp_len;
+        if (comp_len > 0) {
+          memcpy(h->preedit, comp, sizeof(wchar_t) * static_cast<size_t>(comp_len));
+        }
+        h->preedit[comp_len] = 0;
+        cairn_ime_push_event(
+            h,
+            CAIRN_IME_EV_UPDATE,
+            cairn_ime_path_source(h),
+            comp_len > 0 ? comp : nullptr,
+            comp_len,
+            cursor,
+            0,
+            1);
+      }
+      if (flags & GCS_RESULTSTR) {
+        wchar_t result[CAIRN_IME_WCHAR_CAP];
+        int32_t result_len = 0;
+        if (h->test_payload_active) {
+          result_len = h->test_result_len;
+          if (result_len > CAIRN_IME_WCHAR_CAP - 1) {
+            result_len = CAIRN_IME_WCHAR_CAP - 1;
+          }
+          if (result_len > 0) {
+            memcpy(
+                result,
+                h->test_result,
+                sizeof(wchar_t) * static_cast<size_t>(result_len));
+          }
+          result[result_len] = 0;
+        } else {
+          result_len = cairn_ime_get_composition_string(
+              h, GCS_RESULTSTR, result, CAIRN_IME_WCHAR_CAP);
+        }
+        h->composing = 0;
+        h->preedit_utf16_len = 0;
+        h->preedit[0] = 0;
+        h->pending_high_surrogate = 0;
+        cairn_ime_push_event(
+            h,
+            CAIRN_IME_EV_COMMIT,
+            cairn_ime_path_source(h),
+            result_len > 0 ? result : nullptr,
+            result_len,
+            result_len,
+            0,
+            0);
+        cairn_ime_clear_candidate(h);
+      }
+      if (flags == 0) {
+        cairn_ime_push_event(
+            h,
+            CAIRN_IME_EV_UPDATE,
+            cairn_ime_path_source(h),
+            h->preedit_utf16_len > 0 ? h->preedit : nullptr,
+            h->preedit_utf16_len,
+            0,
+            0,
+            1);
+      }
+      h->test_payload_active = 0;
+      *handled = 1;
+      return 0;
+    }
+    case WM_IME_ENDCOMPOSITION: {
+      h->wm_ime_end_count += 1;
+      cairn_ime_clear_staged(h);
+      cairn_ime_push_event(
+          h,
+          CAIRN_IME_EV_CANCEL,
+          cairn_ime_path_source(h),
+          nullptr,
+          0,
+          0,
+          0,
+          0);
+      *handled = 1;
+      return 0;
+    }
+    case WM_IME_CHAR: {
+      h->wm_ime_char_count += 1;
+      cairn_ime_handle_char_code(h, static_cast<int32_t>(wparam & 0xFFFFu));
+      *handled = 1;
+      return 0;
+    }
+    case WM_SETFOCUS: {
+      h->wm_focus_count += 1;
+      h->focused = 1;
+      cairn_ime_acquire_himc(h);
+      cairn_ime_push_event(
+          h,
+          CAIRN_IME_EV_FOCUS,
+          cairn_ime_path_source(h),
+          nullptr,
+          0,
+          0,
+          0,
+          0);
+      return 0;
+    }
+    case WM_KILLFOCUS: {
+      h->wm_blur_count += 1;
+      h->focused = 0;
+      cairn_ime_clear_staged(h);
+      cairn_ime_release_himc(h);
+      cairn_ime_push_event(
+          h,
+          CAIRN_IME_EV_BLUR,
+          cairn_ime_path_source(h),
+          nullptr,
+          0,
+          0,
+          0,
+          0);
+      return 0;
+    }
+    case WM_DPICHANGED: {
+      int32_t new_dpi = static_cast<int32_t>(HIWORD(wparam));
+      if (new_dpi > 0) {
+        h->dpi = new_dpi;
+      }
+      return 0;
+    }
+    case WM_MOVE:
+    case WM_SIZE:
+      return 0;
+    default:
+      return 0;
+  }
+}
+
+static LRESULT CALLBACK cairn_ime_attached_wndproc(
+    HWND hwnd,
+    UINT msg,
+    WPARAM wparam,
+    LPARAM lparam) {
+  CairnImeHost *h;
+  WNDPROC old = nullptr;
+  int32_t handled = 0;
+  LRESULT result = 0;
+  h = cairn_ime_find_attached(hwnd, &old);
+  if (h && !h->destroyed) {
+    result = cairn_ime_attached_process(h, hwnd, msg, wparam, lparam, &handled);
+    if (handled) {
+      return result;
+    }
+  }
+  if (msg == WM_NCDESTROY && h) {
+    cairn_ime_detach_subclass(h);
+  }
+  if (old) {
+    return CallWindowProcW(old, hwnd, msg, wparam, lparam);
+  }
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
 static int32_t cairn_ime_system_dpi(void) {
   HMODULE user32 = GetModuleHandleW(L"user32.dll");
   if (user32) {
@@ -1904,6 +2226,12 @@ static int32_t cairn_ime_destroy_host_window(CairnImeHost *h) {
     cairn_ime_set_error(CAIRN_IME_STAGE_INVALID_HANDLE, ERROR_INVALID_WINDOW_HANDLE);
     return 0;
   }
+  if (!h->owns_window) {
+    cairn_ime_detach_subclass(h);
+    h->destroyed = 1;
+    h->hwnd = nullptr;
+    return 1;
+  }
   if (!DestroyWindow(h->hwnd)) {
     cairn_ime_set_error(CAIRN_IME_STAGE_DESTROY, static_cast<int32_t>(GetLastError()));
     return 0;
@@ -2036,6 +2364,7 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
   h->magic = CAIRN_IME_MAGIC;
   instance = GetModuleHandleW(nullptr);
   h->instance = instance;
+  h->owns_window = 1;
   h->visible = visible ? 1 : 0;
   h->prefer_tsf = prefer_tsf ? 1 : 0;
   h->force_backend = force_backend;
@@ -2201,6 +2530,149 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
   if (h->visible) {
     ShowWindow(h->hwnd, SW_SHOW);
     UpdateWindow(h->hwnd);
+  }
+  return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(h));
+}
+
+/* Attaches an IME host to an existing application window (worksheet HWND).
+ * The host subclasses the window to observe WM_IME_* messages while the
+ * application owns the window and its normal message dispatch. */
+extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create_attached(
+    uint64_t hwnd_u64,
+    int32_t prefer_tsf,
+    int32_t force_backend,
+    int32_t allow_private) {
+  CairnImeHost *h;
+  HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd_u64));
+  int32_t tsf_stage = 0;
+  int32_t tsf_code = 0;
+  int32_t dpi_aware = 0;
+  RECT client;
+  cairn_ime_clear_error();
+  if (!hwnd || !IsWindow(hwnd)) {
+    cairn_ime_set_error(CAIRN_IME_STAGE_CREATE_WINDOW, ERROR_INVALID_WINDOW_HANDLE);
+    return 0;
+  }
+  if (force_backend < CAIRN_IME_FORCE_AUTO || force_backend > CAIRN_IME_FORCE_IMM32) {
+    cairn_ime_set_error(CAIRN_IME_STAGE_INVALID_ARGUMENT, static_cast<int32_t>(E_INVALIDARG));
+    return 0;
+  }
+  dpi_aware = cairn_ime_init_dpi_awareness();
+  h = static_cast<CairnImeHost *>(calloc(1, sizeof(CairnImeHost)));
+  if (!h) {
+    cairn_ime_set_error(CAIRN_IME_STAGE_ALLOCATE, static_cast<int32_t>(E_OUTOFMEMORY));
+    return 0;
+  }
+  h->magic = CAIRN_IME_MAGIC;
+  h->instance = GetModuleHandleW(nullptr);
+  h->owns_window = 0;
+  h->visible = 1;
+  h->prefer_tsf = prefer_tsf ? 1 : 0;
+  h->force_backend = force_backend;
+  h->hwnd = hwnd;
+  h->himc_private_allowed = allow_private ? 1 : 0;
+  h->dpi_awareness_result = dpi_aware;
+  h->init_order_mask = (dpi_aware ? 1 : 0) | 2 | 4;
+  cairn_ime_live_inc(&g_live_hosts);
+  h->dpi = cairn_ime_dpi_for_window(hwnd);
+  if (h->dpi <= 0) {
+    h->dpi = cairn_ime_system_dpi();
+  }
+  if (GetClientRect(hwnd, &client)) {
+    h->width_px = client.right - client.left;
+    h->height_px = client.bottom - client.top;
+  }
+  cairn_ime_collect_diagnostics(h);
+  h->init_order_mask |= 8;
+  cairn_ime_probe_default_himc(
+      h->hwnd,
+      &h->host_himc_before_tsf,
+      &h->host_himc_before_tsf_error,
+      &h->host_himc_before_tsf_release_ok);
+  {
+    int32_t probe[12];
+    memset(probe, 0, sizeof(probe));
+    cairn_ime_run_control_probe(probe);
+    h->ctrl_probe_ran = 1;
+    h->init_order_mask |= 16;
+    h->ctrl_created = probe[0];
+    h->ctrl_create_error = probe[1];
+    h->ctrl_is_window = probe[2];
+    h->ctrl_same_thread = probe[3];
+    h->ctrl_himc_nonnull = probe[4];
+    h->ctrl_himc_error = probe[5];
+    h->ctrl_release_ok = probe[6];
+    h->ctrl_private_attempted = probe[7];
+    h->ctrl_private_ok = probe[8];
+    h->ctrl_private_error = probe[9];
+    h->ctrl_destroyed = probe[10];
+  }
+  if (force_backend == CAIRN_IME_FORCE_IMM32) {
+    h->auto_select_reason = CAIRN_IME_AUTO_IMM32_ONLY;
+    h->actual_path = CAIRN_IME_PATH_IMM32;
+  } else if (force_backend == CAIRN_IME_FORCE_TSF) {
+    tsf_stage = cairn_ime_init_tsf(h, &tsf_code);
+    if (tsf_stage == 0) {
+      cairn_ime_probe_default_himc(
+          h->hwnd,
+          &h->host_himc_after_tsf,
+          &h->host_himc_after_tsf_error,
+          &h->host_himc_after_tsf_release_ok);
+      h->host_himc_after_tsf_probed = 1;
+      h->host_himc_changed_by_tsf =
+          (h->host_himc_before_tsf != h->host_himc_after_tsf) ? 1 : 0;
+      tsf_stage = CAIRN_IME_STAGE_TSF_TEXTSTORE;
+      tsf_code = CAIRN_IME_CODE_TSF_NO_TEXT_STORE;
+    }
+    cairn_ime_set_error(tsf_stage, tsf_code);
+    cairn_ime_release_himc_ownership(h);
+    cairn_ime_destroy_tsf(h);
+    h->magic = 0;
+    cairn_ime_live_dec(&g_live_hosts);
+    free(h);
+    return 0;
+  } else {
+    if (prefer_tsf) {
+      tsf_stage = cairn_ime_init_tsf(h, &tsf_code);
+      if (tsf_stage == 0) {
+        cairn_ime_probe_default_himc(
+            h->hwnd,
+            &h->host_himc_after_tsf,
+            &h->host_himc_after_tsf_error,
+            &h->host_himc_after_tsf_release_ok);
+        h->host_himc_after_tsf_probed = 1;
+        h->host_himc_changed_by_tsf =
+            (h->host_himc_before_tsf != h->host_himc_after_tsf) ? 1 : 0;
+        cairn_ime_destroy_tsf(h);
+        h->imm32_fallback_used = 1;
+        h->auto_select_reason = CAIRN_IME_AUTO_TSF_NOT_COMPOSABLE;
+      } else {
+        cairn_ime_destroy_tsf(h);
+        h->imm32_fallback_used = 1;
+        h->auto_select_reason = CAIRN_IME_AUTO_TSF_UNAVAILABLE;
+      }
+      h->actual_path = CAIRN_IME_PATH_IMM32;
+    } else {
+      h->auto_select_reason = CAIRN_IME_AUTO_IMM32_ONLY;
+      h->actual_path = CAIRN_IME_PATH_IMM32;
+    }
+  }
+  h->init_order_mask |= 32;
+  if (cairn_ime_acquire_himc(h)) {
+    h->imm32_composable = 1;
+    cairn_ime_release_himc(h);
+  } else {
+    h->imm32_composable = 0;
+  }
+  h->init_order_mask |= 64;
+  if (!cairn_ime_attach_subclass(h, hwnd)) {
+    cairn_ime_set_error(CAIRN_IME_STAGE_INVALID_HANDLE, ERROR_INVALID_WINDOW_HANDLE);
+    cairn_ime_release_himc_ownership(h);
+    cairn_ime_destroy_tsf(h);
+    h->magic = 0;
+    cairn_ime_live_dec(&g_live_hosts);
+    free(h);
+    return 0;
   }
   return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(h));
 }
@@ -2879,6 +3351,12 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
     int32_t force_backend, int32_t allow_private) {
   (void)title; (void)title_len; (void)width_dip; (void)height_dip;
   (void)visible; (void)prefer_tsf; (void)force_backend; (void)allow_private;
+  return 0;
+}
+extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create_attached(
+    uint64_t hwnd_u64, int32_t prefer_tsf, int32_t force_backend,
+    int32_t allow_private) {
+  (void)hwnd_u64; (void)prefer_tsf; (void)force_backend; (void)allow_private;
   return 0;
 }
 extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_hwnd(uint64_t handle) { (void)handle; return 0; }

@@ -331,6 +331,14 @@ extern "C" fn c_ime_host_create(
 ) -> UInt64 = "cairn_ime_host_create"
 
 ///|
+extern "C" fn c_ime_host_create_attached(
+  hwnd : UInt64,
+  prefer_tsf : Int32,
+  force_backend : Int32,
+  allow_private : Int32,
+) -> UInt64 = "cairn_ime_host_create_attached"
+
+///|
 extern "C" fn c_ime_host_hwnd(handle : UInt64) -> UInt64 = "cairn_ime_host_hwnd"
 
 ///|
@@ -554,6 +562,79 @@ fn open_host_impl(
     actual_path: path,
     dpi,
   })
+}
+
+///|
+fn open_attached_impl(
+  hwnd : UInt64,
+  prefer_tsf : Bool,
+  force_backend : Int32,
+  allow_private : Bool,
+) -> Result[ImeWindowHost, ImeHostError] {
+  let h = c_ime_host_create_attached(
+    hwnd,
+    if prefer_tsf { 1 } else { 0 },
+    force_backend,
+    if allow_private { 1 } else { 0 },
+  )
+  if h == 0UL {
+    return Err(last_ime_host_error())
+  }
+  let path = backend_from_path_code(c_ime_host_actual_path(h))
+  let raw_dpi = c_ime_host_dpi(h)
+  let dpi = if raw_dpi > 0 { raw_dpi } else { 96 }
+  Ok({
+    handle: h,
+    bridge: ImeBridge::new_with_dpi(path, dpi),
+    actual_path: path,
+    dpi,
+  })
+}
+
+///|
+/// Attaches an IME host to an existing application window (for example the
+/// worksheet HWND). The host subclasses the window for WM_IME_* messages and
+/// never creates a second unrelated window.
+pub fn ImeWindowHost::open_attached(
+  hwnd : UInt64,
+  prefer_tsf : Bool,
+  force : ImeBackend?,
+) -> Result[ImeWindowHost, ImeHostError] {
+  match force {
+    Some(backend) =>
+      match force_code(backend) {
+        Err(e) => Err(e)
+        Ok(code) => open_attached_impl(hwnd, prefer_tsf, code, true)
+      }
+    None => open_attached_impl(hwnd, prefer_tsf, 0, true)
+  }
+}
+
+///|
+/// Notifies the host that its bound editing surface gained focus: updates the
+/// bridge immediately and sends WM_SETFOCUS through the window chain so the
+/// platform input context is acquired and queued as a Focus event.
+pub fn ImeWindowHost::notify_focus(self : ImeWindowHost) -> Unit {
+  self.bridge.focus()
+  if self.handle != 0UL {
+    ignore(c_ime_host_test_focus(self.handle))
+  }
+}
+
+///|
+/// Notifies the host that its bound editing surface lost focus.
+pub fn ImeWindowHost::notify_blur(self : ImeWindowHost) -> Unit {
+  self.bridge.blur()
+  if self.handle != 0UL {
+    ignore(c_ime_host_test_blur(self.handle))
+  }
+}
+
+///|
+/// Feeds an external WM_CHAR text chunk through the bridge (echo suppression
+/// against the last IME commit still applies).
+pub fn ImeWindowHost::handle_external_char(self : ImeWindowHost, text : String) -> ImeOutcome {
+  self.bridge.handle_char(text)
 }
 
 ///|

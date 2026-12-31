@@ -7,6 +7,8 @@ import {
 }
 
 // Values
+pub fn ime_environment_capability() -> ImeEnvironmentCapability
+
 pub fn ime_live_counters() -> ImeLiveCounters
 
 pub fn ime_probe_control_window() -> ImeControlProbe
@@ -90,6 +92,26 @@ pub(all) enum ImeCoordSpace {
   Client
   Screen
 }
+
+pub(all) struct ImeEnvironmentCapability {
+  interactive_desktop : Bool
+  winsta_visible : Int32
+  desktop_visible : Int32
+  input_desktop_ok : Bool
+  input_desktop_error : Int32
+  session_id : Int32
+  remote_session : Bool
+  control_created : Bool
+  control_himc_available : Bool
+  control_himc_error : Int32
+  control_release_ok : Bool
+  control_private_attempted : Bool
+  control_private_ok : Bool
+  control_private_error : Int32
+  control_destroyed : Bool
+}
+pub fn ImeEnvironmentCapability::himc_supported(Self) -> Bool
+pub fn ImeEnvironmentCapability::to_string(Self) -> String
 
 pub(all) struct ImeHostDiagnostics {
   hwnd_value : Int32
@@ -358,12 +380,16 @@ pub fn ImeWindowHost::destroy_window(Self) -> Result[Unit, ImeHostError]
 pub fn ImeWindowHost::diagnostics(Self) -> Result[ImeHostDiagnostics, ImeHostError]
 pub fn ImeWindowHost::dpi(Self) -> Int32
 pub fn ImeWindowHost::duplicate_commits(Self) -> Int32
+pub fn ImeWindowHost::handle_external_char(Self, String) -> ImeOutcome
 pub fn ImeWindowHost::hwnd(Self) -> UInt64
 pub fn ImeWindowHost::is_bridge_destroyed(Self) -> Bool
 pub fn ImeWindowHost::is_composing(Self) -> Bool
 pub fn ImeWindowHost::is_destroyed(Self) -> Bool
 pub fn ImeWindowHost::key_consumed(Self, Int32) -> Bool
 pub fn ImeWindowHost::last_commit_source(Self) -> ImeSource?
+pub fn ImeWindowHost::notify_blur(Self) -> Unit
+pub fn ImeWindowHost::notify_focus(Self) -> Unit
+pub fn ImeWindowHost::open_attached(UInt64, Bool, ImeBackend?) -> Result[Self, ImeHostError]
 pub fn ImeWindowHost::open_hidden(String, Double, Double) -> Result[Self, ImeHostError]
 pub fn ImeWindowHost::open_hidden_auto(String, Double, Double, Bool) -> Result[Self, ImeHostError]
 pub fn ImeWindowHost::open_hidden_forced(String, Double, Double, ImeBackend) -> Result[Self, ImeHostError]
