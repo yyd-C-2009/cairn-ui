@@ -1,0 +1,182 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/chart_adapter"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "yyd-C-2009/cairn-ui/contracts",
+  "yyd-C-2009/cairn-ui/modules/charts",
+  "yyd-C-2009/cairn-ui/modules/vector_graphics",
+}
+
+// Values
+pub fn chart_document_from_json(String) -> Result[ChartDocument, Array[ChartDiagnostic]]
+
+pub fn chart_parse_hex_color(String) -> UInt32?
+
+pub fn chart_parse_typed_value(@json.Json) -> (Double, Double, String)?
+
+// Errors
+
+// Types and methods
+pub(all) struct ChartAnnotation {
+  kind : String
+  text : String
+  x : Double
+  y : Double
+}
+
+pub(all) struct ChartAxis {
+  label : String
+  unit : String
+  min : Double?
+  max : Double?
+  auto_min : Double?
+  auto_max : Double?
+}
+
+pub(all) struct ChartDiagnostic {
+  code : String
+  message : String
+}
+pub fn ChartDiagnostic::to_string(Self) -> String
+
+pub(all) struct ChartDocument {
+  id : String
+  title : String
+  x_axis : ChartAxis
+  y_axis : ChartAxis
+  series : Array[ChartSeries]
+  scatter : ChartSeries?
+  error_bars : Array[ErrorBar]
+  residuals : ResidualSeries?
+  annotations : Array[ChartAnnotation]
+  legend : ChartLegend
+  diagnostics : Array[ChartDiagnostic]
+  source_kind : String
+  chart_kind : String
+}
+pub fn ChartDocument::build_scene(Self, ChartSceneOptions, &@contracts.Measure) -> Result[ChartSceneResult, String]
+pub fn ChartDocument::diagnostics_line(Self) -> String
+pub fn ChartDocument::error_bar_segments(Self) -> Array[ChartSegment]
+pub fn ChartDocument::from_file(String) -> Result[Self, Array[ChartDiagnostic]]
+pub fn ChartDocument::from_json(String) -> Result[Self, Array[ChartDiagnostic]]
+pub fn ChartDocument::residual_domain(Self) -> ChartDomain?
+pub fn ChartDocument::resolved_domain(Self) -> ChartDomain
+
+pub(all) struct ChartDomain {
+  xmin : Double
+  xmax : Double
+  ymin : Double
+  ymax : Double
+}
+
+pub(all) struct ChartLegend {
+  title : String
+  entries : Array[String]
+}
+
+pub(all) struct ChartPoint {
+  x : Double
+  y : Double
+  x_error : Double
+  y_error : Double
+  x_index : Int32
+  row_key : String
+}
+
+pub(all) struct ChartSceneOptions {
+  width : Double
+  height : Double
+  theme : @vector_graphics.VectorThemeColors
+  show_axes : Bool
+  show_grid : Bool
+  show_legend : Bool
+  show_residual : Bool
+  font_size : Double
+  margin_left : Double
+  margin_right : Double
+  margin_top : Double
+  margin_bottom : Double
+  domain_override : ChartDomain?
+  x_label_tex : String?
+  y_label_tex : String?
+  title_tex : String?
+  max_points_per_segment : Int32
+}
+pub fn ChartSceneOptions::default() -> Self
+
+pub(all) struct ChartSceneResult {
+  scene : @vector_graphics.VectorScene
+  transform : @charts.ChartTransform
+  residual_transform : @charts.ChartTransform?
+  stats : ChartSceneStats
+}
+pub fn ChartSceneResult::data_to_screen(Self, Double, Double) -> (Double, Double)?
+pub fn ChartSceneResult::screen_to_data(Self, Double, Double) -> (Double, Double)
+
+pub(all) struct ChartSceneStats {
+  series_count : Int32
+  mut source_segments : Int32
+  mut drawn_segments : Int32
+  mut drawn_points : Int32
+  mut scatter_points : Int32
+  mut error_bar_count : Int32
+  mut residual_points : Int32
+  mut tick_count : Int32
+  mut math_label_count : Int32
+  clipped_to_plot : Bool
+}
+
+pub(all) struct ChartSegment {
+  points : Array[ChartPoint]
+  break_reason : String
+}
+
+pub(all) struct ChartSeries {
+  id : String
+  name : String
+  legend : String
+  expr : String
+  color : UInt32
+  style : String
+  hidden : Bool
+  state : String
+  unit : String
+  kind : ChartSeriesKind
+  segments : Array[ChartSegment]
+  sample_count : Int32
+  breaks : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ChartSeriesKind {
+  ChartLine
+  ChartScatter
+  ChartFit
+  ChartResidual
+}
+
+pub(all) struct ChartStyle {
+  stroke_width : Double
+  dash : Array[Double]
+  marker : String
+  color : UInt32
+}
+
+pub(all) struct ErrorBar {
+  x : Double
+  y : Double
+  x_error : Double
+  y_error : Double
+}
+
+pub(all) struct ResidualSeries {
+  x_values : Array[Double]
+  residuals : Array[Double]
+  label : String
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,16 @@
+// R4.3 Cairn-Measure structured chart adapter.
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/vector_graphics" @vg,
+  "yyd-C-2009/cairn-ui/modules/math_typeset" @math_typeset,
+  "yyd-C-2009/cairn-ui/modules/charts" @charts,
+  "yyd-C-2009/cairn-ui/modules/downsampling" @downsampling,
+  "yyd-C-2009/cairn-ui/mocks" @mocks,
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
+}
+
+options(
+  "native-stub": [ "chart_file_stub.c" ],
+)
