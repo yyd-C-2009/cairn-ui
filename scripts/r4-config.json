@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "frame_budget_us": 16667,
+  "display_interval_p95_refresh_multiple": 1.5,
+  "input_to_display_p95_refresh_multiple": 2.0,
+  "candidate_standards_approved": false,
+  "refresh_period_fallback_us": 16667
+}

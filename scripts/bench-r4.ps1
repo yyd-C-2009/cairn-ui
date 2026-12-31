@@ -11,7 +11,9 @@ param(
   [int]$Repeats = 3,
   [string]$OutDir = '_build/r4/results',
   [int]$TimeoutSeconds = 300,
-  [switch]$Warp
+  [string]$ConfigPath = 'scripts/r4-config.json',
+  [switch]$Warp,
+  [switch]$EnforceAcceptance
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,6 +67,7 @@ foreach ($b in $selected) {
   for ($r = 1; $r -le $Repeats; $r++) {
     $tag = "s$Seed-r$r"
     $args = "--seed $Seed --warmup $WarmupSeconds --sample $SampleSeconds --tag $tag"
+    if ($b -eq 'bench-mixed') { $args += " --config `"$ConfigPath`"" }
     if ($Warp -and $b -eq 'bench-mixed') { $args += ' --warp' }
     $result = Invoke-Bench -Exe $exe -Arguments $args -TimeoutMs ($TimeoutSeconds * 1000)
     $logPath = Join-Path $OutDir "$b-$tag.log"
@@ -92,6 +95,32 @@ foreach ($b in $selected) {
         $slice = @($lines[($begin + 1)..($end - 1)] | Where-Object { $_.Trim().StartsWith('{') })
         Set-Content -Path $jsonlPath -Value $slice
         Write-Host "BENCH_R4_RAW $b tag=$tag jsonl=$jsonlPath frames=$($slice.Count)"
+        $sumScript = Join-Path $PSScriptRoot 'summarize-r4.ps1'
+        $sumArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sumScript,
+          '-Path', $jsonlPath, '-ConfigPath', $ConfigPath)
+        if ($EnforceAcceptance) { $sumArgs += '-Enforce' }
+        $sumOut = & powershell @sumArgs 2>&1 | Out-String
+        $sumCode = $LASTEXITCODE
+        $sumJson = $null
+        foreach ($sl in ($sumOut -split "`r?`n")) {
+          if ($sl.StartsWith('SUM_R4 ')) {
+            try { $sumJson = $sl.Substring(7) | ConvertFrom-Json } catch {}
+          }
+        }
+        if ($null -eq $sumJson) {
+          Write-Host "BENCH_R4_NODATA $b tag=$tag summarize failed code=$sumCode"
+          $failed = $true
+        } else {
+          Write-Host ("BENCH_R4_ACCEPTANCE {0} tag={1} status={2} trace_valid={3} frame_gate_ok={4} wall_gate_ok={5} display_candidate_ok={6} input_candidate_ok={7} gpu_valid={8} production={9} wall_p95_us={10} work_p95_us={11} cpu_work_p95_us={12}" -f $b, $tag, $sumJson.acceptance_status, $sumJson.trace_valid, $sumJson.frame_gate_ok, $sumJson.wall_gate_ok, $sumJson.display_candidate_ok, $sumJson.input_candidate_ok, $sumJson.gpu_measurement_valid, $sumJson.production_integration_ok, $sumJson.wall_p95_us, $sumJson.work_p95_us, $sumJson.cpu_work_p95_us)
+          if (-not $sumJson.trace_valid -or -not $sumJson.frame_gate_ok -or -not $sumJson.wall_gate_ok) {
+            $failed = $true
+            Write-Host "BENCH_R4_GATE_FAIL $b tag=$tag status=$($sumJson.acceptance_status)"
+          }
+          if ($EnforceAcceptance -and $sumJson.acceptance_status -ne 'PASS') {
+            $failed = $true
+            Write-Host "BENCH_R4_STRICT_NOT_PASS $b tag=$tag status=$($sumJson.acceptance_status) code=$sumCode"
+          }
+        }
       } else {
         Write-Host "BENCH_R4_NODATA $b tag=$tag missing jsonl markers"
         $failed = $true
