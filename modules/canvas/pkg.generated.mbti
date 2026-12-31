@@ -2,10 +2,26 @@
 package "yyd-C-2009/cairn-ui/modules/canvas"
 
 import {
+  "moonbitlang/core/debug",
   "yyd-C-2009/cairn-ui/contracts",
 }
 
 // Values
+pub fn canvas_native_created_buffers() -> Int32
+
+pub fn canvas_native_created_textures() -> Int32
+
+pub fn canvas_native_destroyed_buffers() -> Int32
+
+pub fn canvas_native_destroyed_textures() -> Int32
+
+pub fn canvas_native_live_buffers() -> Int32
+
+pub fn canvas_native_live_devices() -> Int32
+
+pub fn canvas_native_live_hosts() -> Int32
+
+pub fn canvas_native_live_textures() -> Int32
 
 // Errors
 
@@ -14,6 +30,7 @@ pub struct Canvas {
   // private fields
 }
 pub fn Canvas::build_commands(Self, Array[CanvasPoint], Array[CanvasLine], Int32) -> Result[(Array[CanvasCommand], CanvasStats), String]
+pub fn Canvas::build_commands_ex(Self, Array[CanvasPoint], Array[CanvasLine], Array[CanvasBlock], Int32, Int64) -> Result[(Array[CanvasCommand], CanvasStats), String]
 pub fn Canvas::force_stale_for_test(Self, Bool) -> Unit
 pub fn Canvas::generation(Self) -> Int32
 pub fn Canvas::hit_point(CanvasTransform, CanvasPoint, Double, Double, Double) -> Bool
@@ -29,10 +46,92 @@ pub(all) struct CanvasBatchConfig {
 }
 pub fn CanvasBatchConfig::default() -> Self
 
+pub(all) struct CanvasBlock {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  color : UInt32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CanvasCacheKey {
+  resource_generation : Int32
+  data_version : Int64
+}
+
 pub(all) enum CanvasCommand {
   DrawPoints(Array[CanvasPoint])
   DrawLines(Array[CanvasLine])
+  DrawBlocks(Array[CanvasBlock])
   SetClip(@contracts.Rect)
+}
+
+pub(all) struct CanvasGpuDraw {
+  draw_calls : Int32
+  vertices : Int32
+  triangles : Int32
+  resource_generation : Int32
+  handle : @contracts.ResourceId
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CanvasGpuFormat {
+  Bgra8
+  Rgba8
+}
+
+pub struct CanvasGpuHost {
+  // private fields
+}
+pub fn CanvasGpuHost::adapter_is_software(Self) -> Bool
+pub fn CanvasGpuHost::adapter_name(Self) -> String
+pub fn CanvasGpuHost::close(Self) -> Unit
+pub fn CanvasGpuHost::create(CanvasGpuKind, Int32, Int32, CanvasGpuFormat) -> Result[Self, String]
+pub fn CanvasGpuHost::current_handle(Self) -> @contracts.ResourceId?
+pub fn CanvasGpuHost::device_id(Self) -> UInt32
+pub fn CanvasGpuHost::draw(Self, @contracts.ResourceId, UInt32) -> Result[CanvasGpuDraw, String]
+pub fn CanvasGpuHost::feature_level(Self) -> Int32
+pub fn CanvasGpuHost::format(Self) -> CanvasGpuFormat
+pub fn CanvasGpuHost::generation(Self) -> Int32
+pub fn CanvasGpuHost::height(Self) -> Int32
+pub fn CanvasGpuHost::is_closed(Self) -> Bool
+pub fn CanvasGpuHost::kind(Self) -> CanvasGpuKind
+pub fn CanvasGpuHost::luid_high(Self) -> Int32
+pub fn CanvasGpuHost::luid_low(Self) -> UInt32
+pub fn CanvasGpuHost::read_pixel(Self, Int32, Int32) -> Result[UInt32, String]
+pub fn CanvasGpuHost::readback(Self) -> Result[CanvasReadback, String]
+pub fn CanvasGpuHost::simulate_device_rebuild(Self) -> Result[Int32, String]
+pub fn CanvasGpuHost::stats(Self) -> CanvasGpuHostStats
+pub fn CanvasGpuHost::upload(Self, Array[CanvasCommand], Int32, Int64) -> Result[CanvasGpuUpload, String]
+pub fn CanvasGpuHost::vendor_id(Self) -> UInt32
+pub fn CanvasGpuHost::width(Self) -> Int32
+
+pub(all) struct CanvasGpuHostStats {
+  uploads : Int32
+  cache_hits : Int32
+  rejected_stale : Int32
+  draw_calls : Int32
+  rebuilds : Int32
+  resource_generation : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CanvasGpuKind {
+  Hardware
+  Warp
+}
+
+pub(all) struct CanvasGpuUpload {
+  uploaded : Bool
+  cache_hit : Bool
+  handle : @contracts.ResourceId
+  resource_generation : Int32
+  data_version : Int64
+  uploads : Int32
+  cache_hits : Int32
+  vertices : Int32
+  triangles : Int32
 }
 
 pub(all) struct CanvasLine {
@@ -51,12 +150,25 @@ pub(all) struct CanvasPoint {
   color : UInt32
 }
 
+pub(all) struct CanvasReadback {
+  width : Int32
+  height : Int32
+  row_pitch : Int32
+  format : CanvasGpuFormat
+  bytes : Bytes
+}
+pub fn CanvasReadback::pixel_argb(Self, Int32, Int32) -> Result[UInt32, String]
+pub fn CanvasReadback::pixel_offset(Self, Int32, Int32) -> Int32
+
 pub(all) struct CanvasStats {
   batches : Int32
   points : Int32
   lines : Int32
+  blocks : Int32
+  line_runs : Int32
   empty_batches : Int32
   resource_generation : Int32
+  data_version : Int64
   uploads : Int32
   cache_hits : Int32
   rejected_stale : Int32

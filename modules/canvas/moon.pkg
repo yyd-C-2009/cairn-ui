@@ -1,4 +1,12 @@
 // D04 canvas package imports.
 import {
   "yyd-C-2009/cairn-ui/contracts" @c,
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
 }
+
+max_concurrent_tests = 1
+
+options(
+  "native-stub": [ "canvas_stub.cpp" ],
+)

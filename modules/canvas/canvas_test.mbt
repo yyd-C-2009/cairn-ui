@@ -3,12 +3,13 @@
 
 ///|
 fn pt_c(x : Double, y : Double, c : UInt32) -> CanvasPoint {
-  { x, y, color: c }
+  { x, y, color: c, }
 }
 
 ///|
 test "point and line batching, limits, clip and transform" {
-  let canvas = match Canvas::new({ max_points_per_batch: 2, max_lines_per_batch: 1 }) {
+  let canvas = match
+    Canvas::new({ max_points_per_batch: 2, max_lines_per_batch: 1, }) {
     Ok(c) => c
     Err(e) => fail("canvas create failed: " + e)
   }
@@ -16,11 +17,16 @@ test "point and line batching, limits, clip and transform" {
     Ok(_) => ()
     Err(e) => fail("transform failed: " + e)
   }
-  ignore(canvas.set_clip(Some({ x: 0.0, y: 0.0, w: 100.0, h: 100.0 })))
-  let pts = [pt_c(0.0, 0.0, 1U), pt_c(1.0, 1.0, 2U), pt_c(2.0, 2.0, 3U), pt_c(100.0, 100.0, 4U)]
+  ignore(canvas.set_clip(Some({ x: 0.0, y: 0.0, w: 100.0, h: 100.0, })))
+  let pts = [
+    pt_c(0.0, 0.0, 1U),
+    pt_c(1.0, 1.0, 2U),
+    pt_c(2.0, 2.0, 3U),
+    pt_c(100.0, 100.0, 4U),
+  ]
   let lines : Array[CanvasLine] = [
-    { x1: 0.0, y1: 0.0, x2: 10.0, y2: 10.0, width: 1.0, color: 1U, group: 1 },
-    { x1: 1.0, y1: 1.0, x2: 5.0, y2: 5.0, width: 2.0, color: 2U, group: 2 },
+    { x1: 0.0, y1: 0.0, x2: 10.0, y2: 10.0, width: 1.0, color: 1U, group: 1, },
+    { x1: 1.0, y1: 1.0, x2: 5.0, y2: 5.0, width: 2.0, color: 2U, group: 2, },
   ]
   let (cmds, stats) = match canvas.build_commands(pts, lines, 1) {
     Ok(v) => v
@@ -93,8 +99,12 @@ test "resource generation invalidation, upload count and hit test" {
   }
   match canvas.build_commands(pts, [], 2) {
     Ok((_, st)) =>
-      if st.resource_generation != 2 || st.rejected_stale != 1 || st.uploads != 1 {
-        fail("post-rebuild stats wrong: gen=\{st.resource_generation} stale=\{st.rejected_stale} up=\{st.uploads}")
+      if st.resource_generation != 2 ||
+        st.rejected_stale != 1 ||
+        st.uploads != 1 {
+        fail(
+          "post-rebuild stats wrong: gen=\{st.resource_generation} stale=\{st.rejected_stale} up=\{st.uploads}",
+        )
       }
     Err(e) => fail("post-rebuild build failed: " + e)
   }
