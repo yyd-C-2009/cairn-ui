@@ -33,6 +33,13 @@ pub fn ChildSpec::with_margin(Self, Double) -> Self
 pub fn ChildSpec::with_span(Self, Int32, Int32) -> Self
 pub fn ChildSpec::with_z(Self, Int32) -> Self
 
+pub struct ContainerBuilder {
+  // private fields
+}
+pub fn ContainerBuilder::add(Self, ChildSpec) -> Self
+pub fn ContainerBuilder::add_many(Self, Array[ChildSpec]) -> Self
+pub fn ContainerBuilder::build(Self) -> ContainerSpec
+
 pub struct ContainerCache {
   mut last_spec : ContainerSpec?
   mut last_constraints : @contracts.Constraints?
@@ -70,7 +77,10 @@ pub(all) struct ContainerSpec {
   grid_columns : Int32
 }
 pub fn ContainerSpec::add(Self, ChildSpec) -> Self
+pub fn ContainerSpec::add_many(Self, Array[ChildSpec]) -> Self
+pub fn ContainerSpec::builder(Self) -> ContainerBuilder
 pub fn ContainerSpec::new(ContainerKind) -> Self
+pub fn ContainerSpec::with_children(Self, Array[ChildSpec]) -> Self
 pub fn ContainerSpec::with_columns(Self, Int32) -> Self
 pub fn ContainerSpec::with_gap(Self, Double) -> Self
 pub fn ContainerSpec::with_padding(Self, Double, Double, Double, Double) -> Self
