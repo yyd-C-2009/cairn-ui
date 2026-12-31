@@ -1,0 +1,4 @@
+// R4.3 reusable vector graphic contracts (independent of math/SVG engines).
+import {
+  "moonbitlang/core/math",
+}

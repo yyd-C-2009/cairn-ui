@@ -1,0 +1,275 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/vector_graphics"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const VG_SERIALIZED_COMMAND_STRIDE : Int32 = 7
+
+pub fn path_geometry_bounds(VectorPath) -> VectorBounds
+
+pub fn vector_apply_opacity(UInt32, Double) -> UInt32
+
+pub fn vector_path_contains(VectorPath, VectorFillRule, Double, Double) -> Bool
+
+pub fn vector_path_expand_arcs(VectorPath) -> Array[VectorCommand]
+
+pub fn vector_path_key(VectorPath, VectorFillRule) -> Int64
+
+pub fn vector_path_serialize(VectorPath) -> FixedArray[Double]
+
+pub fn vg_finite(Double) -> Bool
+
+// Errors
+
+// Types and methods
+pub(all) struct VectorBounds {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+pub fn VectorBounds::bottom(Self) -> Double
+pub fn VectorBounds::contains_point(Self, Double, Double) -> Bool
+pub fn VectorBounds::empty() -> Self
+pub fn VectorBounds::from_rect(Double, Double, Double, Double) -> Self
+pub fn VectorBounds::inflate(Self, Double) -> Self
+pub fn VectorBounds::is_empty(Self) -> Bool
+pub fn VectorBounds::right(Self) -> Double
+pub fn VectorBounds::union(Self, Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VectorBrush {
+  ExplicitColor(UInt32)
+  CurrentColor
+  ThemeForeground
+  ThemeSecondary
+  Transparent
+}
+pub fn VectorBrush::resolve(Self, VectorThemeColors) -> UInt32?
+
+pub(all) struct VectorClip {
+  path : VectorPath
+  fill_rule : VectorFillRule
+  transform : VectorTransform
+}
+pub fn VectorClip::new(VectorPath, VectorFillRule) -> Self
+
+pub(all) enum VectorCommand {
+  MoveTo(Double, Double)
+  LineTo(Double, Double)
+  QuadraticBezierTo(Double, Double, Double, Double)
+  CubicBezierTo(Double, Double, Double, Double, Double, Double)
+  ArcTo(Double, Double, Double, Bool, Bool, Double, Double)
+  ClosePath
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VectorDiagnostic {
+  code : String
+  message : String
+  severity : VectorDiagnosticSeverity
+}
+pub fn VectorDiagnostic::is_error(Self) -> Bool
+pub fn VectorDiagnostic::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VectorDiagnosticSeverity {
+  Warning
+  Error
+}
+
+pub(all) struct VectorDrawRequest {
+  scene : VectorFlatScene
+  transform : VectorTransform
+  clip_rect : VectorBounds?
+}
+pub fn VectorDrawRequest::new(VectorFlatScene, VectorTransform, VectorBounds?) -> Self
+
+pub(all) enum VectorFillRule {
+  NonZero
+  EvenOdd
+}
+
+pub(all) enum VectorFlatOp {
+  FlatShape(Int64, VectorResolvedStyle, VectorTransform)
+  FlatText(VectorText, UInt32, VectorTransform)
+  FlatPushClip(Int64, VectorTransform)
+  FlatPopClip
+}
+
+pub(all) struct VectorFlatScene {
+  geometries : Array[VectorGeometry]
+  ops : Array[VectorFlatOp]
+}
+
+pub(all) struct VectorGeometry {
+  key : Int64
+  path : VectorPath
+  fill_rule : VectorFillRule
+}
+
+pub(all) enum VectorItem {
+  Shape(VectorPath, VectorStyle, VectorTransform)
+  Group(Array[VectorItem], VectorTransform, VectorClip?)
+  Text(VectorText, VectorBrush, VectorTransform)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VectorLineCap {
+  ButtCap
+  RoundCap
+  SquareCap
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VectorLineJoin {
+  MiterJoin
+  RoundJoin
+  BevelJoin
+}
+
+pub(all) struct VectorPath {
+  commands : Array[VectorCommand]
+}
+pub fn VectorPath::arc_to(Self, Double, Double, Double, Bool, Bool, Double, Double) -> Unit
+pub fn VectorPath::close(Self) -> Unit
+pub fn VectorPath::cubic_to(Self, Double, Double, Double, Double, Double, Double) -> Unit
+pub fn VectorPath::from_commands(Array[VectorCommand]) -> Self
+pub fn VectorPath::geometry_bounds(Self) -> VectorBounds
+pub fn VectorPath::is_empty(Self) -> Bool
+pub fn VectorPath::line_to(Self, Double, Double) -> Unit
+pub fn VectorPath::move_to(Self, Double, Double) -> Unit
+pub fn VectorPath::new() -> Self
+pub fn VectorPath::quad_to(Self, Double, Double, Double, Double) -> Unit
+pub fn VectorPath::validate(Self) -> Array[VectorDiagnostic]
+
+pub(all) struct VectorPoint {
+  x : Double
+  y : Double
+}
+
+pub(all) struct VectorResolvedStyle {
+  fill : UInt32?
+  stroke : UInt32?
+  stroke_style : VectorStroke
+}
+
+pub(all) struct VectorScene {
+  view_box : VectorViewport
+  items : Array[VectorItem]
+  background : VectorBrush?
+}
+pub fn VectorScene::add(Self, VectorItem) -> Unit
+pub fn VectorScene::add_shape(Self, VectorPath, VectorStyle, VectorTransform) -> Unit
+pub fn VectorScene::add_text(Self, VectorText, VectorBrush, VectorTransform) -> Unit
+pub fn VectorScene::bounds(Self) -> VectorBounds
+pub fn VectorScene::flatten(Self, VectorThemeColors) -> VectorFlatScene
+pub fn VectorScene::geometry_bounds(Self) -> VectorBounds
+pub fn VectorScene::hit_test(Self, Double, Double) -> Bool
+pub fn VectorScene::ink_bounds(Self) -> VectorBounds
+pub fn VectorScene::logical_bounds(Self) -> VectorBounds
+pub fn VectorScene::new(VectorViewport) -> Self
+pub fn VectorScene::to_svg(Self, VectorSvgOptions) -> String
+pub fn VectorScene::validate(Self) -> Array[VectorDiagnostic]
+pub fn VectorScene::validate_ok(Self) -> Bool
+
+pub(all) struct VectorStroke {
+  width : Double
+  cap : VectorLineCap
+  join : VectorLineJoin
+  miter_limit : Double
+  dash : Array[Double]
+  dash_offset : Double
+}
+pub fn VectorStroke::default() -> Self
+pub fn VectorStroke::width(Double) -> Self
+
+pub(all) struct VectorStyle {
+  fill : VectorBrush?
+  stroke : VectorBrush?
+  stroke_style : VectorStroke
+  opacity : Double
+  fill_rule : VectorFillRule
+}
+pub fn VectorStyle::default() -> Self
+pub fn VectorStyle::fill_only(VectorBrush) -> Self
+pub fn VectorStyle::stroke_expansion(Self) -> Double
+pub fn VectorStyle::stroke_only(VectorBrush, Double) -> Self
+pub fn VectorStyle::validate(Self) -> Array[VectorDiagnostic]
+
+pub(all) struct VectorSvgOptions {
+  include_background : Bool
+  theme : VectorThemeColors
+  precision : Int32
+  title : String
+}
+pub fn VectorSvgOptions::default() -> Self
+
+pub(all) struct VectorText {
+  text : String
+  x : Double
+  y : Double
+  font_size : Double
+  font_family : String
+  bold : Bool
+  italic : Bool
+  anchor : VectorTextAnchor
+  letter_spacing : Double
+}
+pub fn VectorText::new(String, Double, Double, Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VectorTextAnchor {
+  AnchorStart
+  AnchorMiddle
+  AnchorEnd
+}
+
+pub(all) struct VectorThemeColors {
+  foreground : UInt32
+  secondary : UInt32
+  background : UInt32
+  current_color : UInt32?
+}
+pub fn VectorThemeColors::dark() -> Self
+pub fn VectorThemeColors::light() -> Self
+pub fn VectorThemeColors::with_current(Self, UInt32) -> Self
+
+pub(all) struct VectorTransform {
+  a : Double
+  b : Double
+  c : Double
+  d : Double
+  e : Double
+  f : Double
+}
+pub fn VectorTransform::apply_point(Self, Double, Double) -> VectorPoint
+pub fn VectorTransform::determinant(Self) -> Double
+pub fn VectorTransform::identity() -> Self
+pub fn VectorTransform::inverse_apply_point(Self, Double, Double) -> VectorPoint?
+pub fn VectorTransform::invert(Self) -> Self?
+pub fn VectorTransform::is_finite(Self) -> Bool
+pub fn VectorTransform::is_singular(Self) -> Bool
+pub fn VectorTransform::mul(Self, Self) -> Self
+pub fn VectorTransform::rotate_deg(Double) -> Self
+pub fn VectorTransform::scale(Double, Double) -> Self
+pub fn VectorTransform::skew_x_deg(Double) -> Self
+pub fn VectorTransform::skew_y_deg(Double) -> Self
+pub fn VectorTransform::transform_bounds(Self, VectorBounds) -> VectorBounds
+pub fn VectorTransform::translate(Double, Double) -> Self
+
+pub(all) struct VectorViewport {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+pub fn VectorViewport::bounds(Self) -> VectorBounds
+pub fn VectorViewport::new(Double, Double, Double, Double) -> Self
+
+// Type aliases
+
+// Traits
