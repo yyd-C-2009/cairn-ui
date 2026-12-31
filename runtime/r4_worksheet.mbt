@@ -419,6 +419,12 @@ pub fn R4Worksheet::is_dirty(self : R4Worksheet) -> Bool {
 }
 
 ///|
+/// Test hook: marks the worksheet dirty without changing any content/version.
+pub fn R4Worksheet::force_dirty(self : R4Worksheet) -> Unit {
+  self.dirty = true
+}
+
+///|
 pub fn R4Worksheet::clear_dirty(self : R4Worksheet) -> Unit {
   self.dirty = false
 }
@@ -766,6 +772,7 @@ pub fn R4Worksheet::focus_first_editor(self : R4Worksheet) -> Unit {
 ///|
 pub fn R4Worksheet::toggle_theme(self : R4Worksheet) -> Unit {
   self.dark = !self.dark
+  self.chart.invalidate_canvas()
   self.content_updates = self.content_updates + 1
   self.dirty = true
 }
@@ -1620,6 +1627,11 @@ pub struct R4WorksheetRuntime {
   priv mut frame_input_source : String
   priv mut pending_input_us : Int64
   priv mut pending_state_us : Int64
+  priv mut gpu_canvas : R4GpuCanvasWiring?
+  priv mut gpu_comp : R4GpuCompositionWiring?
+  priv mut gpu_device_ptr : UInt64
+  priv mut gpu_wiring_error : String
+  priv mut canvas_rebuilds : Int32
 }
 
 ///|
@@ -1768,7 +1780,7 @@ pub fn R4WorksheetRuntime::create(
       Some(bridge)
     }
   }
-  Ok({
+  let rt : R4WorksheetRuntime = {
     win,
     graphics,
     ws,
@@ -1799,7 +1811,14 @@ pub fn R4WorksheetRuntime::create(
     frame_input_source: "none",
     pending_input_us: 0L,
     pending_state_us: 0L,
-  })
+    gpu_canvas: None,
+    gpu_comp: None,
+    gpu_device_ptr: 0UL,
+    gpu_wiring_error: "",
+    canvas_rebuilds: 0,
+  }
+  rt.attach_gpu_wiring(graphics.borrowed_id3d11_device_ptr())
+  Ok(rt)
 }
 
 ///|
@@ -1844,11 +1863,18 @@ fn R4WorksheetRuntime::sync_window(self : R4WorksheetRuntime) -> Result[Unit, St
       Ok(_) => ()
     }
     self.last_dpi = self.win.dpi()
+    self.ws.invalidate_chart_gpu()
   } else if self.win.dpi() != self.last_dpi {
     self.last_dpi = self.win.dpi()
     match self.ws.set_viewport(self.win.width_dip(), self.win.height_dip(), self.last_dpi) {
       Err(e) => return Err(e)
       Ok(_) => ()
+    }
+    self.ws.invalidate_chart_gpu()
+    // DPI change invalidates GPU canvas resources (generation bump + cache).
+    match self.gpu_canvas {
+      Some(c) => ignore(c.rebuild())
+      None => ()
     }
   }
   Ok(())
@@ -2364,10 +2390,13 @@ pub fn R4WorksheetRuntime::render_frame(
   ignore(self.tracer.record_phase("draw", 0L, draw_us))
   // GPU markers wrap the actual D2D render + blit commands on the shared
   // immediate context; no flush/synchronization is forced here.
-  match self.tracer.begin_gpu_range(seq, "render_d2d_blit") {
+  match self.tracer.begin_gpu_range(seq, "render_gpu_canvas_compose_d2d_blit") {
     Ok(_) => ()
     Err(_) => ()
   }
+  // Real GPU work on the shared render device: chart canvas upload/draw and
+  // incremental worksheet composition run inside the same GPU range.
+  self.sync_gpu_wiring(scale)
   let render_stats = match
     self.graphics.render_to_backbuffer_detailed(frame, layout_us) {
     Err(err) => {
@@ -2515,6 +2544,7 @@ pub fn R4WorksheetRuntime::close(self : R4WorksheetRuntime) -> Unit {
     None => ()
   }
   self.uia_bridge = None
+  self.release_gpu_wiring()
   self.tracer.close()
   self.ws.dispose()
   self.graphics.close()
@@ -2566,8 +2596,7 @@ pub fn R4WorksheetRuntime::info_dirty(self : R4WorksheetRuntime) -> Bool {
 
 ///|
 pub fn R4WorksheetRuntime::mark_dirty(self : R4WorksheetRuntime) -> Unit {
-  self.ws.toggle_theme()
-  self.ws.toggle_theme()
+  self.ws.force_dirty()
 }
 
 ///|
@@ -3058,5 +3087,773 @@ pub fn R4WorksheetRuntime::resize_client_px(
       self.ws.dirty = true
       Ok(())
     }
+  }
+}
+// ---------------------------------------------------------------------------
+// R4.1-D04/D05: real GPU canvas (attached render device) and GPU incremental
+// composition wired into the worksheet runtime. All uploads/draws/copies run
+// on the application's render ID3D11Device/immediate context, inside the
+// attached GPU timestamp range of the frame. Software pixel-parity planning in
+// R4VirtualView remains separate and unchanged.
+// ---------------------------------------------------------------------------
+
+///|
+pub fn R4Worksheet::chart_viewport_dip(self : R4Worksheet) -> @charts.ChartViewport {
+  self.chart.viewport()
+}
+
+///|
+pub fn R4Worksheet::chart_canvas_commands(self : R4Worksheet) -> Array[@canvas.CanvasCommand] {
+  self.chart.canvas_commands()
+}
+
+///|
+pub fn R4Worksheet::chart_canvas_generation(self : R4Worksheet) -> Int32 {
+  self.chart.last_stats().resource_generation
+}
+
+///|
+pub fn R4Worksheet::chart_canvas_data_version(self : R4Worksheet) -> Int64 {
+  self.chart.last_stats().data_version
+}
+
+///|
+pub fn R4Worksheet::chart_planner_cache_hits(self : R4Worksheet) -> Int32 {
+  self.chart.last_stats().cache_hits
+}
+
+///|
+pub fn R4Worksheet::invalidate_chart_gpu(self : R4Worksheet) -> Unit {
+  self.chart.invalidate_canvas()
+  self.dirty = true
+}
+
+///|
+pub fn R4Worksheet::gpu_composition_size(
+  self : R4Worksheet,
+  scale : Double,
+  cap : Int32,
+) -> (Int32, Int32) {
+  let vw = ((self.width * scale).ceil().to_int()).max(1).min(cap)
+  let vh = ((self.height * scale).ceil().to_int()).max(1).min(cap)
+  (vw, vh)
+}
+
+///|
+pub fn R4Worksheet::gpu_composition_key(self : R4Worksheet, scale : Double) -> String {
+  "d=\{self.dark} z=\{self.zoom_level} w=\{self.width} h=\{self.height} dpi=\{self.dpi} s=\{scale}"
+}
+
+///|
+fn r4_comp_block_color(kind : R4BlockKind, dark : Bool) -> UInt32 {
+  match kind {
+    TextBlock => if dark { 0xFF1B2430U } else { 0xFFF3F5F8U }
+    FormulaBlock => if dark { 0xFF22303CU } else { 0xFFFFFFFFU }
+    ChartBlock => if dark { 0xFF17212BU } else { 0xFFFAFBFDU }
+    EditorBlock => if dark { 0xFF1E2A36U } else { 0xFFFFFFFFU }
+  }
+}
+
+///|
+/// Builds the real GPU compositor layer list from the worksheet's visible
+/// virtual blocks (world coordinates in pixels). Layer ids are block indices.
+pub fn R4Worksheet::gpu_composition_layers(
+  self : R4Worksheet,
+  scale : Double,
+  w : Int32,
+  h : Int32,
+  generation : Int32,
+) -> (Array[@compositor.Layer], Double, Double) {
+  let offset = self.view.scroll_offset()
+  let sy = offset * scale
+  let layers : Array[@compositor.Layer] = []
+  let mut top = 0.0
+  for i in 0..<self.blocks.length() {
+    let bh = self.heights[i] * scale
+    let y = top
+    let bottom = top + bh
+    if bottom > sy - bh && y < sy + h.to_double() + bh {
+      layers.push({
+        id: i,
+        x: 0.0,
+        y,
+        w: w.to_double(),
+        h: bh,
+        color: r4_comp_block_color(self.blocks[i], self.dark),
+        alpha: 1.0,
+        scale: 1.0,
+        generation,
+        children: [],
+      })
+    }
+    top = bottom
+  }
+  (layers, 0.0, sy)
+}
+
+///|
+pub(all) struct R4GpuCanvasMetrics {
+  uploads : Int32
+  cache_hits : Int32
+  draw_calls : Int32
+  rejected_stale : Int32
+  frames : Int32
+  vertices : Int32
+  resource_generation : Int32
+  rebuilds : Int32
+  attached : Bool
+  error : String
+}
+
+///|
+pub(all) struct R4GpuCompositionMetrics {
+  full_redraws : Int32
+  incremental_redraws : Int32
+  invalidations : Int32
+  texture_allocations : Int32
+  peak_live_textures : Int32
+  upload_calls : Int32
+  upload_pixels : Int64
+  copy_calls : Int32
+  copy_pixels : Int64
+  update_calls : Int32
+  update_pixels : Int64
+  parity_checks : Int32
+  parity_identical : Bool
+  parity_mismatches : Int32
+  width : Int32
+  height : Int32
+  layers : Int32
+  attached : Bool
+  last_reason : String
+  error : String
+}
+
+///|
+priv struct R4GpuCanvasWiring {
+  priv host : @canvas.CanvasGpuHost
+  priv mut frames : Int32
+  priv mut vertices : Int32
+  priv mut last_error : String
+  priv attached : Bool
+  priv device_ptr : UInt64
+}
+
+///|
+fn R4GpuCanvasWiring::attach(
+  device_ptr : UInt64,
+  width : Int32,
+  height : Int32,
+) -> Result[R4GpuCanvasWiring, String] {
+  match
+    @canvas.CanvasGpuHost::create_attached(
+      device_ptr, width, height, @canvas.CanvasGpuFormat::Bgra8,
+    ) {
+    Err(e) => Err(e)
+    Ok(host) =>
+      Ok({
+        host,
+        frames: 0,
+        vertices: 0,
+        last_error: "",
+        attached: host.is_attached(),
+        device_ptr,
+      })
+  }
+}
+
+///|
+fn R4GpuCanvasWiring::sync(
+  self : R4GpuCanvasWiring,
+  commands : Array[@canvas.CanvasCommand],
+  data_version : Int64,
+) -> Unit {
+  self.frames = self.frames + 1
+  // The host's resource generation tracks device rebuilds on the shared device.
+  match self.host.upload(commands, self.host.generation(), data_version) {
+    Err(e) => self.last_error = "upload: " + e
+    Ok(up) =>
+      match self.host.draw(up.handle, 0xFF101418U) {
+        Err(e) => self.last_error = "draw: " + e
+        Ok(dr) => self.vertices = dr.vertices
+      }
+  }
+}
+
+///|
+fn R4GpuCanvasWiring::metrics(self : R4GpuCanvasWiring) -> R4GpuCanvasMetrics {
+  let st = self.host.stats()
+  {
+    uploads: st.uploads,
+    cache_hits: st.cache_hits,
+    draw_calls: st.draw_calls,
+    rejected_stale: st.rejected_stale,
+    frames: self.frames,
+    vertices: self.vertices,
+    resource_generation: st.resource_generation,
+    rebuilds: st.rebuilds,
+    attached: self.attached,
+    error: self.last_error,
+  }
+}
+
+///|
+fn R4GpuCanvasWiring::rebuild(self : R4GpuCanvasWiring) -> Result[Int32, String] {
+  match self.host.simulate_device_rebuild() {
+    Ok(g) => Ok(g)
+    Err(e) => {
+      self.last_error = "rebuild: " + e
+      Err(e)
+    }
+  }
+}
+
+///|
+fn R4GpuCanvasWiring::close(self : R4GpuCanvasWiring) -> Unit {
+  self.host.close()
+}
+
+///|
+priv struct R4GpuCompositionWiring {
+  priv device : @compositor.GpuDevice
+  priv mut pool : @compositor.MockTexturePool
+  priv mut tex_a : @compositor.GpuTexture?
+  priv mut tex_b : @compositor.GpuTexture?
+  priv mut latest_a : Bool
+  priv mut w : Int32
+  priv mut h : Int32
+  priv mut prev_valid : Bool
+  priv mut prev_sx : Double
+  priv mut prev_sy : Double
+  priv mut generation : Int32
+  priv mut invalidation_key : String
+  priv mut pending_reason : String
+  priv mut full_redraws : Int32
+  priv mut incremental_redraws : Int32
+  priv mut invalidations : Int32
+  priv mut texture_allocations : Int32
+  priv mut peak_live_textures : Int32
+  priv mut upload_calls : Int32
+  priv mut upload_pixels : Int64
+  priv mut copy_calls : Int32
+  priv mut copy_pixels : Int64
+  priv mut update_calls : Int32
+  priv mut update_pixels : Int64
+  priv mut parity_checks : Int32
+  priv mut parity_identical : Bool
+  priv mut parity_mismatches : Int32
+  priv mut last_reason : String
+  priv mut last_error : String
+  priv mut last_layers : Int32
+  priv mut last_layer_data : Array[@compositor.Layer]
+  priv mut last_sx : Double
+  priv mut last_sy : Double
+  priv attached : Bool
+  priv mut closed : Bool
+}
+
+///|
+fn R4GpuCompositionWiring::attach(
+  device_ptr : UInt64,
+) -> Result[R4GpuCompositionWiring, String] {
+  match @compositor.GpuDevice::create_attached(device_ptr) {
+    Err(e) => Err("gpu compositor device: " + e.to_string())
+    Ok(device) =>
+      match @compositor.MockTexturePool::new(128, 1) {
+        Err(e) => {
+          ignore(device.release())
+          Err("gpu compositor pool: " + e)
+        }
+        Ok(pool) =>
+          Ok({
+            device,
+            pool,
+            tex_a: None,
+            tex_b: None,
+            latest_a: true,
+            w: 0,
+            h: 0,
+            prev_valid: false,
+            prev_sx: 0.0,
+            prev_sy: 0.0,
+            generation: 1,
+            invalidation_key: "",
+            pending_reason: "",
+            full_redraws: 0,
+            incremental_redraws: 0,
+            invalidations: 0,
+            texture_allocations: 0,
+            peak_live_textures: 0,
+            upload_calls: 0,
+            upload_pixels: 0L,
+            copy_calls: 0,
+            copy_pixels: 0L,
+            update_calls: 0,
+            update_pixels: 0L,
+            parity_checks: 0,
+            parity_identical: true,
+            parity_mismatches: 0,
+            last_reason: "",
+            last_error: "",
+            last_layers: 0,
+            last_layer_data: [],
+            last_sx: 0.0,
+            last_sy: 0.0,
+            attached: device.is_attached(),
+            closed: false,
+          })
+      }
+  }
+}
+
+///|
+fn R4GpuCompositionWiring::invalidate_internal(
+  self : R4GpuCompositionWiring,
+  reason : String,
+) -> Unit {
+  self.generation = self.generation + 1
+  self.prev_valid = false
+  self.pending_reason = reason
+  self.invalidations = self.invalidations + 1
+  match @compositor.MockTexturePool::new(128, self.generation) {
+    Ok(p) => self.pool = p
+    Err(_) => ()
+  }
+}
+
+///|
+fn R4GpuCompositionWiring::release_textures(
+  self : R4GpuCompositionWiring,
+) -> Unit {
+  match self.tex_a {
+    Some(t) => {
+      ignore(self.device.release_texture(t))
+      self.tex_a = None
+    }
+    None => ()
+  }
+  match self.tex_b {
+    Some(t) => {
+      ignore(self.device.release_texture(t))
+      self.tex_b = None
+    }
+    None => ()
+  }
+}
+
+///|
+fn R4GpuCompositionWiring::ensure_textures(
+  self : R4GpuCompositionWiring,
+  w : Int32,
+  h : Int32,
+) -> Result[Unit, String] {
+  if self.w == w && self.h == h && self.tex_a is Some(_) && self.tex_b is Some(_) {
+    return Ok(())
+  }
+  self.release_textures()
+  let a = match self.device.create_texture(w, h) {
+    Ok(t) => t
+    Err(e) => {
+      self.last_error = "create_texture(a): " + e.to_string()
+      return Err(self.last_error)
+    }
+  }
+  let b = match self.device.create_texture(w, h) {
+    Ok(t) => t
+    Err(e) => {
+      ignore(self.device.release_texture(a))
+      self.last_error = "create_texture(b): " + e.to_string()
+      return Err(self.last_error)
+    }
+  }
+  self.tex_a = Some(a)
+  self.tex_b = Some(b)
+  self.w = w
+  self.h = h
+  self.latest_a = true
+  self.texture_allocations = self.texture_allocations + 2
+  let live = self.device.stats().live_textures
+  if live > self.peak_live_textures {
+    self.peak_live_textures = live
+  }
+  Ok(())
+}
+
+///|
+fn R4GpuCompositionWiring::sync(
+  self : R4GpuCompositionWiring,
+  ws : R4Worksheet,
+  scale : Double,
+  key : String,
+) -> Unit {
+  if self.closed {
+    return
+  }
+  let (vw, vh) = ws.gpu_composition_size(scale, 256)
+  if vw != self.w || vh != self.h || self.tex_a is None || self.tex_b is None {
+    match self.ensure_textures(vw, vh) {
+      Err(_) => return
+      Ok(_) => ()
+    }
+    self.invalidate_internal("size_changed")
+  }
+  if key != self.invalidation_key {
+    self.invalidation_key = key
+    self.invalidate_internal("theme_zoom_dpi")
+  }
+  let (layers, sx, sy) = ws.gpu_composition_layers(scale, vw, vh, self.generation)
+  self.last_layers = layers.length()
+  self.last_layer_data = layers
+  self.last_sx = sx
+  self.last_sy = sy
+  for layer in layers {
+    ignore(self.pool.ensure(layer.id, layer.generation))
+  }
+  let bg = 0xFF101418U
+  let (prev_tex, next_tex) = if self.latest_a {
+    match (self.tex_a, self.tex_b) {
+      (Some(a), Some(b)) => (a, b)
+      _ => return
+    }
+  } else {
+    match (self.tex_a, self.tex_b) {
+      (Some(a), Some(b)) => (b, a)
+      _ => return
+    }
+  }
+  let before = self.device.stats()
+  if !self.prev_valid {
+    match
+      @compositor.gpu_render_full(
+        self.device, next_tex, layers, vw, vh, sx, sy, bg,
+      ) {
+      Err(e) => {
+        self.last_error = "compose full: " + e.to_string()
+        return
+      }
+      Ok(_) => {
+        let after = self.device.stats()
+        self.upload_calls = self.upload_calls + (after.upload_calls - before.upload_calls)
+        self.upload_pixels = self.upload_pixels + (after.upload_pixels - before.upload_pixels)
+        self.full_redraws = self.full_redraws + 1
+        self.last_reason = if self.pending_reason == "" {
+          "initial"
+        } else {
+          self.pending_reason
+        }
+        self.pending_reason = ""
+      }
+    }
+  } else {
+    let plan = @compositor.plan_frame_scroll(
+      layers,
+      self.prev_sx,
+      self.prev_sy,
+      sx,
+      sy,
+      vw.to_double(),
+      vh.to_double(),
+      self.pool,
+      self.generation,
+    )
+    match
+      @compositor.gpu_render_incremental(
+        self.device,
+        prev_tex,
+        next_tex,
+        layers,
+        plan,
+        vw,
+        vh,
+        self.prev_sx,
+        self.prev_sy,
+        sx,
+        sy,
+        bg,
+      ) {
+      Err(e) => {
+        self.last_error = "compose incremental: " + e.to_string()
+        self.prev_valid = false
+        self.pending_reason = "incremental_error"
+        return
+      }
+      Ok(rep) => {
+        self.upload_calls = self.upload_calls + rep.upload_calls
+        self.upload_pixels = self.upload_pixels + rep.upload_pixels
+        self.copy_calls = self.copy_calls + rep.copy_calls
+        self.copy_pixels = self.copy_pixels + rep.copy_pixels
+        self.update_calls = self.update_calls + rep.update_calls
+        self.update_pixels = self.update_pixels + rep.update_pixels
+        if rep.full_redraw {
+          self.full_redraws = self.full_redraws + 1
+        } else {
+          self.incremental_redraws = self.incremental_redraws + 1
+        }
+        self.last_reason = rep.reason
+      }
+    }
+  }
+  self.latest_a = !self.latest_a
+  self.prev_valid = true
+  self.prev_sx = sx
+  self.prev_sy = sy
+  let live = self.device.stats().live_textures
+  if live > self.peak_live_textures {
+    self.peak_live_textures = live
+  }
+}
+
+///|
+fn R4GpuCompositionWiring::verify_parity(
+  self : R4GpuCompositionWiring,
+) -> Result[Bool, String] {
+  if self.closed {
+    return Err("gpu composition closed")
+  }
+  if !self.prev_valid || self.w <= 0 || self.h <= 0 {
+    return Err("no composed frame available for parity check")
+  }
+  let cur = if self.latest_a { self.tex_a } else { self.tex_b }
+  let cur_tex = match cur {
+    None => return Err("current composition texture missing")
+    Some(t) => t
+  }
+  let ref_tex = match self.device.create_texture(self.w, self.h) {
+    Err(e) => return Err("parity reference texture: " + e.to_string())
+    Ok(t) => t
+  }
+  let res = match
+    @compositor.gpu_render_full(
+      self.device,
+      ref_tex,
+      self.last_layer_data,
+      self.w,
+      self.h,
+      self.last_sx,
+      self.last_sy,
+      0xFF101418U,
+    ) {
+    Err(e) => Err("parity full render: " + e.to_string())
+    Ok(_) =>
+      match self.device.readback(cur_tex) {
+        Err(e) => Err("parity readback incremental: " + e.to_string())
+        Ok(inc) =>
+          match self.device.readback(ref_tex) {
+            Err(e) => Err("parity readback full: " + e.to_string())
+            Ok(full) => {
+              let diff = @compositor.compare_pixels(full, inc, self.w)
+              self.parity_checks = self.parity_checks + 1
+              self.parity_identical = !diff.different
+              self.parity_mismatches = self.parity_mismatches + diff.mismatch_count
+              Ok(!diff.different)
+            }
+          }
+      }
+  }
+  ignore(self.device.release_texture(ref_tex))
+  res
+}
+
+///|
+fn R4GpuCompositionWiring::metrics(
+  self : R4GpuCompositionWiring,
+) -> R4GpuCompositionMetrics {
+  {
+    full_redraws: self.full_redraws,
+    incremental_redraws: self.incremental_redraws,
+    invalidations: self.invalidations,
+    texture_allocations: self.texture_allocations,
+    peak_live_textures: self.peak_live_textures,
+    upload_calls: self.upload_calls,
+    upload_pixels: self.upload_pixels,
+    copy_calls: self.copy_calls,
+    copy_pixels: self.copy_pixels,
+    update_calls: self.update_calls,
+    update_pixels: self.update_pixels,
+    parity_checks: self.parity_checks,
+    parity_identical: self.parity_identical,
+    parity_mismatches: self.parity_mismatches,
+    width: self.w,
+    height: self.h,
+    layers: self.last_layers,
+    attached: self.attached,
+    last_reason: self.last_reason,
+    error: self.last_error,
+  }
+}
+
+///|
+fn R4GpuCompositionWiring::close(self : R4GpuCompositionWiring) -> Unit {
+  if self.closed {
+    return
+  }
+  self.release_textures()
+  ignore(self.device.release())
+  self.closed = true
+}
+
+///|
+fn R4WorksheetRuntime::attach_gpu_wiring(
+  self : R4WorksheetRuntime,
+  device_ptr : UInt64,
+) -> Unit {
+  self.gpu_device_ptr = device_ptr
+  self.gpu_wiring_error = ""
+  let vp = self.ws.chart_viewport_dip()
+  let cw = vp.w.ceil().to_int().max(1)
+  let ch = vp.h.ceil().to_int().max(1)
+  self.gpu_canvas = match R4GpuCanvasWiring::attach(device_ptr, cw, ch) {
+    Ok(c) => Some(c)
+    Err(e) => {
+      self.gpu_wiring_error = "canvas: " + e
+      None
+    }
+  }
+  self.gpu_comp = match R4GpuCompositionWiring::attach(device_ptr) {
+    Ok(c) => Some(c)
+    Err(e) => {
+      self.gpu_wiring_error = self.gpu_wiring_error + " comp: " + e
+      None
+    }
+  }
+}
+
+///|
+fn R4WorksheetRuntime::release_gpu_wiring(self : R4WorksheetRuntime) -> Unit {
+  match self.gpu_canvas {
+    Some(c) => {
+      c.close()
+      self.gpu_canvas = None
+    }
+    None => ()
+  }
+  match self.gpu_comp {
+    Some(c) => {
+      c.close()
+      self.gpu_comp = None
+    }
+    None => ()
+  }
+  self.gpu_device_ptr = 0UL
+}
+
+///|
+/// Runs the real GPU canvas upload/draw and GPU incremental composition on the
+/// shared render device. Called inside the frame's GPU timestamp range.
+fn R4WorksheetRuntime::sync_gpu_wiring(
+  self : R4WorksheetRuntime,
+  scale : Double,
+) -> Unit {
+  let device_ptr = self.graphics.borrowed_id3d11_device_ptr()
+  if device_ptr != 0UL && device_ptr != self.gpu_device_ptr {
+    // Render device was created/rebuilt: re-attach both GPU hosts to it.
+    self.release_gpu_wiring()
+    self.attach_gpu_wiring(device_ptr)
+  }
+  match self.gpu_canvas {
+    Some(c) => {
+      let vp = self.ws.chart_viewport_dip()
+      let want_w = vp.w.ceil().to_int().max(1)
+      let want_h = vp.h.ceil().to_int().max(1)
+      if want_w != c.host.width() || want_h != c.host.height() {
+        c.close()
+        self.gpu_canvas = match
+          R4GpuCanvasWiring::attach(device_ptr, want_w, want_h) {
+          Ok(n) => {
+            self.canvas_rebuilds = self.canvas_rebuilds + 1
+            Some(n)
+          }
+          Err(e) => {
+            self.gpu_wiring_error = "canvas reattach: " + e
+            None
+          }
+        }
+      }
+      match self.gpu_canvas {
+        Some(c2) =>
+          c2.sync(
+            self.ws.chart_canvas_commands(),
+            self.ws.chart_canvas_data_version(),
+          )
+        None => ()
+      }
+    }
+    None => ()
+  }
+  let key = self.ws.gpu_composition_key(scale)
+  match self.gpu_comp {
+    Some(comp) => comp.sync(self.ws, scale, key)
+    None => ()
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::gpu_canvas_metrics(
+  self : R4WorksheetRuntime,
+) -> R4GpuCanvasMetrics? {
+  match self.gpu_canvas {
+    Some(c) => Some(c.metrics())
+    None => None
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::gpu_composition_metrics(
+  self : R4WorksheetRuntime,
+) -> R4GpuCompositionMetrics? {
+  match self.gpu_comp {
+    Some(c) => Some(c.metrics())
+    None => None
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::gpu_wiring_error(self : R4WorksheetRuntime) -> String {
+  self.gpu_wiring_error
+}
+
+///|
+pub fn R4WorksheetRuntime::gpu_wiring_debug(self : R4WorksheetRuntime) -> String {
+  "chart gen=\{self.ws.chart_canvas_generation()} ver=\{self.ws.chart_canvas_data_version()} cmds=\{self.ws.chart_canvas_commands().length()} hits=\{self.ws.chart_planner_cache_hits()} dpi=\{self.last_dpi}/\{self.win.dpi()} gfx=\{self.graphics.width_px()}x\{self.graphics.height_px()} win=\{self.win.width_px()}x\{self.win.height_px()} wire_err=\{self.gpu_wiring_error}"
+}
+
+///|
+pub fn R4WorksheetRuntime::gpu_canvas_readback(
+  self : R4WorksheetRuntime,
+) -> Result[@canvas.CanvasReadback, String] {
+  match self.gpu_canvas {
+    None => Err("gpu canvas host unavailable: " + self.gpu_wiring_error)
+    Some(c) => c.host.readback()
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::verify_gpu_composition_parity(
+  self : R4WorksheetRuntime,
+) -> Result[Bool, String] {
+  match self.gpu_comp {
+    None => Err("gpu composition unavailable: " + self.gpu_wiring_error)
+    Some(c) => c.verify_parity()
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::test_invalidate_gpu_composition(
+  self : R4WorksheetRuntime,
+  reason : String,
+) -> Unit {
+  match self.gpu_comp {
+    Some(c) => c.invalidate_internal(reason)
+    None => ()
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::test_rebuild_gpu_canvas(
+  self : R4WorksheetRuntime,
+) -> Result[Int32, String] {
+  match self.gpu_canvas {
+    Some(c) => c.rebuild()
+    None => Err("gpu canvas host unavailable: " + self.gpu_wiring_error)
   }
 }

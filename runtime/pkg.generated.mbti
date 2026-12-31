@@ -8,6 +8,7 @@ import {
   "yyd-C-2009/cairn-ui/modules/animation",
   "yyd-C-2009/cairn-ui/modules/canvas",
   "yyd-C-2009/cairn-ui/modules/charts",
+  "yyd-C-2009/cairn-ui/modules/compositor",
   "yyd-C-2009/cairn-ui/modules/containers",
   "yyd-C-2009/cairn-ui/modules/controls",
   "yyd-C-2009/cairn-ui/modules/directwrite",
@@ -364,6 +365,7 @@ pub(all) struct R4FrameRecord {
   display_missing : String
   gpu_status : String
   gpu_device_generation : Int32
+  gpu_attached : Bool
   etw_enabled : Bool
 }
 
@@ -375,6 +377,7 @@ pub fn R4FrameTracer::begin_frame(Self, Int64, Int64, Int64, Int64) -> Result[Un
 pub fn R4FrameTracer::begin_frame_ex(Self, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
 pub fn R4FrameTracer::begin_gpu_range(Self, Int64, String) -> Result[Unit, String]
 pub fn R4FrameTracer::close(Self) -> Unit
+pub fn R4FrameTracer::device_generation(Self) -> Int32
 pub fn R4FrameTracer::display_counters(Self) -> (Int64, Int64, Int64, Int64)
 pub fn R4FrameTracer::enable_gpu_ring(Self, Bool) -> Result[Unit, String]
 pub fn R4FrameTracer::enable_gpu_ring_attached(Self, UInt64) -> Result[Unit, String]
@@ -401,6 +404,42 @@ pub fn R4FrameTracer::record_phase(Self, String, Int64, Int64) -> Result[Unit, S
 pub fn R4FrameTracer::records(Self) -> Array[R4FrameRecord]
 pub fn R4FrameTracer::reset_records(Self) -> Unit
 pub fn R4FrameTracer::trace_counters(Self) -> @tracing.TraceCounters
+
+pub(all) struct R4GpuCanvasMetrics {
+  uploads : Int32
+  cache_hits : Int32
+  draw_calls : Int32
+  rejected_stale : Int32
+  frames : Int32
+  vertices : Int32
+  resource_generation : Int32
+  rebuilds : Int32
+  attached : Bool
+  error : String
+}
+
+pub(all) struct R4GpuCompositionMetrics {
+  full_redraws : Int32
+  incremental_redraws : Int32
+  invalidations : Int32
+  texture_allocations : Int32
+  peak_live_textures : Int32
+  upload_calls : Int32
+  upload_pixels : Int64
+  copy_calls : Int32
+  copy_pixels : Int64
+  update_calls : Int32
+  update_pixels : Int64
+  parity_checks : Int32
+  parity_identical : Bool
+  parity_mismatches : Int32
+  width : Int32
+  height : Int32
+  layers : Int32
+  attached : Bool
+  last_reason : String
+  error : String
+}
 
 pub(all) struct R4LayoutReport {
   recomputed_nodes : Int32
@@ -582,6 +621,11 @@ pub struct R4Worksheet {
 }
 pub fn R4Worksheet::apply_ime_event(Self, @ime.ImeWindowEvent, Int64) -> Unit
 pub fn R4Worksheet::build_snapshot(Self, Int64, Double, &@contracts.Measure, Int64) -> Result[@contracts.FrameSnapshot, String]
+pub fn R4Worksheet::chart_canvas_commands(Self) -> Array[@canvas.CanvasCommand]
+pub fn R4Worksheet::chart_canvas_data_version(Self) -> Int64
+pub fn R4Worksheet::chart_canvas_generation(Self) -> Int32
+pub fn R4Worksheet::chart_planner_cache_hits(Self) -> Int32
+pub fn R4Worksheet::chart_viewport_dip(Self) -> @charts.ChartViewport
 pub fn R4Worksheet::clear_dirty(Self) -> Unit
 pub fn R4Worksheet::command_count(Self) -> Int32
 pub fn R4Worksheet::content_updates(Self) -> Int32
@@ -594,9 +638,14 @@ pub fn R4Worksheet::focused_editor_index(Self) -> Int32?
 pub fn R4Worksheet::focused_editor_preedit(Self) -> String
 pub fn R4Worksheet::focused_editor_selection(Self) -> @contracts.TextRange
 pub fn R4Worksheet::focused_editor_text(Self) -> String
+pub fn R4Worksheet::force_dirty(Self) -> Unit
+pub fn R4Worksheet::gpu_composition_key(Self, Double) -> String
+pub fn R4Worksheet::gpu_composition_layers(Self, Double, Int32, Int32, Int32) -> (Array[@compositor.Layer], Double, Double)
+pub fn R4Worksheet::gpu_composition_size(Self, Double, Int32) -> (Int32, Int32)
 pub fn R4Worksheet::hit_block_at(Self, Double, Double) -> (Int32, R4BlockKind, @contracts.Rect, @contracts.Rect)?
 pub fn R4Worksheet::ime_backend(Self) -> String
 pub fn R4Worksheet::info(Self) -> R4WorksheetInfo
+pub fn R4Worksheet::invalidate_chart_gpu(Self) -> Unit
 pub fn R4Worksheet::is_dark(Self) -> Bool
 pub fn R4Worksheet::is_dirty(Self) -> Bool
 pub fn R4Worksheet::jump_to_offset(Self, Double) -> Result[Unit, String]
@@ -660,6 +709,11 @@ pub fn R4WorksheetRuntime::focused_editor_preedit(Self) -> String
 pub fn R4WorksheetRuntime::focused_editor_selection(Self) -> @contracts.TextRange
 pub fn R4WorksheetRuntime::focused_editor_text(Self) -> String
 pub fn R4WorksheetRuntime::frames_rendered(Self) -> Int64
+pub fn R4WorksheetRuntime::gpu_canvas_metrics(Self) -> R4GpuCanvasMetrics?
+pub fn R4WorksheetRuntime::gpu_canvas_readback(Self) -> Result[@canvas.CanvasReadback, String]
+pub fn R4WorksheetRuntime::gpu_composition_metrics(Self) -> R4GpuCompositionMetrics?
+pub fn R4WorksheetRuntime::gpu_wiring_debug(Self) -> String
+pub fn R4WorksheetRuntime::gpu_wiring_error(Self) -> String
 pub fn R4WorksheetRuntime::ime_backend_name(Self) -> String
 pub fn R4WorksheetRuntime::ime_error(Self) -> String
 pub fn R4WorksheetRuntime::info(Self) -> R4WorksheetInfo
@@ -700,6 +754,8 @@ pub fn R4WorksheetRuntime::test_ime_cancel(Self, Int64) -> Result[Unit, String]
 pub fn R4WorksheetRuntime::test_ime_commit(Self, String, Int64) -> Result[Unit, String]
 pub fn R4WorksheetRuntime::test_ime_start(Self, Int64) -> Result[Unit, String]
 pub fn R4WorksheetRuntime::test_ime_update(Self, String, Int32, Int64) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::test_invalidate_gpu_composition(Self, String) -> Unit
+pub fn R4WorksheetRuntime::test_rebuild_gpu_canvas(Self) -> Result[Int32, String]
 pub fn R4WorksheetRuntime::test_send_capture_lost(Self, Int64) -> Result[Int64, String]
 pub fn R4WorksheetRuntime::test_send_char(Self, Int32, Int64) -> Result[Int64, String]
 pub fn R4WorksheetRuntime::test_send_focus(Self, Bool, Int64) -> Result[Int64, String]
@@ -719,6 +775,7 @@ pub fn R4WorksheetRuntime::trace_jsonl(Self) -> String
 pub fn R4WorksheetRuntime::trace_records(Self) -> Array[R4FrameRecord]
 pub fn R4WorksheetRuntime::uia_action_count(Self) -> Int32
 pub fn R4WorksheetRuntime::uia_invoke_by_name(Self, String) -> Result[Array[Int32], String]
+pub fn R4WorksheetRuntime::verify_gpu_composition_parity(Self) -> Result[Bool, String]
 pub fn R4WorksheetRuntime::wait_for_message(Self) -> Unit
 pub fn R4WorksheetRuntime::window_height_px(Self) -> Int32
 pub fn R4WorksheetRuntime::window_width_px(Self) -> Int32

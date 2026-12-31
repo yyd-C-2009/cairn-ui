@@ -275,6 +275,70 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_comp_create_device(int32_t kind) {
   return create_device(kind);
 }
 
+// Attached compositor wrapper: shares the application's render ID3D11Device and
+// immediate context (both AddRef'ed). Texture copies, region uploads and
+// readbacks therefore execute on the same GPU timeline as the renderer and are
+// covered by the attached timestamp ring. Release drops only these references.
+extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_comp_create_device_attached(
+    uint64_t device_ptr) {
+  ID3D11Device *incoming =
+      reinterpret_cast<ID3D11Device *>(static_cast<uintptr_t>(device_ptr));
+  if (!incoming) {
+    set_error(E_INVALIDARG, STAGE_INVALID_ARGUMENT);
+    return 0;
+  }
+  ID3D11Device *device = nullptr;
+  HRESULT hr =
+      incoming->QueryInterface(__uuidof(ID3D11Device), (void **)&device);
+  if (FAILED(hr) || !device) {
+    set_error(FAILED(hr) ? hr : E_FAIL, STAGE_ADAPTER_QUERY);
+    return 0;
+  }
+  ID3D11DeviceContext *context = nullptr;
+  device->GetImmediateContext(&context);
+  if (!context) {
+    device->Release();
+    set_error(E_FAIL, STAGE_ADAPTER_QUERY);
+    return 0;
+  }
+  CompDevice *d = new (std::nothrow) CompDevice();
+  if (!d) {
+    context->Release();
+    device->Release();
+    set_error(E_OUTOFMEMORY, STAGE_ADAPTER_QUERY);
+    return 0;
+  }
+  d->device = device;
+  d->context = context;
+  d->kind = 0;
+  d->feature_level = static_cast<int32_t>(device->GetFeatureLevel());
+  IDXGIDevice *dxgi = nullptr;
+  HRESULT qhr = device->QueryInterface(__uuidof(IDXGIDevice),
+                                      reinterpret_cast<void **>(&dxgi));
+  if (SUCCEEDED(qhr) && dxgi) {
+    IDXGIAdapter *adapter = nullptr;
+    if (SUCCEEDED(dxgi->GetAdapter(&adapter)) && adapter) {
+      DXGI_ADAPTER_DESC desc = {};
+      if (SUCCEEDED(adapter->GetDesc(&desc))) {
+        d->vendor_id = desc.VendorId;
+        d->device_id = desc.DeviceId;
+        d->dedicated_video_memory =
+            static_cast<uint64_t>(desc.DedicatedVideoMemory);
+        d->adapter_name = wide_to_utf8(desc.Description);
+        d->kind = desc.VendorId == 0x1414 ? 1 : 0;
+      }
+      adapter->Release();
+    }
+    dxgi->Release();
+  }
+  if (d->adapter_name.empty()) {
+    d->adapter_name = "D3D11 ATTACHED";
+  }
+  InterlockedIncrement(&g_live_devices);
+  clear_error(STAGE_NONE);
+  return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(d));
+}
+
 extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_release_device(uint64_t handle) {
   CompDevice *d = as_device(handle);
   if (!d) {
@@ -669,6 +733,7 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_last_stage() { return 1; }
 extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_global_live_devices() { return 0; }
 extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_global_live_textures() { return 0; }
 extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_comp_create_device(int32_t) { return 0; }
+extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_comp_create_device_attached(uint64_t) { return 0; }
 extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_release_device(uint64_t) { return 0; }
 extern "C" MOONBIT_FFI_EXPORT uint32_t cairn_comp_device_vendor_id(uint64_t) { return 0; }
 extern "C" MOONBIT_FFI_EXPORT uint32_t cairn_comp_device_device_id(uint64_t) { return 0; }

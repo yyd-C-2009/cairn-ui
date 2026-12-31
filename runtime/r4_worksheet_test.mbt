@@ -509,3 +509,289 @@ test "r4 worksheet runtime scrolls, presents and traces real frames" {
     fail("worksheet trace jsonl missing presented ids")
   }
 }
+///|
+test "r4 gpu canvas upload draw and incremental composition run on shared render device" {
+  let live_hosts0 = @canvas.canvas_native_live_hosts()
+  let comp_dev0 = @compositor.gpu_live_device_count()
+  let comp_tex0 = @compositor.gpu_live_texture_count()
+  let rt = match
+    R4WorksheetRuntime::create(
+      false,
+      "Cairn R4 gpu wiring test",
+      640.0,
+      520.0,
+      true,
+      40,
+      800,
+    ) {
+    Err(e) => fail("worksheet runtime create failed: " + e)
+    Ok(r) => r
+  }
+  defer rt.close()
+  let now = @tracing.qpc_now_us()
+  match rt.step(now, 0) {
+    Err(e) => fail("initial step failed: " + e)
+    Ok(_) => ()
+  }
+  let dbg0 = rt.gpu_wiring_debug()
+  let cm0 = match rt.gpu_canvas_metrics() {
+    Some(m) => m
+    None => fail("gpu canvas wiring unavailable: " + rt.gpu_wiring_error())
+  }
+  if !cm0.attached || cm0.error != "" || cm0.uploads < 1 || cm0.draw_calls < 1 ||
+    cm0.vertices <= 0 {
+    fail(
+      "gpu canvas did not upload/draw on shared device: attached=\{cm0.attached} uploads=\{cm0.uploads} draws=\{cm0.draw_calls} verts=\{cm0.vertices} err=\{cm0.error}",
+    )
+  }
+  // Actual GPU readback: the offscreen chart target must contain drawn pixels
+  // that differ from the clear colour (real rasterization, not a planner stat).
+  let rb = match rt.gpu_canvas_readback() {
+    Ok(r) => r
+    Err(e) => fail("gpu canvas readback failed: " + e)
+  }
+  let mut non_clear = 0
+  let mut sy = 0
+  while sy < rb.height {
+    let mut sx = 0
+    while sx < rb.width {
+      match rb.pixel_argb(sx, sy) {
+        Ok(px) => if px != 0xFF101418U { non_clear = non_clear + 1 }
+        Err(e) => fail("gpu canvas pixel read failed: " + e)
+      }
+      sx = sx + 4
+    }
+    sy = sy + 4
+  }
+  if non_clear == 0 {
+    fail("gpu canvas readback has no drawn pixels beyond clear colour")
+  }
+  let m0 = match rt.gpu_composition_metrics() {
+    Some(m) => m
+    None => fail("gpu composition wiring unavailable: " + rt.gpu_wiring_error())
+  }
+  if !m0.attached || m0.error != "" || m0.full_redraws < 1 || m0.width <= 0 ||
+    m0.height <= 0 || m0.layers < 1 || m0.peak_live_textures != 2 {
+    fail(
+      "gpu composition initial frame invalid: attached=\{m0.attached} full=\{m0.full_redraws} size=\{m0.width}x\{m0.height} layers=\{m0.layers} peak=\{m0.peak_live_textures} err=\{m0.error}",
+    )
+  }
+  match rt.verify_gpu_composition_parity() {
+    Ok(true) => ()
+    Ok(false) => fail("gpu composition parity mismatch on initial frame")
+    Err(e) => fail("gpu composition parity error: " + e)
+  }
+  // Unchanged re-render must hit the GPU canvas upload cache (no re-upload).
+  rt.mark_dirty()
+  match rt.step(now + 1L, 0) {
+    Err(e) => fail("repeat step failed: " + e)
+    Ok(_) => ()
+  }
+  let cm1 = match rt.gpu_canvas_metrics() {
+    Some(m) => m
+    None => fail("gpu canvas metrics missing after repeat")
+  }
+  if cm1.uploads != cm0.uploads || cm1.cache_hits < cm0.cache_hits + 1 {
+    fail(
+      "gpu canvas upload cache miss on unchanged content: uploads=\{cm1.uploads} hits=\{cm1.cache_hits} before[\{dbg0}] after[\{rt.gpu_wiring_debug()}]",
+    )
+  }
+  // Attached GPU timestamp ring: every record declares attached render-device
+  // measurement, and real render-device GPU work must complete as 'ready'.
+  let mut k = 0
+  while k < 8 {
+    rt.mark_dirty()
+    match rt.step(now + 2L + k.to_int64(), 0) {
+      Err(e) => fail("gpu poll step failed: " + e)
+      Ok(_) => ()
+    }
+    k = k + 1
+  }
+  let mut ready_frames = 0
+  let mut gpu_sum = 0L
+  for rec in rt.trace_records() {
+    if !rec.gpu_attached {
+      fail("production trace record is not marked gpu_attached")
+    }
+    if rec.gpu_status == "ready" {
+      ready_frames = ready_frames + 1
+      gpu_sum = gpu_sum + rec.phase_gpu_us
+    }
+  }
+  if ready_frames == 0 || gpu_sum <= 0L {
+    fail(
+      "attached render-device gpu timestamps not ready/nonzero: ready=\{ready_frames} sum_us=\{gpu_sum}",
+    )
+  }
+  // Real scrolling: composition must reuse GPU textures with region copy and
+  // exposed-strip updates, without full redraws, and stay pixel-identical.
+  let mut i = 0
+  while i < 12 {
+    match
+      rt.test_send_wheel(
+        -120,
+        r4_ws_px(rt, 120.0),
+        r4_ws_px(rt, 120.0),
+        false,
+        now + 10L + i.to_int64(),
+      ) {
+      Err(e) => fail("scroll wheel failed: " + e)
+      Ok(_) => ()
+    }
+    match rt.step(now + 30L + i.to_int64(), 0) {
+      Err(e) => fail("scroll step failed: " + e)
+      Ok(_) => ()
+    }
+    i = i + 1
+  }
+  let m1 = match rt.gpu_composition_metrics() {
+    Some(m) => m
+    None => fail("gpu composition metrics missing after scroll")
+  }
+  if m1.error != "" || m1.incremental_redraws < 1 || m1.copy_calls < 1 ||
+    m1.copy_pixels <= 0L || m1.update_calls < 1 || m1.update_pixels <= 0L {
+    fail(
+      "gpu composition scroll did not reuse textures: inc=\{m1.incremental_redraws} copy=\{m1.copy_calls}/\{m1.copy_pixels} update=\{m1.update_calls}/\{m1.update_pixels} err=\{m1.error}",
+    )
+  }
+  if m1.full_redraws != m0.full_redraws {
+    fail(
+      "gpu composition full-redrew during scroll: full=\{m1.full_redraws} reason=\{m1.last_reason}",
+    )
+  }
+  match rt.verify_gpu_composition_parity() {
+    Ok(true) => ()
+    Ok(false) =>
+      fail(
+        "gpu composition parity mismatch after scroll: mismatches=\{m1.parity_mismatches}",
+      )
+    Err(e) => fail("gpu composition parity error after scroll: " + e)
+  }
+  // Zoom invalidates the GPU canvas upload key and the composition cache.
+  match rt.zoom_chart(1.25) {
+    Err(e) => fail("zoom failed: " + e)
+    Ok(_) => ()
+  }
+  match rt.step(now + 60L, 0) {
+    Err(e) => fail("zoom step failed: " + e)
+    Ok(_) => ()
+  }
+  let cm2 = match rt.gpu_canvas_metrics() {
+    Some(m) => m
+    None => fail("gpu canvas metrics missing after zoom")
+  }
+  if cm2.uploads <= cm1.uploads {
+    fail("zoom did not invalidate the gpu canvas upload")
+  }
+  let m2 = match rt.gpu_composition_metrics() {
+    Some(m) => m
+    None => fail("gpu composition metrics missing after zoom")
+  }
+  if m2.invalidations <= m1.invalidations || m2.full_redraws <= m1.full_redraws {
+    fail(
+      "zoom did not invalidate gpu composition: inv=\{m2.invalidations} full=\{m2.full_redraws}",
+    )
+  }
+  // Theme change invalidates both GPU paths.
+  rt.toggle_theme()
+  match rt.step(now + 70L, 0) {
+    Err(e) => fail("theme step failed: " + e)
+    Ok(_) => ()
+  }
+  let cm3 = match rt.gpu_canvas_metrics() {
+    Some(m) => m
+    None => fail("gpu canvas metrics missing after theme")
+  }
+  if cm3.uploads <= cm2.uploads {
+    fail("theme change did not invalidate the gpu canvas upload")
+  }
+  let m3 = match rt.gpu_composition_metrics() {
+    Some(m) => m
+    None => fail("gpu composition metrics missing after theme")
+  }
+  if m3.invalidations <= m2.invalidations || m3.full_redraws <= m2.full_redraws {
+    fail(
+      "theme change did not invalidate gpu composition: inv=\{m3.invalidations} full=\{m3.full_redraws}",
+    )
+  }
+  // Simulated device rebuild on the attached canvas bumps the resource
+  // generation and forces a fresh upload; composition device-generation
+  // invalidation forces a full redraw with the recorded reason.
+  match rt.test_rebuild_gpu_canvas() {
+    Err(e) => fail("gpu canvas rebuild failed: " + e)
+    Ok(gen) => if gen < 2 { fail("gpu canvas generation did not advance: " + gen.to_string()) }
+  }
+  rt.test_invalidate_gpu_composition("device_generation")
+  rt.mark_dirty()
+  match rt.step(now + 80L, 0) {
+    Err(e) => fail("generation step failed: " + e)
+    Ok(_) => ()
+  }
+  let cm4 = match rt.gpu_canvas_metrics() {
+    Some(m) => m
+    None => fail("gpu canvas metrics missing after rebuild")
+  }
+  if cm4.resource_generation < 2 || cm4.rebuilds < 1 || cm4.uploads <= cm3.uploads {
+    fail(
+      "gpu canvas rebuild did not re-upload: gen=\{cm4.resource_generation} rebuilds=\{cm4.rebuilds} uploads=\{cm4.uploads}",
+    )
+  }
+  let m4 = match rt.gpu_composition_metrics() {
+    Some(m) => m
+    None => fail("gpu composition metrics missing after generation invalidation")
+  }
+  if m4.full_redraws <= m3.full_redraws || m4.last_reason != "device_generation" {
+    fail(
+      "device generation invalidation not applied: full=\{m4.full_redraws} reason=\{m4.last_reason}",
+    )
+  }
+  match rt.verify_gpu_composition_parity() {
+    Ok(true) => ()
+    Ok(false) => fail("gpu composition parity mismatch after invalidation")
+    Err(e) => fail("gpu composition parity error after invalidation: " + e)
+  }
+  // Sustained scroll stability: bounded live textures, no errors, parity holds.
+  let mut j = 0
+  while j < 20 {
+    match
+      rt.test_send_wheel(
+        120,
+        r4_ws_px(rt, 120.0),
+        r4_ws_px(rt, 120.0),
+        false,
+        now + 100L + j.to_int64(),
+      ) {
+      Err(e) => fail("stability wheel failed: " + e)
+      Ok(_) => ()
+    }
+    match rt.step(now + 140L + j.to_int64(), 0) {
+      Err(e) => fail("stability step failed: " + e)
+      Ok(_) => ()
+    }
+    j = j + 1
+  }
+  let m5 = match rt.gpu_composition_metrics() {
+    Some(m) => m
+    None => fail("gpu composition metrics missing after stability scroll")
+  }
+  if m5.error != "" || m5.peak_live_textures != 2 || m5.texture_allocations != 2 {
+    fail(
+      "gpu composition resource stability violated: peak=\{m5.peak_live_textures} allocs=\{m5.texture_allocations} err=\{m5.error}",
+    )
+  }
+  match rt.verify_gpu_composition_parity() {
+    Ok(true) => ()
+    Ok(false) => fail("gpu composition parity mismatch after sustained scroll")
+    Err(e) => fail("gpu composition parity error after sustained scroll: " + e)
+  }
+  // Paired release: closing the runtime releases every canvas/compositor GPU
+  // object it created (global live counters return to their pre-test values).
+  rt.close()
+  if @canvas.canvas_native_live_hosts() != live_hosts0 {
+    fail("gpu canvas host leaked after close")
+  }
+  if @compositor.gpu_live_device_count() != comp_dev0 ||
+    @compositor.gpu_live_texture_count() != comp_tex0 {
+    fail("gpu composition device/texture leaked after close")
+  }
+}

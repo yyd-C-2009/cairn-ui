@@ -157,6 +157,11 @@ struct CanvasVertex {
 struct CanvasHost {
   ID3D11Device *device = nullptr;
   ID3D11DeviceContext *context = nullptr;
+  // Attached hosts borrow the application's render device/context (AddRef'ed)
+  // and must never ClearState/Flush that shared context on release, nor count
+  // it as an owned device.
+  bool owns_device = true;
+  uint64_t attached_device_ptr = 0;
   ID3D11Texture2D *target = nullptr;
   ID3D11RenderTargetView *rtv = nullptr;
   ID3D11Texture2D *staging = nullptr;
@@ -225,7 +230,7 @@ static void release_pipeline(CanvasHost *st) {
   if (!st) {
     return;
   }
-  if (st->context) {
+  if (st->context && st->owns_device) {
     st->context->ClearState();
     st->context->Flush();
   }
@@ -277,7 +282,9 @@ static void release_pipeline(CanvasHost *st) {
   if (st->device) {
     st->device->Release();
     st->device = nullptr;
-    g_live_devices--;
+    if (st->owns_device) {
+      g_live_devices--;
+    }
   }
 }
 
@@ -866,6 +873,118 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_canvas_host_create(
   return (uint64_t)(uintptr_t)st;
 }
 
+static bool canvas_acquire_attached(CanvasHost *st, uint64_t device_ptr) {
+  ID3D11Device *incoming =
+      reinterpret_cast<ID3D11Device *>((uintptr_t)device_ptr);
+  if (!incoming) {
+    canvas_set_error((int32_t)E_INVALIDARG, STAGE_INVALID_HANDLE);
+    return false;
+  }
+  ID3D11Device *device = nullptr;
+  HRESULT hr =
+      incoming->QueryInterface(__uuidof(ID3D11Device), (void **)&device);
+  if (FAILED(hr) || !device) {
+    canvas_set_error(FAILED(hr) ? (int32_t)hr : (int32_t)E_FAIL,
+                     STAGE_INVALID_HANDLE);
+    return false;
+  }
+  ID3D11DeviceContext *context = nullptr;
+  device->GetImmediateContext(&context);
+  if (!context) {
+    device->Release();
+    canvas_set_error((int32_t)E_FAIL, STAGE_CREATE_DEVICE);
+    return false;
+  }
+  st->device = device;
+  st->context = context;
+  st->feature_level = (int32_t)device->GetFeatureLevel();
+  IDXGIDevice *dxgi_device = nullptr;
+  hr = device->QueryInterface(__uuidof(IDXGIDevice), (void **)&dxgi_device);
+  if (FAILED(hr) || !dxgi_device) {
+    canvas_set_error(FAILED(hr) ? (int32_t)hr : (int32_t)E_FAIL,
+                     STAGE_GET_DXGI_DEVICE);
+    return false;
+  }
+  IDXGIAdapter *adapter = nullptr;
+  hr = dxgi_device->GetAdapter(&adapter);
+  dxgi_device->Release();
+  if (FAILED(hr) || !adapter) {
+    canvas_set_error(FAILED(hr) ? (int32_t)hr : (int32_t)E_FAIL,
+                     STAGE_GET_ADAPTER);
+    return false;
+  }
+  bool filled = false;
+  IDXGIAdapter1 *adapter1 = nullptr;
+  hr = adapter->QueryInterface(__uuidof(IDXGIAdapter1), (void **)&adapter1);
+  if (SUCCEEDED(hr) && adapter1) {
+    DXGI_ADAPTER_DESC1 desc1 = {};
+    hr = adapter1->GetDesc1(&desc1);
+    if (SUCCEEDED(hr)) {
+      st->adapter_name = canvas_wide_to_utf8(desc1.Description);
+      st->adapter_is_software =
+          (desc1.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ? 1 : 0;
+      st->vendor_id = desc1.VendorId;
+      st->device_id = desc1.DeviceId;
+      st->luid_low = desc1.AdapterLuid.LowPart;
+      st->luid_high = (int32_t)desc1.AdapterLuid.HighPart;
+      filled = true;
+    }
+    adapter1->Release();
+  }
+  if (!filled) {
+    DXGI_ADAPTER_DESC desc = {};
+    hr = adapter->GetDesc(&desc);
+    if (SUCCEEDED(hr)) {
+      st->adapter_name = canvas_wide_to_utf8(desc.Description);
+      st->adapter_is_software = (desc.VendorId == 0x1414) ? 1 : 0;
+      st->vendor_id = desc.VendorId;
+      st->device_id = desc.DeviceId;
+      st->luid_low = desc.AdapterLuid.LowPart;
+      st->luid_high = (int32_t)desc.AdapterLuid.HighPart;
+    }
+  }
+  adapter->Release();
+  st->kind = st->adapter_is_software ? 1 : 0;
+  return true;
+}
+
+// Attached host: shares the application's render ID3D11Device/immediate
+// context. Uploads/draws execute on the same GPU timeline as the renderer
+// (covered by the attached timestamp ring); textures/buffers/shaders are still
+// owned and released by this host.
+extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_canvas_host_create_attached(
+    uint64_t device_ptr, int32_t width, int32_t height, int32_t format) {
+  if ((format != 0 && format != 1) || width <= 0 || height <= 0 ||
+      width > kCanvasMaxDimension || height > kCanvasMaxDimension) {
+    canvas_set_error((int32_t)E_INVALIDARG, STAGE_INVALID_ARGUMENT);
+    return 0;
+  }
+  if (!canvas_ensure_d3dcompiler()) {
+    return 0;
+  }
+  CanvasHost *st = new (std::nothrow) CanvasHost();
+  if (!st) {
+    canvas_set_error((int32_t)E_OUTOFMEMORY, STAGE_INVALID_ARGUMENT);
+    return 0;
+  }
+  st->owns_device = false;
+  st->attached_device_ptr = device_ptr;
+  st->format = format;
+  st->width = width;
+  st->height = height;
+  st->resource_generation = 1;
+  st->kind = 0;
+  if (!canvas_acquire_attached(st, device_ptr) || !create_pipeline(st)) {
+    release_pipeline(st);
+    delete st;
+    return 0;
+  }
+  g_live_hosts++;
+  g_created_hosts++;
+  canvas_set_error(0, STAGE_NONE);
+  return (uint64_t)(uintptr_t)st;
+}
+
 extern "C" MOONBIT_FFI_EXPORT void cairn_canvas_host_release(uint64_t handle) {
   CanvasHost *st = as_host(handle);
   if (!st) {
@@ -1150,8 +1269,18 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_canvas_host_simulate_rebuild(
     return 0;
   }
   release_pipeline(st);
-  if (!create_device(st)) {
-    return 0;
+  if (st->owns_device) {
+    if (!create_device(st)) {
+      return 0;
+    }
+  } else {
+    if (!canvas_acquire_attached(st, st->attached_device_ptr)) {
+      return 0;
+    }
+    if (!create_pipeline(st)) {
+      release_pipeline(st);
+      return 0;
+    }
   }
   st->resource_generation++;
   st->cache_valid = false;
@@ -1197,6 +1326,16 @@ static int32_t g_last_stage = 24;
 extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_canvas_host_create(
     int32_t kind, int32_t width, int32_t height, int32_t format) {
   (void)kind;
+  (void)width;
+  (void)height;
+  (void)format;
+  g_last_hresult = (int32_t)0x80004001u;
+  g_last_stage = 1;
+  return 0;
+}
+extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_canvas_host_create_attached(
+    uint64_t device_ptr, int32_t width, int32_t height, int32_t format) {
+  (void)device_ptr;
   (void)width;
   (void)height;
   (void)format;

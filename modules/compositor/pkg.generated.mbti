@@ -106,10 +106,12 @@ pub struct GpuDevice {
 }
 pub fn GpuDevice::adapter_info(Self) -> GpuAdapterInfo
 pub fn GpuDevice::copy_region(Self, GpuTexture, GpuTexture, Int32, Int32, Int32, Int32, Int32, Int32) -> Result[Unit, CompositorGpuError]
+pub fn GpuDevice::create_attached(UInt64) -> Result[Self, CompositorGpuError]
 pub fn GpuDevice::create_hardware() -> Result[Self, CompositorGpuError]
 pub fn GpuDevice::create_texture(Self, Int32, Int32) -> Result[GpuTexture, CompositorGpuError]
 pub fn GpuDevice::create_warp() -> Result[Self, CompositorGpuError]
 pub fn GpuDevice::device_removed_reason(Self) -> Int32
+pub fn GpuDevice::is_attached(Self) -> Bool
 pub fn GpuDevice::is_released(Self) -> Bool
 pub fn GpuDevice::kind(Self) -> CompositorAdapter
 pub fn GpuDevice::raw_handle(Self) -> UInt64

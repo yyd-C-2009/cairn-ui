@@ -28,6 +28,16 @@ extern "C" fn cairn_canvas_host_create(
 ) -> UInt64 = "cairn_canvas_host_create"
 
 ///|
+/// Creates an offscreen canvas host that borrows the given ID3D11Device and
+/// its immediate context (AddRef'ed, shared with the application renderer).
+extern "C" fn cairn_canvas_host_create_attached(
+  device_ptr : UInt64,
+  width : Int32,
+  height : Int32,
+  format : Int32,
+) -> UInt64 = "cairn_canvas_host_create_attached"
+
+///|
 extern "C" fn cairn_canvas_host_release(host : UInt64) = "cairn_canvas_host_release"
 
 ///|
@@ -378,6 +388,7 @@ pub struct CanvasGpuHost {
   priv mut rebuilds : Int32
   priv mut active_handle : @c.ResourceId?
   priv mut closed : Bool
+  priv attached : Bool
 }
 
 ///|
@@ -425,7 +436,62 @@ pub fn CanvasGpuHost::create(
     rebuilds: 0,
     active_handle: None,
     closed: false,
+    attached: false,
   })
+}
+
+///|
+/// Creates the canvas host on the application's shared render device so its
+/// upload/draw work runs on the same GPU context/timeline as the renderer.
+/// Owns only its own target/staging textures, shaders and vertex buffer.
+pub fn CanvasGpuHost::create_attached(
+  device_ptr : UInt64,
+  width : Int32,
+  height : Int32,
+  format : CanvasGpuFormat,
+) -> Result[CanvasGpuHost, String] {
+  match canvas_gpu_validate_dimensions(width, height) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  let format_code = match format {
+    Bgra8 => 0
+    Rgba8 => 1
+  }
+  let raw = cairn_canvas_host_create_attached(device_ptr, width, height, format_code)
+  if raw == 0UL {
+    return Err("attached canvas gpu host create failed: " + canvas_last_error_text())
+  }
+  let name = @utf8.decode_lossy(cairn_canvas_host_adapter_name(raw))
+  let software = cairn_canvas_host_adapter_is_software(raw) != 0
+  Ok({
+    raw,
+    kind: if software { Warp } else { Hardware },
+    format,
+    width,
+    height,
+    adapter_name: name,
+    adapter_is_software: software,
+    vendor_id: cairn_canvas_host_vendor_id(raw),
+    device_id: cairn_canvas_host_device_id(raw),
+    feature_level: cairn_canvas_host_feature_level(raw),
+    luid_low: cairn_canvas_host_luid_low(raw),
+    luid_high: cairn_canvas_host_luid_high(raw),
+    generation: cairn_canvas_host_generation(raw),
+    uploads: 0,
+    cache_hits: 0,
+    rejected_stale: 0,
+    draw_calls: 0,
+    rebuilds: 0,
+    active_handle: None,
+    closed: false,
+    attached: true,
+  })
+}
+
+///|
+pub fn CanvasGpuHost::is_attached(self : CanvasGpuHost) -> Bool {
+  self.attached
 }
 
 ///|

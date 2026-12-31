@@ -10,6 +10,13 @@
 extern "C" fn cairn_comp_create_device(kind : Int32) -> UInt64 = "cairn_comp_create_device"
 
 ///|
+/// Borrows the application's render ID3D11Device/immediate context (AddRef'ed)
+/// so compositor copies/uploads run on the same GPU timeline as the renderer.
+extern "C" fn cairn_comp_create_device_attached(
+  device_ptr : UInt64,
+) -> UInt64 = "cairn_comp_create_device_attached"
+
+///|
 extern "C" fn cairn_comp_release_device(handle : UInt64) -> Int32 = "cairn_comp_release_device"
 
 ///|
@@ -223,6 +230,7 @@ pub fn GpuCompositorStats::describe(self : GpuCompositorStats) -> String {
 pub struct GpuDevice {
   priv mut raw : UInt64
   priv kind : CompositorAdapter
+  priv attached : Bool
 }
 
 ///|
@@ -242,7 +250,7 @@ fn comp_gpu_create_device(
   if raw == 0UL {
     Err(comp_gpu_last_error())
   } else {
-    Ok({ raw, kind: adapter, })
+    Ok({ raw, kind: adapter, attached: false, })
   }
 }
 
@@ -254,6 +262,28 @@ pub fn GpuDevice::create_hardware() -> Result[GpuDevice, CompositorGpuError] {
 ///|
 pub fn GpuDevice::create_warp() -> Result[GpuDevice, CompositorGpuError] {
   comp_gpu_create_device(1, CompositorWarp)
+}
+
+///|
+pub fn GpuDevice::create_attached(
+  device_ptr : UInt64,
+) -> Result[GpuDevice, CompositorGpuError] {
+  let raw = cairn_comp_create_device_attached(device_ptr)
+  if raw == 0UL {
+    Err(comp_gpu_last_error())
+  } else {
+    let is_warp = cairn_comp_device_vendor_id(raw) == 0x1414U
+    Ok({
+      raw,
+      kind: if is_warp { CompositorWarp } else { CompositorHardware },
+      attached: true,
+    })
+  }
+}
+
+///|
+pub fn GpuDevice::is_attached(self : GpuDevice) -> Bool {
+  self.attached
 }
 
 ///|

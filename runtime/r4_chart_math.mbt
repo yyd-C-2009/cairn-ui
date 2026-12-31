@@ -42,6 +42,8 @@ pub struct R4ChartModel {
   priv mut cached_stats : R4ChartStats
   priv mut last_ops : Array[@c.DrawOp]
   priv mut last_stats : R4ChartStats
+  priv mut last_commands : Array[@canvas.CanvasCommand]
+  priv sorted_x : Bool
 }
 
 ///|
@@ -85,6 +87,17 @@ pub fn R4ChartModel::new(
     Err(e) => return Err("canvas: " + e)
     Ok(c) => c
   }
+  // Static-data check done once: finite x, non-decreasing order (time series).
+  let mut sorted_x = true
+  let mut pi = 0
+  while pi < points.length() {
+    let px = points[pi].x
+    if !@c.r3_is_finite(px) || (pi > 0 && px < points[pi - 1].x) {
+      sorted_x = false
+      break
+    }
+    pi = pi + 1
+  }
   Ok({
     points,
     transform,
@@ -104,6 +117,8 @@ pub fn R4ChartModel::new(
     cached_stats: r4_chart_stats_zero(),
     last_ops: [],
     last_stats: r4_chart_stats_zero(),
+    last_commands: [],
+    sorted_x,
   })
 }
 
@@ -152,6 +167,24 @@ pub fn R4ChartModel::last_stats(self : R4ChartModel) -> R4ChartStats {
 }
 
 ///|
+/// Latest batching-planner command stream (for GPU canvas upload).
+pub fn R4ChartModel::canvas_commands(self : R4ChartModel) -> Array[@canvas.CanvasCommand] {
+  self.last_commands
+}
+
+///|
+/// Invalidates the planner and GPU canvas data version (theme/zoom invalidation).
+pub fn R4ChartModel::invalidate_canvas(self : R4ChartModel) -> Unit {
+  self.data_version = self.data_version + 1L
+  self.cache_valid = false
+}
+
+///|
+pub fn R4ChartModel::viewport(self : R4ChartModel) -> @charts.ChartViewport {
+  self.viewport
+}
+
+///|
 pub fn R4ChartModel::last_ops(self : R4ChartModel) -> Array[@c.DrawOp] {
   self.last_ops
 }
@@ -180,14 +213,24 @@ pub fn R4ChartModel::build(
     self.last_ops = self.cached_ops
     return Ok(self.cached_ops)
   }
-  let result = match
+  let ds_result = if self.sorted_x {
+    @downsampling.downsample_sorted(
+      self.points,
+      domain.xmin,
+      domain.xmax,
+      self.budget,
+      self.strategy,
+    )
+  } else {
     @downsampling.downsample(
       self.points,
       domain.xmin,
       domain.xmax,
       self.budget,
       self.strategy,
-    ) {
+    )
+  }
+  let result = match ds_result {
     Err(e) => return Err("downsample: " + e)
     Ok(r) => r
   }
@@ -302,11 +345,12 @@ pub fn R4ChartModel::build(
     }
   }
   ignore(self.canvas.set_clip(Some({ x: vp.x, y: vp.y, w: vp.w, h: vp.h })))
-  let canvas_stats = match
+  let (canvas_commands, canvas_stats) = match
     self.canvas.build_commands_ex([], canvas_lines, [], self.resource_generation, self.data_version) {
-    Ok(r) => r.1
+    Ok(r) => r
     Err(e) => return Err("canvas build: " + e)
   }
+  self.last_commands = canvas_commands
   let stats : R4ChartStats = {
     raw_points: self.points.length(),
     visible_points: visible_count,
@@ -401,6 +445,12 @@ pub fn r4_sample_formula() -> @math_layout.MathExpr {
 
 ///|
 pub fn R4ChartModel::set_viewport(self : R4ChartModel, viewport : @charts.ChartViewport) -> Unit {
+  let changed = self.viewport.x != viewport.x || self.viewport.y != viewport.y ||
+    self.viewport.w != viewport.w || self.viewport.h != viewport.h
   self.viewport = viewport
   self.cache_valid = false
+  if changed {
+    // Viewport change invalidates the cached command stream/GPU upload key.
+    self.data_version = self.data_version + 1L
+  }
 }
