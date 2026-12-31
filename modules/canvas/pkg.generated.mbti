@@ -7,6 +7,16 @@ import {
 }
 
 // Values
+pub const CANVAS_GPU_MAX_DIMENSION : Int32 = 16384
+
+pub fn canvas_checked_mul_positive(Int32, Int32) -> Result[Int32, String]
+
+pub fn canvas_gpu_packed_size_bytes(Int32, Int32) -> Result[Int32, String]
+
+pub fn canvas_gpu_validate_dimensions(Int32, Int32) -> Result[Unit, String]
+
+pub fn canvas_gpu_validate_readback(Int32, Int32, Int32, Int32) -> Result[Int32, String]
+
 pub fn canvas_native_created_buffers() -> Int32
 
 pub fn canvas_native_created_textures() -> Int32
@@ -159,6 +169,8 @@ pub(all) struct CanvasReadback {
 }
 pub fn CanvasReadback::pixel_argb(Self, Int32, Int32) -> Result[UInt32, String]
 pub fn CanvasReadback::pixel_offset(Self, Int32, Int32) -> Int32
+pub fn CanvasReadback::pixel_offset_checked(Self, Int32, Int32) -> Result[Int32, String]
+pub fn CanvasReadback::validate(Self) -> Result[Unit, String]
 
 pub(all) struct CanvasStats {
   batches : Int32

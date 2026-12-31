@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <string>
 #include <vector>
@@ -69,6 +70,9 @@ enum CanvasStage : int32_t {
   STAGE_INVALID_ARGUMENT = 24,
   STAGE_INVALID_HANDLE = 25,
 };
+
+// D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION.
+constexpr int32_t kCanvasMaxDimension = 16384;
 
 static int32_t g_last_hresult = 0;
 static int32_t g_last_stage = STAGE_NONE;
@@ -819,7 +823,22 @@ static bool parse_commands(CanvasHost *st, const uint8_t *data, int32_t len,
 extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_canvas_host_create(
     int32_t kind, int32_t width, int32_t height, int32_t format) {
   if ((kind != 0 && kind != 1) || (format != 0 && format != 1) || width <= 0 ||
-      height <= 0) {
+      height <= 0 || width > kCanvasMaxDimension ||
+      height > kCanvasMaxDimension) {
+    canvas_set_error((int32_t)E_INVALIDARG, STAGE_INVALID_ARGUMENT);
+    return 0;
+  }
+  // width is bounded by the device limit, so row_bytes cannot overflow; still
+  // check the division upper bound before the height multiply.
+  const int32_t row_bytes = width * 4;
+  if (row_bytes <= 0 || row_bytes > INT32_MAX / height) {
+    canvas_set_error((int32_t)E_INVALIDARG, STAGE_INVALID_ARGUMENT);
+    return 0;
+  }
+  const int64_t total_bytes = (int64_t)row_bytes * (int64_t)height;
+  if (total_bytes <= 0 || total_bytes > (int64_t)INT32_MAX ||
+      (uint64_t)total_bytes >
+          (uint64_t)std::numeric_limits<size_t>::max()) {
     canvas_set_error((int32_t)E_INVALIDARG, STAGE_INVALID_ARGUMENT);
     return 0;
   }
@@ -1077,10 +1096,30 @@ extern "C" MOONBIT_FFI_EXPORT moonbit_bytes_t cairn_canvas_host_readback(
                      STAGE_READBACK_MAP);
     return moonbit_make_bytes(0, 0);
   }
-  int64_t pitch = (int64_t)mapped.RowPitch;
-  int64_t total = pitch * (int64_t)st->height;
-  if (pitch < (int64_t)st->width * 4 || total <= 0 ||
-      total > (int64_t)0x7FFFFFFF) {
+  if (st->width <= 0 || st->height <= 0 ||
+      st->width > kCanvasMaxDimension || st->height > kCanvasMaxDimension) {
+    st->context->Unmap(st->staging, 0);
+    canvas_set_error((int32_t)E_FAIL, STAGE_READBACK_BUFFER);
+    return moonbit_make_bytes(0, 0);
+  }
+  const int64_t row_bytes = (int64_t)st->width * 4;
+  const int64_t pitch = (int64_t)mapped.RowPitch;
+  if (row_bytes <= 0 || pitch <= 0 || pitch < row_bytes) {
+    st->context->Unmap(st->staging, 0);
+    canvas_set_error((int32_t)E_FAIL, STAGE_READBACK_BUFFER);
+    return moonbit_make_bytes(0, 0);
+  }
+  // Validate the division upper bound before multiplying: pitch <= INT32_MAX /
+  // height guarantees total <= INT32_MAX and no Int64 overflow.
+  if (pitch > (int64_t)INT32_MAX / (int64_t)st->height) {
+    st->context->Unmap(st->staging, 0);
+    canvas_set_error((int32_t)E_FAIL, STAGE_READBACK_BUFFER);
+    return moonbit_make_bytes(0, 0);
+  }
+  const int64_t total = pitch * (int64_t)st->height;
+  if (total <= 0 || total > (int64_t)INT32_MAX ||
+      (uint64_t)total >
+          (uint64_t)std::numeric_limits<size_t>::max()) {
     st->context->Unmap(st->staging, 0);
     canvas_set_error((int32_t)E_FAIL, STAGE_READBACK_BUFFER);
     return moonbit_make_bytes(0, 0);
@@ -1095,7 +1134,7 @@ extern "C" MOONBIT_FFI_EXPORT moonbit_bytes_t cairn_canvas_host_readback(
   const uint8_t *src = reinterpret_cast<const uint8_t *>(mapped.pData);
   for (int32_t y = 0; y < st->height; y++) {
     memcpy(dst + (size_t)y * (size_t)pitch,
-           src + (size_t)y * (size_t)mapped.RowPitch, (size_t)st->width * 4);
+           src + (size_t)y * (size_t)pitch, (size_t)st->width * 4);
   }
   st->context->Unmap(st->staging, 0);
   st->last_row_pitch = (int32_t)pitch;

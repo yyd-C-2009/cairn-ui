@@ -206,10 +206,12 @@ fn canvas_last_error_text() -> String {
 }
 
 ///|
-/// One captured offscreen frame. `bytes` is the staging texture mapped tightly
-/// into `row_pitch * height` bytes using the D3D11 staging RowPitch, so rows
-/// with hardware padding are addressed correctly. Channel order depends on
-/// `format` (BGRA8 or RGBA8) and is decoded by `pixel_argb`.
+/// One captured offscreen frame. `bytes` contains `row_pitch * height` bytes
+/// using the D3D11 staging RowPitch, so rows with hardware padding are
+/// addressed correctly. Channel order depends on `format` (BGRA8 or RGBA8)
+/// and is decoded by `pixel_argb`. Fields are public so tests can construct
+/// synthetic readbacks; always validate via `validate` or the checked pixel
+/// entry before relying on geometry.
 pub(all) struct CanvasReadback {
   width : Int32
   height : Int32
@@ -219,6 +221,15 @@ pub(all) struct CanvasReadback {
 }
 
 ///|
+/// Legacy unchecked pixel byte offset: `y * row_pitch + x * 4`.
+///
+/// Failure behavior (kept for API compatibility): it returns Int32 directly
+/// and performs no validation. Negative/zero dimensions, a negative or too
+/// small RowPitch, out-of-range coordinates, a short buffer or an overflowing
+/// product (`y * row_pitch` or the sum) may wrap in two's-complement Int32
+/// and yield a bogus offset; it does not check the buffer length. New and
+/// internal code must use `pixel_offset_checked` or `pixel_argb`, which return
+/// `Err` on all of these cases instead of wrapping.
 pub fn CanvasReadback::pixel_offset(
   self : CanvasReadback,
   x : Int32,
@@ -228,18 +239,68 @@ pub fn CanvasReadback::pixel_offset(
 }
 
 ///|
+/// Validate this readback's dimensions, RowPitch and actual buffer length
+/// using the pure checked size helpers. Does not allocate or read pixels.
+pub fn CanvasReadback::validate(self : CanvasReadback) -> Result[Unit, String] {
+  match
+    canvas_gpu_validate_readback(
+      self.width,
+      self.height,
+      self.row_pitch,
+      self.bytes.length(),
+    ) {
+    Ok(_) => Ok(())
+    Err(e) => Err(e)
+  }
+}
+
+///|
+/// Checked pixel byte offset. Validates the readback geometry and actual
+/// buffer first, rejects negative/out-of-bounds coordinates, then checks
+/// `y * RowPitch`, `x * 4` and their sum against Int32 bounds before computing
+/// them. Use this (or `pixel_argb`) instead of legacy `pixel_offset`.
+pub fn CanvasReadback::pixel_offset_checked(
+  self : CanvasReadback,
+  x : Int32,
+  y : Int32,
+) -> Result[Int32, String] {
+  match self.validate() {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  if x < 0 || y < 0 || x >= self.width || y >= self.height {
+    return Err("canvas readback pixel out of bounds")
+  }
+  let row_off = match canvas_checked_mul_nonnegative(y, self.row_pitch) {
+    Ok(v) => v
+    Err(e) => return Err("canvas readback row offset invalid: " + e)
+  }
+  let col_off = match canvas_checked_mul_nonnegative(x, 4) {
+    Ok(v) => v
+    Err(e) => return Err("canvas readback column offset invalid: " + e)
+  }
+  if row_off > CANVAS_I32_MAX - col_off {
+    return Err("canvas readback pixel offset overflows Int32")
+  }
+  let off = row_off + col_off
+  let len = self.bytes.length()
+  if off < 0 || len < 4 || off > len - 4 {
+    return Err("canvas readback pixel offset exceeds buffer")
+  }
+  Ok(off)
+}
+
+///|
 pub fn CanvasReadback::pixel_argb(
   self : CanvasReadback,
   x : Int32,
   y : Int32,
 ) -> Result[UInt32, String] {
-  if x < 0 || y < 0 || x >= self.width || y >= self.height {
-    return Err("canvas readback pixel out of bounds")
+  let off = match self.pixel_offset_checked(x, y) {
+    Ok(v) => v
+    Err(e) => return Err(e)
   }
-  let off = self.pixel_offset(x, y)
-  if off < 0 || off + 4 > self.bytes.length() {
-    return Err("canvas readback row pitch exceeds buffer")
-  }
+  // pixel_offset_checked guarantees off >= 0 and off + 4 <= bytes.length().
   let b0 = self.bytes[off].to_int()
   let b1 = self.bytes[off + 1].to_int()
   let b2 = self.bytes[off + 2].to_int()
@@ -326,8 +387,9 @@ pub fn CanvasGpuHost::create(
   height : Int32,
   format : CanvasGpuFormat,
 ) -> Result[CanvasGpuHost, String] {
-  if width <= 0 || height <= 0 {
-    return Err("canvas gpu host size must be positive")
+  match canvas_gpu_validate_dimensions(width, height) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
   }
   let kind_code = match kind {
     Hardware => 0
@@ -546,18 +608,32 @@ pub fn CanvasGpuHost::readback(
   if self.closed || self.raw == 0UL {
     return Err("canvas gpu host is closed")
   }
+  match canvas_gpu_validate_dimensions(self.width, self.height) {
+    Err(e) => return Err("canvas gpu readback size invalid: " + e)
+    Ok(_) => ()
+  }
   let bytes = cairn_canvas_host_readback(self.raw)
   if bytes.length() == 0 {
     return Err("canvas gpu readback failed: " + canvas_last_error_text())
   }
   let row_pitch = cairn_canvas_host_last_row_pitch(self.raw)
-  if row_pitch < self.width * 4 || bytes.length() < row_pitch * self.height {
-    return Err(
-      "canvas gpu readback pitch invalid: pitch=" +
-      row_pitch.to_string() +
-      " bytes=" +
-      bytes.length().to_string(),
-    )
+  match
+    canvas_gpu_validate_readback(
+      self.width,
+      self.height,
+      row_pitch,
+      bytes.length(),
+    ) {
+    Err(e) =>
+      return Err(
+        "canvas gpu readback pitch invalid: pitch=" +
+        row_pitch.to_string() +
+        " bytes=" +
+        bytes.length().to_string() +
+        " detail=" +
+        e,
+      )
+    Ok(_) => ()
   }
   Ok({
     width: self.width,
@@ -667,4 +743,198 @@ fn canvas_write_commands(commands : Array[CanvasCommand]) -> Bytes {
     }
   }
   buf.to_bytes()
+}
+
+///|
+/// Maximum width/height of a D3D11 2D texture
+/// (D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION). Both the MoonBit host wrapper and
+/// the native stub reject larger dimensions before creating any texture.
+pub const CANVAS_GPU_MAX_DIMENSION : Int32 = 16384
+
+///|
+/// Largest signed 32-bit value; byte sizes/offsets must stay within this.
+const CANVAS_I32_MAX : Int32 = 2147483647
+
+///|
+/// Checked positive Int32 multiplication. The division upper bound
+/// (`a <= INT32_MAX / b`) is evaluated before multiplying, so neither the
+/// multiplication nor any later widening can overflow. Non-positive operands
+/// and results beyond Int32 are rejected.
+pub fn canvas_checked_mul_positive(
+  a : Int32,
+  b : Int32,
+) -> Result[Int32, String] {
+  if a <= 0 || b <= 0 {
+    return Err(
+      "canvas size operands must be positive: a=" +
+      a.to_string() +
+      " b=" +
+      b.to_string(),
+    )
+  }
+  if a > CANVAS_I32_MAX / b {
+    return Err(
+      "canvas size multiplication overflows Int32: " +
+      a.to_string() +
+      "*" +
+      b.to_string(),
+    )
+  }
+  let product = a * b
+  if product <= 0 {
+    return Err(
+      "canvas size multiplication invalid: " +
+      a.to_string() +
+      "*" +
+      b.to_string(),
+    )
+  }
+  Ok(product)
+}
+
+///|
+/// Checked non-negative multiplied offset (used by pixel offset math); zero
+/// operands are allowed, negatives rejected, and division bounds are checked
+/// before multiplying.
+fn canvas_checked_mul_nonnegative(
+  a : Int32,
+  b : Int32,
+) -> Result[Int32, String] {
+  if a < 0 || b < 0 {
+    return Err("canvas offset operands must be non-negative")
+  }
+  if a == 0 || b == 0 {
+    return Ok(0)
+  }
+  if a > CANVAS_I32_MAX / b {
+    return Err("canvas offset multiplication overflows Int32")
+  }
+  let product = a * b
+  if product <= 0 {
+    return Err("canvas offset multiplication invalid")
+  }
+  Ok(product)
+}
+
+///|
+/// Checked packed RGBA/BGRA byte size: `row_bytes = width * 4`, then
+/// `total = row_bytes * height`, each step validated by a division upper bound
+/// before multiplying. This helper intentionally does not apply the D3D11
+/// device dimension limit, so callers/tests can exercise Int32 overflow
+/// boundaries directly; host sizes also go through
+/// `canvas_gpu_validate_dimensions`.
+pub fn canvas_gpu_packed_size_bytes(
+  width : Int32,
+  height : Int32,
+) -> Result[Int32, String] {
+  let row_bytes = match canvas_checked_mul_positive(width, 4) {
+    Ok(v) => v
+    Err(e) => return Err("canvas row bytes invalid: " + e)
+  }
+  match canvas_checked_mul_positive(row_bytes, height) {
+    Ok(total) => Ok(total)
+    Err(e) => Err("canvas packed bytes invalid: " + e)
+  }
+}
+
+///|
+/// Validate a host texture size without allocating: positive, within the
+/// D3D11 2D texture dimension limit, then checked row (`width*4`) and total
+/// (`width*4*height`) byte sizes with division bounds before each multiply.
+pub fn canvas_gpu_validate_dimensions(
+  width : Int32,
+  height : Int32,
+) -> Result[Unit, String] {
+  if width <= 0 || height <= 0 {
+    return Err(
+      "canvas gpu host size must be positive: width=" +
+      width.to_string() +
+      " height=" +
+      height.to_string(),
+    )
+  }
+  if width > CANVAS_GPU_MAX_DIMENSION || height > CANVAS_GPU_MAX_DIMENSION {
+    return Err(
+      "canvas gpu host size exceeds device limit " +
+      CANVAS_GPU_MAX_DIMENSION.to_string() +
+      ": width=" +
+      width.to_string() +
+      " height=" +
+      height.to_string(),
+    )
+  }
+  // The device limit already bounds these, but keep the division-bound checks
+  // explicit so each multiply is proven safe rather than inferred.
+  let row_bytes = match canvas_checked_mul_positive(width, 4) {
+    Ok(v) => v
+    Err(e) => return Err("canvas gpu host size invalid: " + e)
+  }
+  match canvas_checked_mul_positive(row_bytes, height) {
+    Ok(_) => Ok(())
+    Err(e) => Err("canvas gpu host size invalid: " + e)
+  }
+}
+
+///|
+/// Validate readback geometry and return the checked required byte count
+/// (`row_pitch * height`):
+/// 1. width/height positive and within the device limit, checked row bytes;
+/// 2. row_pitch positive and >= width*4 (padding allowed);
+/// 3. actual buffer length positive and `row_pitch <= bytes_len / height`
+///    (division upper bound) before computing `row_pitch * height`;
+/// 4. final required count positive and <= actual buffer length.
+pub fn canvas_gpu_validate_readback(
+  width : Int32,
+  height : Int32,
+  row_pitch : Int32,
+  bytes_len : Int32,
+) -> Result[Int32, String] {
+  match canvas_gpu_validate_dimensions(width, height) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  let row_bytes = match canvas_checked_mul_positive(width, 4) {
+    Ok(v) => v
+    Err(e) => return Err("canvas readback row bytes invalid: " + e)
+  }
+  if row_pitch <= 0 {
+    return Err(
+      "canvas readback row pitch must be positive: pitch=" +
+      row_pitch.to_string(),
+    )
+  }
+  if row_pitch < row_bytes {
+    return Err(
+      "canvas readback row pitch too small: pitch=" +
+      row_pitch.to_string() +
+      " min=" +
+      row_bytes.to_string(),
+    )
+  }
+  if bytes_len <= 0 {
+    return Err(
+      "canvas readback buffer length must be positive: bytes=" +
+      bytes_len.to_string(),
+    )
+  }
+  if row_pitch > bytes_len / height {
+    return Err(
+      "canvas readback buffer too short: bytes=" +
+      bytes_len.to_string() +
+      " pitch=" +
+      row_pitch.to_string() +
+      " height=" +
+      height.to_string(),
+    )
+  }
+  let required = row_pitch * height
+  if required <= 0 || required > bytes_len {
+    return Err(
+      "canvas readback buffer too short: bytes=" +
+      bytes_len.to_string() +
+      " required=" +
+      required.to_string(),
+    )
+  }
+  Ok(required)
 }
