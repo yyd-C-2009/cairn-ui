@@ -545,6 +545,7 @@ fn run_perf(force_warp : Bool) -> Unit {
 fn main {
   let args = @env.args()
   let mut force_warp = false
+  let mut diagnostics = false
   let mut mode = 0
   let mut i = 1
   let n = args.length()
@@ -552,6 +553,8 @@ fn main {
     let a = args[i]
     if a == "--warp" {
       force_warp = true
+    } else if a == "--diagnostics" {
+      diagnostics = true
     } else if a == "--smoke" {
       mode = 1
     } else if a == "--perf" {
@@ -562,7 +565,7 @@ fn main {
       mode = 4
     } else if a == "--help" || a == "-h" {
       println(
-        "Usage: desktop [--warp] [--worksheet-smoke | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
+        "Usage: desktop [--warp] [--diagnostics] [--worksheet-smoke | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --diagnostics: print focus/DPI/input/IME/candidate/wheel/frame/GPU display validity (no raw text)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
       )
       exit(0)
     }
@@ -577,7 +580,7 @@ fn main {
   } else if mode == 4 {
     run_interactive(force_warp)
   } else {
-    run_worksheet_interactive(force_warp)
+    run_worksheet_interactive(force_warp, diagnostics)
   }
 }
 
@@ -611,7 +614,7 @@ fn create_worksheet_runtime(
 }
 
 ///|
-fn run_worksheet_interactive(force_warp : Bool) -> Unit {
+fn run_worksheet_interactive(force_warp : Bool, diagnostics : Bool) -> Unit {
   let rt = create_worksheet_runtime(
     true,
     "Cairn UI R4 Mixed Worksheet",
@@ -621,7 +624,12 @@ fn run_worksheet_interactive(force_warp : Bool) -> Unit {
     1200,
     50000,
   )
+  rt.set_diagnostics_enabled(diagnostics)
   println("R4_WORKSHEET START " + describe_device(rt.device_info()))
+  println(
+    "R4_WORKSHEET CONTROLS: Theme button(8,6,88,22) Grid checkbox(104,9,16,16) Zoom slider(230,6,150,22) Open(392,6,64,22) Save(464,6,64,22) | Tab/click editor blocks | Ctrl+wheel over chart zooms, drag chart pans | Ctrl+O open, Ctrl+S save, Ctrl+T theme | close window to exit",
+  )
+  let mut last_diag_us = 0L
   while !rt.should_close() {
     let now = @task_queue.monotonic_time_us()
     match rt.step(now, 1) {
@@ -634,6 +642,10 @@ fn run_worksheet_interactive(force_warp : Bool) -> Unit {
         if rt.should_close() {
           break
         }
+        if diagnostics && (events > 0L || now - last_diag_us >= 250_000L) {
+          println(rt.diagnostics_line())
+          last_diag_us = now
+        }
         if !rendered && events == 0L {
           rt.wait_for_message()
         } else if rendered {
@@ -641,6 +653,9 @@ fn run_worksheet_interactive(force_warp : Bool) -> Unit {
         }
       }
     }
+  }
+  if diagnostics {
+    println(rt.diagnostics_line())
   }
   println(rt.worksheet_info_line())
   rt.close()

@@ -15,6 +15,319 @@ fn r4_ws_snapshot(ws : R4Worksheet, engine : @directwrite.TextEngine, seq : Int6
 }
 
 ///|
+fn r4_ws_px(rt : R4WorksheetRuntime, dip : Double) -> Int32 {
+  (dip * rt.scale() + 0.5).to_int()
+}
+
+///|
+test "r4 worksheet production wiring routes real Win32 input and controls" {
+  let rt = match
+    R4WorksheetRuntime::create(
+      false,
+      "Cairn R4 wiring test",
+      640.0,
+      520.0,
+      true,
+      120,
+      1000,
+    ) {
+    Err(e) => fail("worksheet runtime create failed: " + e)
+    Ok(r) => r
+  }
+  defer rt.close()
+  rt.set_suppress_dialogs(true)
+  let now0 = @tracing.qpc_now_us()
+  // Click inside the editor block after revealing it: real WM_LBUTTONDOWN/UP.
+  match rt.reveal_editor_block(8) {
+    Ok(_) => ()
+    Err(e) => fail("reveal failed: " + e)
+  }
+  match rt.set_editor_text_block(8, "abcdef") {
+    Ok(_) => ()
+    Err(e) => fail("set editor text failed: " + e)
+  }
+  let ex = r4_ws_px(rt, 30.0)
+  let ey = r4_ws_px(rt, 50.0)
+  match rt.test_send_pointer_down(ex, ey, now0) {
+    Ok(_) => ()
+    Err(e) => fail("pointer down failed: " + e)
+  }
+  match rt.test_send_pointer_up(ex, ey, now0) {
+    Ok(_) => ()
+    Err(e) => fail("pointer up failed: " + e)
+  }
+  if !rt.diagnostics_line().contains("focus=editor8") {
+    fail("click did not focus editor block 8: " + rt.diagnostics_line())
+  }
+  // Keyboard message chain: Home, chars (ASCII/CJK/surrogate pair), Backspace.
+  match rt.test_send_key(36, true, now0 + 1L) {
+    Ok(_) => ()
+    Err(e) => fail("home key failed: " + e)
+  }
+  match rt.test_send_char(0x41, now0 + 2L) {
+    Ok(_) => ()
+    Err(e) => fail("char A failed: " + e)
+  }
+  match rt.test_send_char(0x4E2D, now0 + 3L) {
+    Ok(_) => ()
+    Err(e) => fail("char CJK failed: " + e)
+  }
+  match rt.test_send_char(0xD83D, now0 + 4L) {
+    Ok(_) => ()
+    Err(e) => fail("high surrogate failed: " + e)
+  }
+  match rt.test_send_char(0xDE00, now0 + 5L) {
+    Ok(_) => ()
+    Err(e) => fail("low surrogate failed: " + e)
+  }
+  if rt.focused_editor_text() != "A中😀abcdef" {
+    fail("real char routing mismatch: " + rt.focused_editor_text())
+  }
+  match rt.test_send_key(8, true, now0 + 6L) {
+    Ok(_) => ()
+    Err(e) => fail("backspace failed: " + e)
+  }
+  if rt.focused_editor_text() != "A中abcdef" {
+    fail("backspace did not delete emoji pair: " + rt.focused_editor_text())
+  }
+  // Ctrl+A / Ctrl+C / Ctrl+V / Ctrl+Z / Ctrl+Y through real key messages with
+  // modifier state carried by the window input message.
+  match rt.test_send_key_mods(65, true, false, false, now0 + 7L) {
+    Ok(_) => ()
+    Err(e) => fail("ctrl+a failed: " + e)
+  }
+  let sel = rt.focused_editor_selection()
+  if sel.start_utf16 != 0 || sel.end_utf16 != 8 {
+    fail(
+      "ctrl+a selection wrong: \{sel.start_utf16}..\{sel.end_utf16}",
+    )
+  }
+  match rt.test_send_key_mods(67, true, false, false, now0 + 8L) {
+    Ok(_) => ()
+    Err(e) => fail("ctrl+c failed: " + e)
+  }
+  // Collapse the selection to the line end before pasting so insertion is
+  // observable (pasting over the identical selection keeps the same bytes).
+  match rt.test_send_key(35, true, now0 + 9L) {
+    Ok(_) => ()
+    Err(e) => fail("end key failed: " + e)
+  }
+  match rt.test_send_key_mods(86, true, false, false, now0 + 9L) {
+    Ok(_) => ()
+    Err(e) => fail("ctrl+v failed: " + e)
+  }
+  if rt.focused_editor_text() != "A中abcdefA中abcdef" {
+    fail("paste failed: " + rt.focused_editor_text())
+  }
+  match rt.test_send_key_mods(90, true, false, false, now0 + 10L) {
+    Ok(_) => ()
+    Err(e) => fail("ctrl+z failed: " + e)
+  }
+  if rt.focused_editor_text() != "A中abcdef" {
+    fail("undo failed: " + rt.focused_editor_text())
+  }
+  match rt.test_send_key_mods(89, true, false, false, now0 + 11L) {
+    Ok(_) => ()
+    Err(e) => fail("ctrl+y failed: " + e)
+  }
+  if rt.focused_editor_text() != "A中abcdefA中abcdef" {
+    fail("redo failed: " + rt.focused_editor_text())
+  }
+  // Pointer drag selection through WM_MOUSEMOVE while captured.
+  match rt.set_editor_text_block(8, "selectable text line") {
+    Ok(_) => ()
+    Err(e) => fail("reset editor text failed: " + e)
+  }
+  let x0 = r4_ws_px(rt, 23.0)
+  let x1 = r4_ws_px(rt, 95.0)
+  match rt.test_send_pointer_down(x0, ey, now0 + 12L) {
+    Ok(_) => ()
+    Err(e) => fail("drag down failed: " + e)
+  }
+  match rt.test_send_pointer_move(x1, ey, now0 + 13L) {
+    Ok(_) => ()
+    Err(e) => fail("drag move failed: " + e)
+  }
+  match rt.test_send_pointer_up(x1, ey, now0 + 14L) {
+    Ok(_) => ()
+    Err(e) => fail("drag up failed: " + e)
+  }
+  if rt.focused_editor_selection().is_empty() {
+    fail("mouse drag did not select text")
+  }
+  // Multiple editor blocks keep independent state.
+  if rt.set_editor_text_block(18, "block eighteen") is Err(e) {
+    fail("set block 18 failed: " + e)
+  }
+  rt.focus_editor_block(18)
+  match rt.test_send_char(0x58, now0 + 15L) {
+    Ok(_) => ()
+    Err(e) => fail("block18 char failed: " + e)
+  }
+  if rt.editor_text_block(8) != "selectable text line" {
+    fail("editing block 18 changed block 8: " + rt.editor_text_block(8))
+  }
+  if !rt.editor_text_block(18).contains("X") {
+    fail("block 18 edit missing: " + rt.editor_text_block(18))
+  }
+  // Wheel default scrolls page even over a chart; Ctrl+wheel over chart zooms.
+  match rt.reveal_editor_block(7) {
+    Ok(_) => ()
+    Err(e) => fail("reveal chart failed: " + e)
+  }
+  let before_scroll = rt.scroll_offset()
+  let cx = r4_ws_px(rt, 120.0)
+  let cy = r4_ws_px(rt, 90.0)
+  match rt.test_send_wheel(-120, cx, cy, false, now0 + 16L) {
+    Ok(_) => ()
+    Err(e) => fail("page wheel failed: " + e)
+  }
+  if rt.last_wheel_target() != "page" || rt.scroll_offset() <= before_scroll {
+    fail(
+      "wheel over chart did not scroll page: target=\{rt.last_wheel_target()} offset=\{rt.scroll_offset()}",
+    )
+  }
+  let offset_before_zoom = rt.scroll_offset()
+  let zoom_before = rt.info().zoom
+  match rt.test_send_wheel(120, cx, cy, true, now0 + 17L) {
+    Ok(_) => ()
+    Err(e) => fail("chart ctrl wheel failed: " + e)
+  }
+  if rt.last_wheel_target() != "chart" ||
+    rt.info().zoom == zoom_before ||
+    (rt.scroll_offset() - offset_before_zoom).abs() > 0.001 {
+    fail(
+      "ctrl+wheel chart consumption wrong: target=\{rt.last_wheel_target()} zoom=\{rt.info().zoom} scroll=\{rt.scroll_offset()}",
+    )
+  }
+  // Toolbar controls are real clickable entries.
+  let was_dark = rt.is_dark()
+  ignore(rt.test_send_pointer_down(r4_ws_px(rt, 20.0), r4_ws_px(rt, 15.0), now0 + 18L))
+  ignore(rt.test_send_pointer_up(r4_ws_px(rt, 20.0), r4_ws_px(rt, 15.0), now0 + 18L))
+  if rt.is_dark() == was_dark {
+    fail("theme toolbar button did not toggle theme")
+  }
+  let checked0 = rt.toolbar_checked()
+  ignore(rt.test_send_pointer_down(r4_ws_px(rt, 110.0), r4_ws_px(rt, 15.0), now0 + 19L))
+  ignore(rt.test_send_pointer_up(r4_ws_px(rt, 110.0), r4_ws_px(rt, 15.0), now0 + 19L))
+  if rt.toolbar_checked() == checked0 {
+    fail("checkbox toolbar control did not toggle")
+  }
+  let slider0 = rt.toolbar_slider()
+  ignore(rt.test_send_pointer_down(r4_ws_px(rt, 310.0), r4_ws_px(rt, 15.0), now0 + 20L))
+  ignore(rt.test_send_pointer_up(r4_ws_px(rt, 310.0), r4_ws_px(rt, 15.0), now0 + 20L))
+  if (rt.toolbar_slider() - slider0).abs() < 0.01 {
+    fail("slider toolbar control did not change value")
+  }
+  ignore(rt.test_send_pointer_down(r4_ws_px(rt, 410.0), r4_ws_px(rt, 15.0), now0 + 21L))
+  ignore(rt.test_send_pointer_up(r4_ws_px(rt, 410.0), r4_ws_px(rt, 15.0), now0 + 21L))
+  if !rt.status().contains("open dialog requested") {
+    fail("Open button did not request dialog: " + rt.status())
+  }
+  ignore(rt.test_send_pointer_down(r4_ws_px(rt, 480.0), r4_ws_px(rt, 15.0), now0 + 22L))
+  ignore(rt.test_send_pointer_up(r4_ws_px(rt, 480.0), r4_ws_px(rt, 15.0), now0 + 22L))
+  if !rt.status().contains("save dialog requested") {
+    fail("Save button did not request dialog: " + rt.status())
+  }
+  // UIA action nodes describe the default worksheet controls and invoking a
+  // named node changes real worksheet state.
+  let dark_before_uia = rt.is_dark()
+  match rt.uia_invoke_by_name("Theme") {
+    Ok(actions) =>
+      if actions.length() != 1 || actions[0] != 1 {
+        fail("uia Theme action mismatch: \{actions}")
+      }
+    Err(e) => fail("uia invoke Theme failed: " + e)
+  }
+  if rt.is_dark() == dark_before_uia || rt.uia_action_count() < 1 {
+    fail("uia Theme action did not toggle worksheet state")
+  }
+  match rt.uia_invoke_by_name("NoSuchControl") {
+    Err(_) => ()
+    Ok(_) => fail("uia invoke unknown control unexpectedly succeeded")
+  }
+  // Capture lost cancels drag state safely.
+  ignore(rt.test_send_pointer_down(ex, ey, now0 + 23L))
+  ignore(rt.test_send_capture_lost(now0 + 24L))
+  ignore(rt.test_send_pointer_move(x1, ey, now0 + 25L))
+  // IME composition through the attached native host (window-subclass path).
+  rt.focus_editor_block(8)
+  ignore(rt.set_editor_text_block(8, ""))
+  let backend = rt.ime_backend_name()
+  if backend == "none" {
+    fail("attached IME host reported no backend: " + rt.ime_error())
+  }
+  let cap_ok = @ime.ime_environment_capability().himc_supported()
+  if cap_ok {
+    match rt.test_ime_start(now0 + 30L) {
+      Ok(_) => ()
+      Err(e) => fail("ime start failed: " + e)
+    }
+    match rt.test_ime_update("zhong", 5, now0 + 31L) {
+      Ok(_) => ()
+      Err(e) => fail("ime update failed: " + e)
+    }
+    if rt.focused_editor_preedit() != "zhong" {
+      fail("preedit not routed to editor: '\{rt.focused_editor_preedit()}'")
+    }
+    let dline = rt.diagnostics_line()
+    if !dline.contains("composing=true") || dline.contains("zhong") {
+      fail("diagnostics composing/content leak wrong: " + dline)
+    }
+    if rt.last_candidate_dip() is None {
+      fail("candidate missing during composition")
+    }
+    let cand_before = rt.last_candidate_dip()
+    // Scroll the page: candidate follows the editor block's new position.
+    ignore(rt.jump_to_offset(rt.scroll_offset() + 20.0))
+    ignore(rt.render_frame(now0 + 32L, 0))
+    let cand_after = rt.last_candidate_dip()
+    if cand_before is Some(a) && cand_after is Some(b) &&
+      (a.y - b.y).abs() < 0.5 && (a.x - b.x).abs() < 0.5 {
+      fail("candidate did not follow page scroll")
+    }
+    match rt.test_ime_commit("中", now0 + 33L) {
+      Ok(_) => ()
+      Err(e) => fail("ime commit failed: " + e)
+    }
+    if rt.focused_editor_text() != "中" {
+      fail("ime commit text wrong: " + rt.focused_editor_text())
+    }
+    // Duplicate commit for the same composition is suppressed.
+    match rt.test_ime_commit("中", now0 + 34L) {
+      Ok(_) => ()
+      Err(e) => fail("ime duplicate commit failed: " + e)
+    }
+    if rt.focused_editor_text() != "中" {
+      fail("duplicate ime commit inserted text: " + rt.focused_editor_text())
+    }
+    // WM_CHAR / WM_IME_CHAR echo of the committed text is suppressed once.
+    ignore(rt.test_send_char(0x4E2D, now0 + 34L))
+    if rt.focused_editor_text() != "中" {
+      fail("wm_char echo duplicated commit: " + rt.focused_editor_text())
+    }
+    ignore(rt.test_send_ime_char(0x4E2D, now0 + 34L))
+    if rt.focused_editor_text() != "中" {
+      fail("wm_ime_char echo duplicated commit: " + rt.focused_editor_text())
+    }
+    // Cancel clears composition without editing.
+    ignore(rt.test_ime_start(now0 + 35L))
+    ignore(rt.test_ime_update("ni", 2, now0 + 36L))
+    ignore(rt.test_ime_cancel(now0 + 37L))
+    if rt.focused_editor_preedit() != "" || rt.focused_editor_text() != "中" {
+      fail("ime cancel state wrong")
+    }
+  } else {
+    println("R4_IME_BLOCKED attached composition capability unavailable")
+  }
+  // Diagnostics line never prints raw text or clipboard content.
+  let final_diag = rt.diagnostics_line()
+  if final_diag.contains("selectable") || final_diag.contains("中") {
+    fail("diagnostics leaked user content: " + final_diag)
+  }
+}
+
+///|
 test "r4 worksheet mixed blocks build valid snapshots and change with input" {
   let engine = match @directwrite.TextEngine::new() {
     Err(e) => fail("engine failed: " + e)

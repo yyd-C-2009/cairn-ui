@@ -178,6 +178,95 @@ pub fn R4UiaBridge::add_control_node(
 }
 
 ///|
+/// Adds a semantic node backed by a worksheet-level action id rather than an
+/// R4UiSurface control. Used for the default worksheet's real toolbar and
+/// editor entries so UIA is not only proven on a separate smoke surface.
+pub fn R4UiaBridge::add_action_node(
+  self : R4UiaBridge,
+  name : String,
+  role : @accessibility.AriaRole,
+  bounds : @c.Rect,
+  patterns : Array[String],
+  action_id : Int32,
+) -> Result[Int32, String] {
+  let node_id = match
+    self.model.add_node(role, name, bounds, self.root_node, patterns) {
+    Err(e) => return Err("uia add action node: " + e)
+    Ok(id) => id
+  }
+  self.semantic_to_control.set(node_id, action_id)
+  Ok(node_id)
+}
+
+///|
+/// Returns worksheet action ids recorded by the UIA provider since the last
+/// poll (called on the UI thread from the runtime pump).
+pub fn R4UiaBridge::poll_invoked_actions(self : R4UiaBridge) -> Array[Int32] {
+  let out : Array[Int32] = []
+  if self.closed {
+    return out
+  }
+  let acts = self.host.actions()
+  for i in self.consumed_actions..<acts.length() {
+    let a = acts[i]
+    if a.kind is @accessibility.UiaActionKind::InvokeAction {
+      match self.semantic_to_control.get(a.node_id) {
+        Some(action_id) => out.push(action_id)
+        None => ()
+      }
+    }
+  }
+  if self.consumed_actions < acts.length() {
+    self.consumed_actions = acts.length()
+  }
+  out
+}
+
+///|
+/// Independent IUIAutomation client invoke by accessible name for action
+/// nodes; returns the newly recorded worksheet action ids.
+pub fn R4UiaBridge::invoke_action_by_name(
+  self : R4UiaBridge,
+  name : String,
+) -> Result[Array[Int32], String] {
+  if self.closed {
+    return Err("uia bridge closed")
+  }
+  let client = match @accessibility.UiaClient::new() {
+    Err(e) => return Err("uia client: " + e)
+    Ok(c) => c
+  }
+  let root = match client.element_from_handle(self.host.hwnd()) {
+    Err(e) => {
+      client.release()
+      return Err("uia element_from_handle: " + e.message())
+    }
+    Ok(r) => r
+  }
+  let target = match root.find_by_name(name) {
+    Err(e) => {
+      root.release()
+      client.release()
+      return Err("uia find_by_name: " + e.message())
+    }
+    Ok(None) => {
+      root.release()
+      client.release()
+      return Err("uia element not found: " + name)
+    }
+    Ok(Some(el)) => el
+  }
+  let inv = target.invoke()
+  target.release()
+  root.release()
+  client.release()
+  match inv {
+    Err(e) => Err("uia invoke: " + e.message())
+    Ok(_) => Ok(self.poll_invoked_actions())
+  }
+}
+
+///|
 pub fn R4UiaBridge::publish(self : R4UiaBridge) -> Result[Unit, String] {
   if self.closed {
     return Err("uia bridge closed")

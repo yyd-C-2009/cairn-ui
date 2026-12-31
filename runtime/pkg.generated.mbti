@@ -4,6 +4,7 @@ package "yyd-C-2009/cairn-ui/runtime"
 import {
   "moonbitlang/core/debug",
   "yyd-C-2009/cairn-ui/contracts",
+  "yyd-C-2009/cairn-ui/modules/accessibility",
   "yyd-C-2009/cairn-ui/modules/animation",
   "yyd-C-2009/cairn-ui/modules/charts",
   "yyd-C-2009/cairn-ui/modules/containers",
@@ -13,6 +14,7 @@ import {
   "yyd-C-2009/cairn-ui/modules/dxgi_device",
   "yyd-C-2009/cairn-ui/modules/editor",
   "yyd-C-2009/cairn-ui/modules/frame_stats",
+  "yyd-C-2009/cairn-ui/modules/ime",
   "yyd-C-2009/cairn-ui/modules/input",
   "yyd-C-2009/cairn-ui/modules/layout",
   "yyd-C-2009/cairn-ui/modules/math_layout",
@@ -41,6 +43,8 @@ pub fn r4_display_refresh_period_us() -> Int64
 pub fn r4_sample_formula() -> @math_layout.MathExpr
 
 pub fn r4_screen_metrics() -> (Int32, Int32, Int32)
+
+pub fn r4_worksheet_toolbar_height() -> Double
 
 pub fn validate_queue_final(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
 
@@ -249,6 +253,7 @@ pub impl @contracts.LineHitTester for R4DwriteHitTester
 pub struct R4EditorSession {
   // private fields
 }
+pub fn R4EditorSession::cancel_pointer_drag(Self) -> Unit
 pub fn R4EditorSession::caret(Self) -> Int32
 pub fn R4EditorSession::close_ime_host(Self) -> Unit
 pub fn R4EditorSession::cursor_rect(Self) -> @contracts.Rect
@@ -261,6 +266,7 @@ pub fn R4EditorSession::ime_backend_name(Self) -> String
 pub fn R4EditorSession::ime_candidate_dip(Self) -> @contracts.Rect?
 pub fn R4EditorSession::ime_candidate_px(Self) -> @contracts.Rect?
 pub fn R4EditorSession::ime_candidate_updates(Self) -> Int32
+pub fn R4EditorSession::ime_event(Self, @contracts.ImeEvent) -> @editor.EditorOutcome
 pub fn R4EditorSession::ime_event_count(Self) -> Int32
 pub fn R4EditorSession::ime_test_blur(Self) -> Result[Unit, String]
 pub fn R4EditorSession::ime_test_cancel(Self) -> Result[Unit, String]
@@ -273,23 +279,32 @@ pub fn R4EditorSession::ime_test_start(Self) -> Result[Unit, String]
 pub fn R4EditorSession::ime_test_update(Self, String, Int32) -> Result[Unit, String]
 pub fn R4EditorSession::is_composing(Self) -> Bool
 pub fn R4EditorSession::key(Self, Int32, Bool, Bool, Int64) -> @editor.EditorOutcome
+pub fn R4EditorSession::key_with_mods(Self, Int32, Bool, Bool, Bool, Int64) -> @editor.EditorOutcome
+pub fn R4EditorSession::last_candidate_result(Self) -> String
 pub fn R4EditorSession::last_export_chars(Self) -> Int32
 pub fn R4EditorSession::last_export_nodes(Self) -> Int32
 pub fn R4EditorSession::line_count(Self) -> Int32
 pub fn R4EditorSession::line_end(Self, Int32) -> Int32
+pub fn R4EditorSession::line_height(Self) -> Double
+pub fn R4EditorSession::line_of_offset(Self, Int32) -> Int32
 pub fn R4EditorSession::line_start(Self, Int32) -> Int32
 pub fn R4EditorSession::measure_calls(Self) -> Int32
 pub fn R4EditorSession::new(String, @directwrite.TextEngine, &@contracts.Clipboard, Double, Double, Double, Int32) -> Result[Self, String]
 pub fn R4EditorSession::open_ime_host(Self, String, Double, Double, Bool) -> Result[Unit, String]
 pub fn R4EditorSession::pointer_down(Self, Double, Double) -> Unit
+pub fn R4EditorSession::pointer_move(Self, Double, Double) -> Unit
+pub fn R4EditorSession::pointer_up(Self, Double, Double) -> Unit
 pub fn R4EditorSession::preedit(Self) -> String
 pub fn R4EditorSession::pump_ime(Self) -> Result[Int32, String]
 pub fn R4EditorSession::read_line(Self, Int32) -> Result[String, @contracts.TextError]
 pub fn R4EditorSession::read_range(Self, Int32, Int32) -> Result[String, @contracts.TextError]
+pub fn R4EditorSession::refresh_candidate(Self) -> Unit
 pub fn R4EditorSession::replace_range(Self, Int32, Int32, String) -> Result[Int32, String]
 pub fn R4EditorSession::reset_measure_calls(Self) -> Unit
 pub fn R4EditorSession::scroll_offset(Self) -> Double
+pub fn R4EditorSession::selection(Self) -> @contracts.TextRange
 pub fn R4EditorSession::selection_text(Self) -> String
+pub fn R4EditorSession::set_candidate_offset(Self, Double, Double) -> Unit
 pub fn R4EditorSession::set_caret_offset_for_test(Self, Int32) -> Result[Unit, String]
 pub fn R4EditorSession::set_viewport(Self, Double, Int32, Double) -> Result[Unit, String]
 pub fn R4EditorSession::text(Self) -> String
@@ -460,12 +475,15 @@ pub fn R4UiSurface::widget_bounds(Self, Int32) -> @contracts.Rect?
 pub struct R4UiaBridge {
   // private fields
 }
+pub fn R4UiaBridge::add_action_node(Self, String, @accessibility.AriaRole, @contracts.Rect, Array[String], Int32) -> Result[Int32, String]
 pub fn R4UiaBridge::add_control_node(Self, R4UiSurface, Int32) -> Result[Int32, String]
 pub fn R4UiaBridge::close(Self) -> Unit
 pub fn R4UiaBridge::control_node(Self, Int32) -> Int32?
 pub fn R4UiaBridge::hwnd(Self) -> UInt64
+pub fn R4UiaBridge::invoke_action_by_name(Self, String) -> Result[Array[Int32], String]
 pub fn R4UiaBridge::invoke_by_name(Self, R4UiSurface, String) -> Result[Int32, String]
 pub fn R4UiaBridge::new(Int32, Int32, String) -> Result[Self, String]
+pub fn R4UiaBridge::poll_invoked_actions(Self) -> Array[Int32]
 pub fn R4UiaBridge::publish(Self) -> Result[Unit, String]
 pub fn R4UiaBridge::query_element(Self, String) -> Result[R4UiaElementInfo, String]
 pub fn R4UiaBridge::remove_control_node(Self, Int32) -> Result[Bool, String]
@@ -525,27 +543,57 @@ pub fn R4VirtualView::wheel_step_dip(Self) -> Double
 pub struct R4Worksheet {
   // private fields
 }
+pub fn R4Worksheet::apply_ime_event(Self, @ime.ImeWindowEvent, Int64) -> Unit
 pub fn R4Worksheet::build_snapshot(Self, Int64, Double, &@contracts.Measure, Int64) -> Result[@contracts.FrameSnapshot, String]
 pub fn R4Worksheet::clear_dirty(Self) -> Unit
 pub fn R4Worksheet::command_count(Self) -> Int32
 pub fn R4Worksheet::content_updates(Self) -> Int32
 pub fn R4Worksheet::dispose(Self) -> Unit
+pub fn R4Worksheet::editor_text_for_block(Self, Int32) -> String
+pub fn R4Worksheet::focus_first_editor(Self) -> Unit
+pub fn R4Worksheet::focused_candidate_dip(Self) -> @contracts.Rect?
+pub fn R4Worksheet::focused_editor_caret(Self) -> Int32
+pub fn R4Worksheet::focused_editor_index(Self) -> Int32?
+pub fn R4Worksheet::focused_editor_preedit(Self) -> String
+pub fn R4Worksheet::focused_editor_selection(Self) -> @contracts.TextRange
+pub fn R4Worksheet::focused_editor_text(Self) -> String
+pub fn R4Worksheet::hit_block_at(Self, Double, Double) -> (Int32, R4BlockKind, @contracts.Rect, @contracts.Rect)?
+pub fn R4Worksheet::ime_backend(Self) -> String
 pub fn R4Worksheet::info(Self) -> R4WorksheetInfo
 pub fn R4Worksheet::is_dark(Self) -> Bool
 pub fn R4Worksheet::is_dirty(Self) -> Bool
 pub fn R4Worksheet::jump_to_offset(Self, Double) -> Result[Unit, String]
 pub fn R4Worksheet::key_event(Self, Int32, Bool, Bool, Int64) -> Unit
+pub fn R4Worksheet::key_event_mods(Self, Int32, Bool, Bool, Bool, Int64) -> Unit
 pub fn R4Worksheet::last_signature(Self) -> Int64
 pub fn R4Worksheet::last_state_us(Self) -> Int64
+pub fn R4Worksheet::last_status(Self) -> String
+pub fn R4Worksheet::last_wheel_target(Self) -> String
 pub fn R4Worksheet::layout_pass(Self) -> Result[Unit, String]
 pub fn R4Worksheet::max_scroll_offset(Self) -> Double
 pub fn R4Worksheet::new(@directwrite.TextEngine, Double, Double, Int32, Int32) -> Result[Self, String]
+pub fn R4Worksheet::open_document(Self, String) -> Result[Unit, String]
 pub fn R4Worksheet::pan_chart(Self, Double, Double) -> Result[Unit, String]
+pub fn R4Worksheet::pointer_cancelled(Self) -> Unit
+pub fn R4Worksheet::pointer_down(Self, Double, Double, Int64) -> Unit
+pub fn R4Worksheet::pointer_move(Self, Double, Double) -> Unit
+pub fn R4Worksheet::pointer_up(Self, Double, Double) -> Unit
+pub fn R4Worksheet::request_open(Self) -> Unit
+pub fn R4Worksheet::request_save(Self) -> Unit
 pub fn R4Worksheet::scroll_offset(Self) -> Double
+pub fn R4Worksheet::set_editor_text_for_block(Self, Int32, String) -> Result[Unit, String]
+pub fn R4Worksheet::set_ime_backend(Self, String) -> Unit
+pub fn R4Worksheet::set_slider_value(Self, Double) -> Unit
+pub fn R4Worksheet::set_status(Self, String) -> Unit
 pub fn R4Worksheet::set_viewport(Self, Double, Double, Int32) -> Result[Unit, String]
+pub fn R4Worksheet::take_requested_open(Self) -> Bool
+pub fn R4Worksheet::take_requested_save(Self) -> Bool
+pub fn R4Worksheet::text_char_code(Self, Int32, Int64) -> Unit
 pub fn R4Worksheet::text_input(Self, String, Int64) -> Unit
+pub fn R4Worksheet::toggle_checkbox(Self) -> Unit
 pub fn R4Worksheet::toggle_theme(Self) -> Unit
 pub fn R4Worksheet::wheel(Self, Double, Int64) -> Result[Double, String]
+pub fn R4Worksheet::wheel_at(Self, Double, Double, Double, Bool, Int64) -> Result[Double, String]
 pub fn R4Worksheet::zoom_chart(Self, Double) -> Result[Unit, String]
 
 pub(all) struct R4WorksheetInfo {
@@ -563,9 +611,20 @@ pub struct R4WorksheetRuntime {
   // private fields
 }
 pub fn R4WorksheetRuntime::close(Self) -> Unit
+pub fn R4WorksheetRuntime::content_updates(Self) -> Int32
 pub fn R4WorksheetRuntime::create(Bool, String, Double, Double, Bool, Int32, Int32) -> Result[Self, String]
 pub fn R4WorksheetRuntime::device_info(Self) -> @dxgi_device.DeviceInfo
+pub fn R4WorksheetRuntime::diagnostics_enabled(Self) -> Bool
+pub fn R4WorksheetRuntime::diagnostics_line(Self) -> String
+pub fn R4WorksheetRuntime::dpi(Self) -> Int32
+pub fn R4WorksheetRuntime::editor_text_block(Self, Int32) -> String
+pub fn R4WorksheetRuntime::focus_editor_block(Self, Int32) -> Unit
+pub fn R4WorksheetRuntime::focused_editor_preedit(Self) -> String
+pub fn R4WorksheetRuntime::focused_editor_selection(Self) -> @contracts.TextRange
+pub fn R4WorksheetRuntime::focused_editor_text(Self) -> String
 pub fn R4WorksheetRuntime::frames_rendered(Self) -> Int64
+pub fn R4WorksheetRuntime::ime_backend_name(Self) -> String
+pub fn R4WorksheetRuntime::ime_error(Self) -> String
 pub fn R4WorksheetRuntime::info(Self) -> R4WorksheetInfo
 pub fn R4WorksheetRuntime::info_dirty(Self) -> Bool
 pub fn R4WorksheetRuntime::inject_key(Self, Int32, Int64) -> Unit
@@ -574,25 +633,55 @@ pub fn R4WorksheetRuntime::inject_wheel(Self, Double, Int64) -> Result[Double, S
 pub fn R4WorksheetRuntime::is_dark(Self) -> Bool
 pub fn R4WorksheetRuntime::is_warp(Self) -> Bool
 pub fn R4WorksheetRuntime::jump_to_offset(Self, Double) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::last_candidate_dip(Self) -> @contracts.Rect?
+pub fn R4WorksheetRuntime::last_frame_us(Self) -> Int64
+pub fn R4WorksheetRuntime::last_input_kind(Self) -> String
+pub fn R4WorksheetRuntime::last_input_route(Self) -> String
 pub fn R4WorksheetRuntime::last_record(Self) -> R4FrameRecord?
 pub fn R4WorksheetRuntime::last_signature(Self) -> Int64
+pub fn R4WorksheetRuntime::last_wheel_target(Self) -> String
 pub fn R4WorksheetRuntime::mark_dirty(Self) -> Unit
 pub fn R4WorksheetRuntime::max_scroll_offset(Self) -> Double
 pub fn R4WorksheetRuntime::minimize_for_test(Self) -> Unit
 pub fn R4WorksheetRuntime::pump_and_dispatch(Self, Int64) -> Result[Int64, String]
 pub fn R4WorksheetRuntime::render_frame(Self, Int64, Int32) -> Result[Bool, String]
 pub fn R4WorksheetRuntime::request_close(Self) -> Unit
+pub fn R4WorksheetRuntime::request_close_test(Self) -> Unit
 pub fn R4WorksheetRuntime::reset_trace_records(Self) -> Unit
 pub fn R4WorksheetRuntime::resize_client_px(Self, Int32, Int32) -> Result[Unit, String]
 pub fn R4WorksheetRuntime::resize_window(Self, Double, Double) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::reveal_editor_block(Self, Int32) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::scale(Self) -> Double
 pub fn R4WorksheetRuntime::scroll_offset(Self) -> Double
+pub fn R4WorksheetRuntime::set_diagnostics_enabled(Self, Bool) -> Unit
+pub fn R4WorksheetRuntime::set_editor_text_block(Self, Int32, String) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::set_suppress_dialogs(Self, Bool) -> Unit
 pub fn R4WorksheetRuntime::should_close(Self) -> Bool
+pub fn R4WorksheetRuntime::status(Self) -> String
 pub fn R4WorksheetRuntime::step(Self, Int64, Int32) -> Result[(Int64, Bool), String]
+pub fn R4WorksheetRuntime::test_ime_cancel(Self, Int64) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::test_ime_commit(Self, String, Int64) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::test_ime_start(Self, Int64) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::test_ime_update(Self, String, Int32, Int64) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::test_send_capture_lost(Self, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_char(Self, Int32, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_focus(Self, Bool, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_ime_char(Self, Int32, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_key(Self, Int32, Bool, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_key_mods(Self, Int32, Bool, Bool, Bool, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_pointer_down(Self, Int32, Int32, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_pointer_move(Self, Int32, Int32, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_pointer_up(Self, Int32, Int32, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::test_send_wheel(Self, Int32, Int32, Int32, Bool, Int64) -> Result[Int64, String]
 pub fn R4WorksheetRuntime::toggle_theme(Self) -> Unit
+pub fn R4WorksheetRuntime::toolbar_checked(Self) -> Bool
+pub fn R4WorksheetRuntime::toolbar_slider(Self) -> Double
 pub fn R4WorksheetRuntime::trace_etw_enabled(Self) -> Bool
 pub fn R4WorksheetRuntime::trace_gpu_ring_available(Self) -> Bool
 pub fn R4WorksheetRuntime::trace_jsonl(Self) -> String
 pub fn R4WorksheetRuntime::trace_records(Self) -> Array[R4FrameRecord]
+pub fn R4WorksheetRuntime::uia_action_count(Self) -> Int32
+pub fn R4WorksheetRuntime::uia_invoke_by_name(Self, String) -> Result[Array[Int32], String]
 pub fn R4WorksheetRuntime::wait_for_message(Self) -> Unit
 pub fn R4WorksheetRuntime::window_height_px(Self) -> Int32
 pub fn R4WorksheetRuntime::window_width_px(Self) -> Int32

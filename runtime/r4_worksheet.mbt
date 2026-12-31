@@ -3,6 +3,47 @@
 // DisplayList/FrameSnapshot, graphics render/present and frame tracing paths.
 
 ///|
+#borrow(path, out_ok)
+extern "C" fn r4_read_file_ffi(
+  path : Bytes,
+  path_len : Int32,
+  max_bytes : Int32,
+  out_ok : FixedArray[Int32],
+) -> Bytes = "cairn_r4_read_file_utf8"
+
+///|
+#borrow(path, data)
+extern "C" fn r4_write_file_ffi(
+  path : Bytes,
+  path_len : Int32,
+  data : Bytes,
+  data_len : Int32,
+) -> Int32 = "cairn_r4_write_file_utf8"
+
+///|
+fn r4_read_text_file(path : String) -> Result[String, String] {
+  let p = @utf8.encode(path)
+  let ok : FixedArray[Int32] = FixedArray::make(1, 0)
+  let data = r4_read_file_ffi(p, p.length(), 8 * 1024 * 1024, ok)
+  if ok[0] == 0 {
+    Err("read file failed: " + path)
+  } else {
+    Ok(@utf8.decode_lossy(data))
+  }
+}
+
+///|
+fn r4_write_text_file(path : String, text : String) -> Result[Unit, String] {
+  let p = @utf8.encode(path)
+  let data = @utf8.encode(text)
+  if r4_write_file_ffi(p, p.length(), data, data.length()) == 1 {
+    Ok(())
+  } else {
+    Err("write file failed: " + path)
+  }
+}
+
+///|
 pub(all) enum R4BlockKind {
   TextBlock
   FormulaBlock
@@ -39,7 +80,7 @@ pub struct R4Worksheet {
   priv heights : Array[Double]
   priv chart : R4ChartModel
   priv math : R4MathBlock
-  priv editor : R4EditorSession
+  priv editors : Map[Int32, R4EditorSession]
   priv clipboard_mock : @system_services.MockSystemProvider
   priv clipboard : R4ClipboardAdapter
   priv engine : @directwrite.TextEngine
@@ -57,8 +98,20 @@ pub struct R4Worksheet {
   priv mut content_updates : Int32
   priv mut dirty : Bool
   priv mut editor_focused : Bool
+  priv mut focused_editor : Int32?
   priv mut zoom_level : Double
-  priv editor_scroll_line : Int32
+  priv mut toolbar_checked : Bool
+  priv mut toolbar_slider : Double
+  priv mut slider_dragging : Bool
+  priv mut panning_chart : Bool
+  priv mut pan_last_x : Double
+  priv mut pan_last_y : Double
+  priv mut pending_high_surrogate : Int32
+  priv mut last_wheel_target : String
+  priv mut requested_open : Bool
+  priv mut requested_save : Bool
+  priv mut last_status : String
+  priv mut ime_backend_label : String
 }
 
 ///|
@@ -168,27 +221,14 @@ pub fn R4Worksheet::new(
   let math = R4MathBlock::new(r4_sample_formula())
   let mock = @system_services.MockSystemProvider::new()
   let adapter = R4ClipboardAdapter::new(mock)
-  let clip_iface : &@c.Clipboard = adapter
-  let editor = match
-    R4EditorSession::new(
-      "Cairn R4 worksheet editor\nsecond line of editable text\nthird line with 中文 and emoji\nfourth line for selection and undo",
-      engine,
-      clip_iface,
-      16.0,
-      120.0,
-      width - 32.0,
-      96,
-    ) {
-    Err(e) => return Err("worksheet editor: " + e)
-    Ok(s) => s
-  }
+  ignore(adapter)
   Ok({
     view,
     blocks,
     heights,
     chart,
     math,
-    editor,
+    editors: {},
     clipboard_mock: mock,
     clipboard: adapter,
     engine,
@@ -206,9 +246,163 @@ pub fn R4Worksheet::new(
     content_updates: 0,
     dirty: true,
     editor_focused: false,
+    focused_editor: None,
     zoom_level: 1.0,
-    editor_scroll_line: 0,
+    toolbar_checked: false,
+    toolbar_slider: 0.25,
+    slider_dragging: false,
+    panning_chart: false,
+    pan_last_x: 0.0,
+    pan_last_y: 0.0,
+    pending_high_surrogate: 0,
+    last_wheel_target: "page",
+    requested_open: false,
+    requested_save: false,
+    last_status: "",
+    ime_backend_label: "none",
   })
+}
+
+///|
+fn r4_editor_initial_text(block_index : Int32) -> String {
+  "Editor block \{block_index}: Cairn mixed worksheet\nsecond line of editable text with 中文 and emoji 😀\nthird line for cursor movement and selection drag\nfourth line: Home End Backspace Delete Enter Tab\nfifth line: Ctrl+A Ctrl+C Ctrl+X Ctrl+V Ctrl+Z Ctrl+Y\nsixth line: keep scrolling and edit beyond first four lines\nseventh line: isolated state for editor block \{block_index}"
+}
+
+///|
+fn R4Worksheet::editor_viewport_w(self : R4Worksheet) -> Double {
+  (self.width - 44.0).max(80.0)
+}
+
+///|
+fn R4Worksheet::editor_viewport_h(self : R4Worksheet) -> Double {
+  96.0
+}
+
+///|
+fn R4Worksheet::ensure_editor(self : R4Worksheet, idx : Int32) -> Result[Unit, String] {
+  if self.editors.contains(idx) {
+    return Ok(())
+  }
+  let clip_iface : &@c.Clipboard = self.clipboard
+  let session = match
+    R4EditorSession::new(
+      r4_editor_initial_text(idx),
+      self.engine,
+      clip_iface,
+      15.0,
+      self.editor_viewport_h(),
+      self.editor_viewport_w(),
+      self.dpi,
+    ) {
+    Err(e) => return Err("worksheet editor \{idx}: " + e)
+    Ok(s) => s
+  }
+  match session.set_viewport(
+    self.editor_viewport_w(),
+    self.dpi,
+    self.editor_viewport_h(),
+  ) {
+    Err(e) => return Err("worksheet editor viewport: " + e)
+    Ok(_) => ()
+  }
+  self.editors.set(idx, session)
+  Ok(())
+}
+
+///|
+fn R4Worksheet::focus_editor(self : R4Worksheet, idx : Int32) -> Unit {
+  if self.focused_editor is Some(prev) && prev == idx {
+    return
+  }
+  if self.focused_editor is Some(prev) {
+    match self.editors.get(prev) {
+      Some(ed) => {
+        ed.focus(false)
+        self.editors.set(prev, ed)
+      }
+      None => ()
+    }
+  }
+  if self.ensure_editor(idx) is Ok(_) {
+    match self.editors.get(idx) {
+      Some(ed) => {
+        ed.focus(true)
+        self.editors.set(idx, ed)
+      }
+      None => ()
+    }
+    self.focused_editor = Some(idx)
+    self.editor_focused = true
+    self.dirty = true
+  }
+}
+
+///|
+fn R4Worksheet::blur_editor(self : R4Worksheet) -> Unit {
+  if self.focused_editor is Some(prev) {
+    match self.editors.get(prev) {
+      Some(ed) => {
+        ed.focus(false)
+        self.editors.set(prev, ed)
+      }
+      None => ()
+    }
+  }
+  self.focused_editor = None
+  self.editor_focused = false
+  self.dirty = true
+}
+
+///|
+fn R4Worksheet::editor_indices(self : R4Worksheet) -> Array[Int32] {
+  let out : Array[Int32] = []
+  for i in 0..<self.blocks.length() {
+    if self.blocks[i] is EditorBlock {
+      out.push(i)
+    }
+  }
+  out
+}
+
+///|
+fn R4Worksheet::focus_next_editor(self : R4Worksheet, backwards : Bool) -> Unit {
+  let indices = self.editor_indices()
+  if indices.length() == 0 {
+    return
+  }
+  let target = match self.focused_editor {
+    None => {
+      let mut chosen = indices[0]
+      let mut found = false
+      let mut i = self.last_first
+      while i < self.last_last && !found {
+        if self.blocks[i] is EditorBlock {
+          chosen = i
+          found = true
+        }
+        i = i + 1
+      }
+      chosen
+    }
+    Some(cur) => {
+      let mut pos = 0
+      let mut found = false
+      for i in 0..<indices.length() {
+        if indices[i] == cur {
+          pos = i
+          found = true
+        }
+      }
+      if !found {
+        indices[0]
+      } else if backwards {
+        indices[(pos - 1 + indices.length()) % indices.length()]
+      } else {
+        indices[(pos + 1) % indices.length()]
+      }
+    }
+  }
+  self.focus_editor(target)
 }
 
 ///|
@@ -238,7 +432,11 @@ pub fn R4Worksheet::max_scroll_offset(self : R4Worksheet) -> Double {
 
 ///|
 pub fn R4Worksheet::jump_to_offset(self : R4Worksheet, offset : Double) -> Result[Unit, String] {
-  self.view.jump_to_offset(offset)
+  let r = self.view.jump_to_offset(offset)
+  if r is Ok(_) {
+    self.dirty = true
+  }
+  r
 }
 
 ///|
@@ -266,15 +464,57 @@ pub fn R4Worksheet::key_event(
   shift : Bool,
   now_us : Int64,
 ) -> Unit {
-  if code == 9 && !ctrl && !shift {
-    self.editor_focused = !self.editor_focused
-    self.editor.focus(self.editor_focused)
-    self.dirty = true
+  self.key_event_mods(code, ctrl, shift, false, now_us)
+}
+
+///|
+pub fn R4Worksheet::key_event_mods(
+  self : R4Worksheet,
+  code : Int32,
+  ctrl : Bool,
+  shift : Bool,
+  alt : Bool,
+  now_us : Int64,
+) -> Unit {
+  if code == 9 && !ctrl && !alt {
+    if self.focused_editor is Some(_) && shift {
+      self.focus_next_editor(true)
+    } else {
+      self.focus_next_editor(false)
+    }
     return
   }
-  if self.editor_focused {
-    ignore(self.editor.key(code, ctrl, shift, now_us))
-  } else {
+  if ctrl && !alt {
+    match code {
+      79 => {
+        self.requested_open = true
+        self.dirty = true
+        return
+      }
+      83 => {
+        self.requested_save = true
+        self.dirty = true
+        return
+      }
+      84 => {
+        self.toggle_theme()
+        return
+      }
+      _ => ()
+    }
+  }
+  let mut edited = false
+  if self.focused_editor is Some(idx) {
+    match self.editors.get(idx) {
+      Some(ed) => {
+        let out = ed.key_with_mods(code, ctrl, shift, alt, now_us)
+        edited = out.changed
+        self.editors.set(idx, ed)
+      }
+      None => ()
+    }
+  }
+  if !edited && self.focused_editor is None {
     match code {
       33 => {
         let cur = self.view.scroll_offset()
@@ -289,15 +529,230 @@ pub fn R4Worksheet::key_event(
       _ => ()
     }
   }
+  if edited {
+    self.content_updates = self.content_updates + 1
+  }
   self.dirty = true
 }
 
 ///|
 pub fn R4Worksheet::text_input(self : R4Worksheet, text : String, now_us : Int64) -> Unit {
-  if self.editor_focused {
-    ignore(self.editor.text_input(text, now_us))
+  if self.focused_editor is Some(idx) {
+    match self.editors.get(idx) {
+      Some(ed) => {
+        let out = ed.text_input(text, now_us)
+        if out.changed {
+          self.content_updates = self.content_updates + 1
+        }
+        self.editors.set(idx, ed)
+      }
+      None => ()
+    }
   }
   self.dirty = true
+}
+
+///|
+/// Routes one UTF-16 code unit from WM_CHAR/WM_IME_CHAR into the focused
+/// editor, reassembling surrogate pairs. This path is used when no native IME
+/// host is attached; the runtime instead feeds characters through the IME
+/// bridge so echo suppression stays active.
+pub fn R4Worksheet::text_char_code(self : R4Worksheet, code : Int32, now_us : Int64) -> Unit {
+  if self.focused_editor is None {
+    return
+  }
+  if code >= 0xD800 && code <= 0xDBFF {
+    self.pending_high_surrogate = code
+    return
+  }
+  if code >= 0xDC00 && code <= 0xDFFF {
+    if self.pending_high_surrogate != 0 {
+      let hi = self.pending_high_surrogate
+      self.pending_high_surrogate = 0
+      let cp = 0x10000 + ((hi - 0xD800) << 10) + (code - 0xDC00)
+      match cp.to_char() {
+        Some(c) => self.text_input(c.to_string(), now_us)
+        None => self.text_input("?", now_us)
+      }
+    }
+    return
+  }
+  self.pending_high_surrogate = 0
+  match code.to_char() {
+    Some(c) => self.text_input(c.to_string(), now_us)
+    None => self.text_input("?", now_us)
+  }
+}
+
+///|
+pub fn R4Worksheet::focused_editor_index(self : R4Worksheet) -> Int32? {
+  self.focused_editor
+}
+
+///|
+pub fn R4Worksheet::focused_editor_text(self : R4Worksheet) -> String {
+  match self.focused_editor {
+    Some(idx) =>
+      match self.editors.get(idx) {
+        Some(ed) => ed.text()
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+pub fn R4Worksheet::focused_editor_caret(self : R4Worksheet) -> Int32 {
+  match self.focused_editor {
+    Some(idx) =>
+      match self.editors.get(idx) {
+        Some(ed) => ed.caret()
+        None => 0
+      }
+    None => 0
+  }
+}
+
+///|
+pub fn R4Worksheet::focused_editor_selection(self : R4Worksheet) -> @c.TextRange {
+  match self.focused_editor {
+    Some(idx) =>
+      match self.editors.get(idx) {
+        Some(ed) => ed.selection()
+        None => { start_utf16: 0, end_utf16: 0 }
+      }
+    None => { start_utf16: 0, end_utf16: 0 }
+  }
+}
+
+///|
+pub fn R4Worksheet::focused_editor_preedit(self : R4Worksheet) -> String {
+  match self.focused_editor {
+    Some(idx) =>
+      match self.editors.get(idx) {
+        Some(ed) => ed.preedit()
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+pub fn R4Worksheet::editor_text_for_block(self : R4Worksheet, idx : Int32) -> String {
+  match self.editors.get(idx) {
+    Some(ed) => ed.text()
+    None => ""
+  }
+}
+
+///|
+pub fn R4Worksheet::set_editor_text_for_block(
+  self : R4Worksheet,
+  idx : Int32,
+  text : String,
+) -> Result[Unit, String] {
+  if self.ensure_editor(idx) is Err(e) {
+    return Err(e)
+  }
+  match self.editors.get(idx) {
+    Some(ed) => {
+      // Select all through the editor so caret/anchor/undo state stay in sync,
+      // then replace the selection with the requested text.
+      ignore(ed.key(65, true, false, 0L))
+      let out = ed.text_input(text, 0L)
+      self.editors.set(idx, ed)
+      match out.error {
+        Some(e) => Err(e)
+        None => {
+          self.content_updates = self.content_updates + 1
+          self.dirty = true
+          Ok(())
+        }
+      }
+    }
+    None => Err("editor block missing")
+  }
+}
+
+///|
+pub fn R4Worksheet::ime_backend(self : R4Worksheet) -> String {
+  self.ime_backend_label
+}
+
+///|
+pub fn R4Worksheet::set_ime_backend(self : R4Worksheet, label : String) -> Unit {
+  self.ime_backend_label = label
+}
+
+///|
+pub fn R4Worksheet::last_status(self : R4Worksheet) -> String {
+  self.last_status
+}
+
+///|
+pub fn R4Worksheet::set_status(self : R4Worksheet, status : String) -> Unit {
+  self.last_status = status
+  self.dirty = true
+}
+
+///|
+pub fn R4Worksheet::take_requested_open(self : R4Worksheet) -> Bool {
+  let v = self.requested_open
+  self.requested_open = false
+  v
+}
+
+///|
+pub fn R4Worksheet::take_requested_save(self : R4Worksheet) -> Bool {
+  let v = self.requested_save
+  self.requested_save = false
+  v
+}
+
+///|
+pub fn R4Worksheet::request_open(self : R4Worksheet) -> Unit {
+  self.requested_open = true
+}
+
+///|
+pub fn R4Worksheet::request_save(self : R4Worksheet) -> Unit {
+  self.requested_save = true
+}
+
+///|
+pub fn R4Worksheet::last_wheel_target(self : R4Worksheet) -> String {
+  self.last_wheel_target
+}
+
+///|
+pub fn R4Worksheet::toggle_checkbox(self : R4Worksheet) -> Unit {
+  self.toolbar_checked = !self.toolbar_checked
+  self.content_updates = self.content_updates + 1
+  self.dirty = true
+}
+
+///|
+pub fn R4Worksheet::set_slider_value(self : R4Worksheet, value : Double) -> Unit {
+  let old_zoom = self.zoom_level
+  let v = value.max(0.0).min(1.0)
+  self.toolbar_slider = v
+  let target = 0.5 + v * 2.0
+  if old_zoom > 0.0 && target > 0.0 {
+    let factor = target / old_zoom
+    match self.zoom_chart(factor) {
+      Ok(_) => ()
+      Err(_) => ()
+    }
+  }
+  self.dirty = true
+}
+
+///|
+pub fn R4Worksheet::focus_first_editor(self : R4Worksheet) -> Unit {
+  let indices = self.editor_indices()
+  if indices.length() > 0 {
+    self.focus_editor(indices[0])
+  }
 }
 
 ///|
@@ -365,9 +820,27 @@ pub fn R4Worksheet::set_viewport(
     Err(e) => return Err(e)
     Ok(_) => ()
   }
-  match self.editor.set_viewport((width - 32.0).max(80.0), dpi, (132.0 - 16.0).max(40.0)) {
-    Err(e) => return Err(e)
-    Ok(_) => ()
+  let indices = self.editor_indices()
+  for idx in indices {
+    match self.editors.get(idx) {
+      Some(ed) => {
+        match
+          ed.set_viewport(
+            self.editor_viewport_w(),
+            dpi,
+            self.editor_viewport_h(),
+          ) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
+        match ed.ime_test_dpi_change(dpi) {
+          Ok(_) => ()
+          Err(_) => ()
+        }
+        self.editors.set(idx, ed)
+      }
+      None => ()
+    }
   }
   self.chart.set_viewport({
     x: 0.0,
@@ -392,6 +865,41 @@ pub fn R4Worksheet::layout_pass(self : R4Worksheet) -> Result[Unit, String] {
 }
 
 ///|
+pub fn r4_worksheet_toolbar_height() -> Double {
+  34.0
+}
+
+///|
+fn r4_theme_button_rect() -> @c.Rect {
+  { x: 8.0, y: 6.0, w: 88.0, h: 22.0 }
+}
+
+///|
+fn r4_checkbox_rect() -> @c.Rect {
+  { x: 104.0, y: 9.0, w: 16.0, h: 16.0 }
+}
+
+///|
+fn r4_slider_rect() -> @c.Rect {
+  { x: 230.0, y: 6.0, w: 150.0, h: 22.0 }
+}
+
+///|
+fn r4_open_button_rect() -> @c.Rect {
+  { x: 392.0, y: 6.0, w: 64.0, h: 22.0 }
+}
+
+///|
+fn r4_save_button_rect() -> @c.Rect {
+  { x: 464.0, y: 6.0, w: 64.0, h: 22.0 }
+}
+
+///|
+fn r4_rect_contains(r : @c.Rect, x : Double, y : Double) -> Bool {
+  x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+}
+
+///|
 /// Display list generation for the current visible range (after layout_pass).
 pub fn R4Worksheet::build_snapshot(
   self : R4Worksheet,
@@ -408,7 +916,14 @@ pub fn R4Worksheet::build_snapshot(
   let ops : Array[@c.DrawOp] = []
   let viewport : @c.Rect = { x: 0.0, y: 0.0, w: self.width, h: self.height }
   ops.push(@c.DrawOp::Fill(viewport, bg))
-  ops.push(@c.DrawOp::PushClip(viewport))
+  let toolbar_h = r4_worksheet_toolbar_height()
+  let content_clip : @c.Rect = {
+    x: 0.0,
+    y: toolbar_h,
+    w: self.width,
+    h: (self.height - toolbar_h).max(1.0),
+  }
+  ops.push(@c.DrawOp::PushClip(content_clip))
   let mut visible = 0
   let mut i = self.last_first
   while i < self.last_last {
@@ -420,10 +935,11 @@ pub fn R4Worksheet::build_snapshot(
     match rect {
       None => ()
       Some(rect) =>
-        if rect.y + rect.h > 0.0 && rect.y < self.height {
+        if rect.y + toolbar_h + rect.h > toolbar_h &&
+          rect.y + toolbar_h < self.height {
           visible = visible + 1
           let bx = 12.0
-          let by = rect.y + 4.0
+          let by = rect.y + toolbar_h + 4.0
           let bw = (self.width - 24.0).max(40.0)
           let bh = (rect.h - 8.0).max(10.0)
           let inner : @c.Rect = { x: bx, y: by, w: bw, h: bh }
@@ -472,35 +988,95 @@ pub fn R4Worksheet::build_snapshot(
               ops.push(@c.DrawOp::Text("chart block \{i} zoom=\{self.zoom_level}", label, 12.0, accent))
             }
             EditorBlock => {
-              let line_count = self.editor.line_count().min(4)
-              for l in 0..<line_count {
-                let text = match self.editor.read_line((self.editor_scroll_line + l).min(line_count - 1)) {
-                  Ok(t) => t
-                  Err(_) => ""
+              ignore(self.ensure_editor(i))
+              match self.editors.get(i) {
+                None => ()
+                Some(ed) => {
+                  let line_h = ed.line_height().max(1.0)
+                  let line_count = ed.line_count()
+                  let scroll = ed.scroll_offset()
+                  let first_line = (scroll / line_h).floor().to_int().max(0)
+                  let visible_lines = (((bh - 12.0) / line_h).ceil().to_int()).max(1) + 1
+                  let sel = ed.selection()
+                  let text_x = bx + 10.0
+                  let text_y0 = by + 6.0
+                  for l in 0..<visible_lines {
+                    let line = first_line + l
+                    if line >= 0 && line < line_count {
+                      let text = match ed.read_line(line) {
+                        Ok(t) => t
+                        Err(_) => ""
+                      }
+                      let y = text_y0 + line.to_double() * line_h - scroll
+                      if y + line_h > by && y < by + bh {
+                        let ls = ed.line_start(line)
+                        let le = ed.line_end(line)
+                        if ls >= 0 && le >= 0 && sel.end_utf16 > sel.start_utf16 &&
+                          sel.end_utf16 > ls && sel.start_utf16 < le {
+                          let s = (sel.start_utf16.max(ls) - ls).max(0)
+                          let e = (sel.end_utf16.min(le) - ls).max(s)
+                          let pre0 = match @c.r3_slice_utf16(text, 0, s) {
+                            Some(x) => x
+                            None => ""
+                          }
+                          let pre1 = match @c.r3_slice_utf16(text, 0, e) {
+                            Some(x) => x
+                            None => pre0
+                          }
+                          let x0 = measure.measure(pre0, 15.0, 0.0).width
+                          let x1 = measure.measure(pre1, 15.0, 0.0).width
+                          ops.push(
+                            @c.DrawOp::Fill(
+                              { x: text_x + x0, y, w: (x1 - x0).max(1.0), h: line_h },
+                              0x332563EBU,
+                            ),
+                          )
+                        }
+                        ops.push(
+                          @c.DrawOp::Text(
+                            text,
+                            { x: text_x, y, w: (bw - 20.0).max(20.0), h: line_h },
+                            15.0,
+                            text_color,
+                          ),
+                        )
+                      }
+                    }
+                  }
+                  let cur = ed.cursor_rect()
+                  let preedit = ed.preedit()
+                  if preedit.length() > 0 {
+                    let pw = measure.measure(preedit, 15.0, 0.0).width.max(2.0)
+                    let pr : @c.Rect = {
+                      x: text_x + cur.x,
+                      y: text_y0 + cur.y,
+                      w: pw,
+                      h: cur.h.max(12.0),
+                    }
+                    ops.push(@c.DrawOp::Fill(pr, 0x335B9DFFU))
+                    ops.push(@c.DrawOp::Text(preedit, pr, 15.0, accent))
+                    ops.push(
+                      @c.DrawOp::Line(pr.x, pr.y + pr.h, pr.x + pr.w, pr.y + pr.h, 1.0, accent),
+                    )
+                  }
+                  if self.focused_editor is Some(fi) && fi == i {
+                    let caret : @c.Rect = {
+                      x: text_x + cur.x,
+                      y: text_y0 + cur.y,
+                      w: 2.0,
+                      h: cur.h.max(12.0),
+                    }
+                    ops.push(@c.DrawOp::Fill(caret, accent))
+                  }
+                  let label : @c.Rect = { x: bx + 10.0, y: by + bh - 16.0, w: 240.0, h: 14.0 }
+                  let label_text = if self.focused_editor is Some(fi) && fi == i {
+                    "editor block \{i} (focused)"
+                  } else {
+                    "editor block \{i} (Tab/click to edit)"
+                  }
+                  ops.push(@c.DrawOp::Text(label_text, label, 12.0, muted))
                 }
-                let tr : @c.Rect = {
-                  x: bx + 10.0,
-                  y: by + 8.0 + l.to_double() * 20.0,
-                  w: bw - 20.0,
-                  h: 20.0,
-                }
-                ops.push(@c.DrawOp::Text(text, tr, 15.0, text_color))
               }
-              let cur = self.editor.cursor_rect()
-              let caret : @c.Rect = {
-                x: bx + 10.0 + cur.x,
-                y: by + 8.0 + cur.y,
-                w: 2.0,
-                h: cur.h.max(12.0),
-              }
-              ops.push(@c.DrawOp::Fill(caret, accent))
-              let label : @c.Rect = { x: bx + 10.0, y: by + bh - 16.0, w: 220.0, h: 14.0 }
-              let label_text = if self.editor_focused {
-                "editor block \{i} (focused)"
-              } else {
-                "editor block \{i} (Tab to edit)"
-              }
-              ops.push(@c.DrawOp::Text(label_text, label, 12.0, muted))
             }
           }
         }
@@ -508,6 +1084,121 @@ pub fn R4Worksheet::build_snapshot(
     i = i + 1
   }
   ops.push(@c.DrawOp::PopClip)
+  let tb : @c.Rect = { x: 0.0, y: 0.0, w: self.width, h: toolbar_h }
+  ops.push(@c.DrawOp::Fill(tb, panel))
+  ops.push(@c.DrawOp::Line(0.0, toolbar_h, self.width, toolbar_h, 1.0, muted))
+  let theme_btn = r4_theme_button_rect()
+  ops.push(
+    @c.DrawOp::Fill(
+      theme_btn,
+      if self.dark {
+        0xFF2B3644U
+      } else {
+        0xFFE5E7EBU
+      },
+    ),
+  )
+  ops.push(
+    @c.DrawOp::Text(
+      if self.dark {
+        "Theme: Dark"
+      } else {
+        "Theme: Light"
+      },
+      {
+        x: theme_btn.x + 6.0,
+        y: theme_btn.y + 3.0,
+        w: theme_btn.w - 8.0,
+        h: 16.0,
+      },
+      12.0,
+      text_color,
+    ),
+  )
+  let cb = r4_checkbox_rect()
+  ops.push(@c.DrawOp::Fill(cb, if self.toolbar_checked { accent } else { panel }))
+  ops.push(@c.DrawOp::Line(cb.x, cb.y, cb.x + cb.w, cb.y, 1.0, text_color))
+  ops.push(@c.DrawOp::Line(cb.x, cb.y + cb.h, cb.x + cb.w, cb.y + cb.h, 1.0, text_color))
+  ops.push(
+    @c.DrawOp::Text(
+      if self.toolbar_checked {
+        "Grid ON"
+      } else {
+        "Grid OFF"
+      },
+      { x: cb.x + 22.0, y: cb.y, w: 84.0, h: 16.0 },
+      12.0,
+      text_color,
+    ),
+  )
+  let sl = r4_slider_rect()
+  ops.push(
+    @c.DrawOp::Fill(
+      { x: sl.x + 2.0, y: sl.y + 10.0, w: sl.w - 4.0, h: 3.0 },
+      muted,
+    ),
+  )
+  let knob_x = sl.x + 2.0 + (sl.w - 8.0) * self.toolbar_slider.max(0.0).min(1.0)
+  ops.push(@c.DrawOp::Fill({ x: knob_x, y: sl.y + 5.0, w: 8.0, h: 13.0 }, accent))
+  ops.push(
+    @c.DrawOp::Text(
+      "Zoom",
+      { x: sl.x - 36.0, y: sl.y + 3.0, w: 34.0, h: 16.0 },
+      12.0,
+      text_color,
+    ),
+  )
+  let ob = r4_open_button_rect()
+  let sb = r4_save_button_rect()
+  ops.push(
+    @c.DrawOp::Fill(
+      ob,
+      if self.dark {
+        0xFF2B3644U
+      } else {
+        0xFFE5E7EBU
+      },
+    ),
+  )
+  ops.push(
+    @c.DrawOp::Text(
+      "Open",
+      { x: ob.x + 14.0, y: ob.y + 3.0, w: ob.w - 8.0, h: 16.0 },
+      12.0,
+      text_color,
+    ),
+  )
+  ops.push(
+    @c.DrawOp::Fill(
+      sb,
+      if self.dark {
+        0xFF2B3644U
+      } else {
+        0xFFE5E7EBU
+      },
+    ),
+  )
+  ops.push(
+    @c.DrawOp::Text(
+      "Save",
+      { x: sb.x + 16.0, y: sb.y + 3.0, w: sb.w - 8.0, h: 16.0 },
+      12.0,
+      text_color,
+    ),
+  )
+  let status_text = if self.last_status.length() > 0 {
+    self.last_status
+  } else {
+    "ime=\{self.ime_backend_label}"
+  }
+  ops.push(
+    @c.DrawOp::Text(
+      status_text,
+      { x: 540.0, y: 8.0, w: (self.width - 548.0).max(40.0), h: 16.0 },
+      11.0,
+      muted,
+    ),
+  )
   let dl : @c.DisplayList = { items: ops }
   match @display_list.validate(dl) {
     Err(e) => return Err("worksheet display list: " + draw_error_to_string(e))
@@ -547,7 +1238,346 @@ pub fn R4Worksheet::command_count(self : R4Worksheet) -> Int32 {
 
 ///|
 pub fn R4Worksheet::dispose(self : R4Worksheet) -> Unit {
-  self.editor.dispose()
+  for i in 0..<self.blocks.length() {
+    match self.editors.get(i) {
+      Some(ed) => ed.dispose()
+      None => ()
+    }
+  }
+  self.editors.clear()
+}
+
+///|
+pub fn R4Worksheet::hit_block_at(
+  self : R4Worksheet,
+  x : Double,
+  y : Double,
+) -> (Int32, R4BlockKind, @c.Rect, @c.Rect)? {
+  let toolbar_h = r4_worksheet_toolbar_height()
+  if y < toolbar_h {
+    return None
+  }
+  let cy = y - toolbar_h
+  let mut i = self.last_first
+  while i < self.last_last {
+    let key = (i + 1).to_int64()
+    match self.view.row_rect(key) {
+      Some(r) =>
+        if cy >= r.y && cy <= r.y + r.h {
+          let bx = 12.0
+          let by = r.y + toolbar_h + 4.0
+          let bw = (self.width - 24.0).max(40.0)
+          let bh = (r.h - 8.0).max(10.0)
+          if x >= bx && x <= bx + bw {
+            return Some((i, self.blocks[i], { x: bx, y: by, w: bw, h: bh }, r))
+          }
+        }
+      None => ()
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn R4Worksheet::set_slider_from_x(self : R4Worksheet, x : Double) -> Unit {
+  let sl = r4_slider_rect()
+  let v = ((x - sl.x - 2.0) / (sl.w - 8.0)).max(0.0).min(1.0)
+  let old_zoom = self.zoom_level
+  self.toolbar_slider = v
+  let target = 0.5 + v * 2.0
+  if old_zoom > 0.0 && target > 0.0 {
+    let factor = target / old_zoom
+    match self.zoom_chart(factor) {
+      Ok(_) => ()
+      Err(_) => ()
+    }
+  }
+  self.dirty = true
+}
+
+///|
+pub fn R4Worksheet::pointer_down(
+  self : R4Worksheet,
+  x : Double,
+  y : Double,
+  now_us : Int64,
+) -> Unit {
+  ignore(self.layout_pass())
+  self.panning_chart = false
+  self.slider_dragging = false
+  if r4_rect_contains(r4_theme_button_rect(), x, y) {
+    self.toggle_theme()
+    return
+  }
+  if r4_rect_contains(r4_checkbox_rect(), x, y) {
+    self.toolbar_checked = !self.toolbar_checked
+    self.content_updates = self.content_updates + 1
+    self.dirty = true
+    return
+  }
+  if r4_rect_contains(r4_slider_rect(), x, y) {
+    self.slider_dragging = true
+    self.set_slider_from_x(x)
+    return
+  }
+  if r4_rect_contains(r4_open_button_rect(), x, y) {
+    self.requested_open = true
+    self.dirty = true
+    return
+  }
+  if r4_rect_contains(r4_save_button_rect(), x, y) {
+    self.requested_save = true
+    self.dirty = true
+    return
+  }
+  match self.hit_block_at(x, y) {
+    Some((idx, EditorBlock, inner, _)) => {
+      self.focus_editor(idx)
+      match self.editors.get(idx) {
+        Some(ed) => {
+          ed.pointer_down(x - (inner.x + 10.0), y - (inner.y + 6.0))
+          self.editors.set(idx, ed)
+        }
+        None => ()
+      }
+      let _ = now_us
+      self.content_updates = self.content_updates + 1
+      self.dirty = true
+    }
+    Some((_idx, ChartBlock, _inner, _)) => {
+      self.panning_chart = true
+      self.pan_last_x = x
+      self.pan_last_y = y
+    }
+    _ => ()
+  }
+}
+
+///|
+pub fn R4Worksheet::pointer_move(
+  self : R4Worksheet,
+  x : Double,
+  y : Double,
+) -> Unit {
+  if self.slider_dragging {
+    self.set_slider_from_x(x)
+    return
+  }
+  if self.panning_chart {
+    let dx = x - self.pan_last_x
+    let dy = y - self.pan_last_y
+    self.pan_last_x = x
+    self.pan_last_y = y
+    match self.pan_chart(dx, dy) {
+      Ok(_) => ()
+      Err(_) => ()
+    }
+    return
+  }
+  if self.focused_editor is Some(idx) {
+    match self.hit_block_at(x, y) {
+      Some((hit_idx, EditorBlock, inner, _)) if hit_idx == idx =>
+        match self.editors.get(idx) {
+          Some(ed) => {
+            ed.pointer_move(x - (inner.x + 10.0), y - (inner.y + 6.0))
+            self.editors.set(idx, ed)
+            self.dirty = true
+          }
+          None => ()
+        }
+      _ => ()
+    }
+  }
+}
+
+///|
+pub fn R4Worksheet::pointer_up(
+  self : R4Worksheet,
+  x : Double,
+  y : Double,
+) -> Unit {
+  self.slider_dragging = false
+  self.panning_chart = false
+  if self.focused_editor is Some(idx) {
+    match self.hit_block_at(x, y) {
+      Some((hit_idx, EditorBlock, inner, _)) if hit_idx == idx =>
+        match self.editors.get(idx) {
+          Some(ed) => {
+            ed.pointer_up(x - (inner.x + 10.0), y - (inner.y + 6.0))
+            self.editors.set(idx, ed)
+          }
+          None => ()
+        }
+      _ => ()
+    }
+  }
+  self.dirty = true
+}
+
+///|
+pub fn R4Worksheet::pointer_cancelled(self : R4Worksheet) -> Unit {
+  self.slider_dragging = false
+  self.panning_chart = false
+  if self.focused_editor is Some(idx) {
+    match self.editors.get(idx) {
+      Some(ed) => {
+        ed.cancel_pointer_drag()
+        self.editors.set(idx, ed)
+      }
+      None => ()
+    }
+  }
+}
+
+///|
+/// Wheel routing: plain wheel always scrolls the worksheet page. Ctrl+wheel
+/// over a chart block is consumed by that chart for zoom; Ctrl+wheel elsewhere
+/// still scrolls the page.
+pub fn R4Worksheet::wheel_at(
+  self : R4Worksheet,
+  delta_notches : Double,
+  x : Double,
+  y : Double,
+  ctrl : Bool,
+  now_us : Int64,
+) -> Result[Double, String] {
+  if ctrl {
+    ignore(self.layout_pass())
+    match self.hit_block_at(x, y) {
+      Some((_idx, ChartBlock, inner, _)) => {
+        let lx = x - (inner.x + 8.0)
+        let ly = y - (inner.y + 8.0)
+        let factor = (1.0 + delta_notches * 0.1).max(0.5)
+        match self.chart.zoom_at(lx, ly, factor) {
+          Err(e) => return Err(e)
+          Ok(_) => {
+            self.zoom_level = self.zoom_level * factor
+            self.content_updates = self.content_updates + 1
+            self.last_wheel_target = "chart"
+            self.dirty = true
+            return Ok(0.0)
+          }
+        }
+      }
+      _ => ()
+    }
+  }
+  self.last_wheel_target = "page"
+  self.wheel(delta_notches, now_us)
+}
+
+///|
+pub fn R4Worksheet::focused_candidate_dip(self : R4Worksheet) -> @c.Rect? {
+  match self.focused_editor {
+    None => None
+    Some(idx) =>
+      match self.editors.get(idx) {
+        None => None
+        Some(ed) => {
+          let key = (idx + 1).to_int64()
+          match self.view.row_rect(key) {
+            None => None
+            Some(r) => {
+              let bx = 12.0
+              let by = r.y + r4_worksheet_toolbar_height() + 4.0
+              let cur = ed.cursor_rect()
+              Some({
+                x: bx + 10.0 + cur.x,
+                y: by + 6.0 + cur.y + cur.h,
+                w: 2.0,
+                h: cur.h.max(12.0),
+              })
+            }
+          }
+        }
+      }
+  }
+}
+
+///|
+pub fn R4Worksheet::apply_ime_event(
+  self : R4Worksheet,
+  ev : @ime.ImeWindowEvent,
+  now_us : Int64,
+) -> Unit {
+  let idx = match self.focused_editor {
+    Some(i) => i
+    None => return
+  }
+  match self.editors.get(idx) {
+    None => ()
+    Some(ed) => {
+      let mut changed = false
+      match ev.kind {
+        @ime.ImeWindowEventKind::Start
+        | @ime.ImeWindowEventKind::Update => {
+          let phase = if ev.kind is @ime.ImeWindowEventKind::Start {
+            @c.ImePhase::Start
+          } else {
+            @c.ImePhase::Update
+          }
+          let ie : @c.ImeEvent = {
+            phase,
+            text: ev.text,
+            cursor_utf16: ev.cursor_utf16,
+            anchor_utf16: ev.cursor_utf16,
+            candidate: ev.candidate,
+          }
+          ignore(ed.ime_event(ie))
+          changed = true
+        }
+        @ime.ImeWindowEventKind::Commit => match ev.outcome.action {
+          @ime.ImeAction::Commit(t) => {
+            ignore(ed.ime_event(@c.ImeEvent::simple(@c.ImePhase::Commit, t)))
+            changed = true
+          }
+          _ => ()
+        }
+        @ime.ImeWindowEventKind::Cancel => {
+          ignore(ed.ime_event(@c.ImeEvent::simple(@c.ImePhase::Cancel, "")))
+          changed = true
+        }
+        @ime.ImeWindowEventKind::Char => match ev.outcome.action {
+          @ime.ImeAction::Commit(t) => {
+            let out = ed.text_input(t, now_us)
+            changed = out.changed
+          }
+          _ => ()
+        }
+        @ime.ImeWindowEventKind::Key => if !ev.outcome.consumed {
+          let out = ed.key_with_mods(ev.code, false, false, false, now_us)
+          changed = out.changed
+        }
+        @ime.ImeWindowEventKind::Focus => ed.focus(true)
+        @ime.ImeWindowEventKind::Blur => ed.focus(false)
+        _ => ()
+      }
+      self.editors.set(idx, ed)
+      if changed {
+        self.content_updates = self.content_updates + 1
+        self.dirty = true
+      }
+    }
+  }
+}
+
+///|
+pub fn R4Worksheet::open_document(self : R4Worksheet, text : String) -> Result[Unit, String] {
+  let indices = self.editor_indices()
+  if indices.length() == 0 {
+    return Err("no editor block")
+  }
+  let idx = indices[0]
+  self.focus_editor(idx)
+  match self.set_editor_text_for_block(idx, text) {
+    Err(e) => Err(e)
+    Ok(_) => {
+      self.last_status = "opened \{text.length()} chars"
+      self.dirty = true
+      Ok(())
+    }
+  }
 }
 
 ///|
@@ -561,6 +1591,21 @@ pub struct R4WorksheetRuntime {
   priv mut input_seq : Int64
   priv mut last_input_us : Int64
   priv mut last_dpi : Int32
+  priv mut ime_host : @ime.ImeWindowHost?
+  priv system_bridge : R4SystemBridge?
+  priv mut last_wheel_target : String
+  priv mut last_input_kind : String
+  priv mut last_input_route : String
+  priv mut last_candidate : @c.Rect?
+  priv mut last_candidate_dpi : Int32
+  priv mut pending_high_surrogate : Int32
+  priv mut ime_error : String
+  priv mut last_focused_editor : Int32?
+  priv mut last_frame_us : Int64
+  priv mut diagnostics_enabled : Bool
+  priv mut suppress_dialogs : Bool
+  priv mut uia_bridge : R4UiaBridge?
+  priv mut uia_action_count : Int32
 }
 
 ///|
@@ -615,6 +1660,99 @@ pub fn R4WorksheetRuntime::create(
   }
   let tracer = R4FrameTracer::new(true)
   ignore(tracer.enable_gpu_ring(force_warp))
+  let system_bridge = match R4SystemBridge::new(win.hwnd()) {
+    Ok(b) => Some(b)
+    Err(_) => None
+  }
+  let mut ime_error = ""
+  let ime_host = match @ime.ImeWindowHost::open_attached(win.hwnd(), true, None) {
+    Ok(h) => Some(h)
+    Err(e) => match
+      @ime.ImeWindowHost::open_attached(win.hwnd(), false, Some(@ime.ImeBackend::Imm32)) {
+      Ok(h) => Some(h)
+      Err(e2) => {
+        ime_error = e.message() + "; fallback: " + e2.message()
+        ws.set_ime_backend("unavailable: " + ime_error)
+        None
+      }
+    }
+  }
+  match ime_host {
+    Some(h) =>
+      match h.actual_path() {
+        @ime.ImeBackend::Tsf => ws.set_ime_backend("tsf")
+        @ime.ImeBackend::Imm32 => ws.set_ime_backend("imm32")
+        @ime.ImeBackend::None => ws.set_ime_backend("none")
+      }
+    None => ()
+  }
+  let uia_bridge = match R4UiaBridge::new(w_px, h_px, "Cairn R4 Mixed Worksheet") {
+    Err(_) => None
+    Ok(bridge) => {
+      let scale = win.scale()
+      let tb = r4_theme_button_rect()
+      let cb = r4_checkbox_rect()
+      let sl = r4_slider_rect()
+      let ob = r4_open_button_rect()
+      let sb = r4_save_button_rect()
+      ignore(
+        bridge.add_action_node(
+          "Theme",
+          @accessibility.AriaRole::Button,
+          { x: tb.x * scale, y: tb.y * scale, w: tb.w * scale, h: tb.h * scale },
+          ["Invoke"],
+          1,
+        ),
+      )
+      ignore(
+        bridge.add_action_node(
+          "Grid",
+          @accessibility.AriaRole::CheckBox,
+          { x: cb.x * scale, y: cb.y * scale, w: cb.w * scale, h: cb.h * scale },
+          ["Toggle"],
+          2,
+        ),
+      )
+      ignore(
+        bridge.add_action_node(
+          "Zoom",
+          @accessibility.AriaRole::Slider,
+          { x: sl.x * scale, y: sl.y * scale, w: sl.w * scale, h: sl.h * scale },
+          ["RangeValue"],
+          3,
+        ),
+      )
+      ignore(
+        bridge.add_action_node(
+          "Open",
+          @accessibility.AriaRole::Button,
+          { x: ob.x * scale, y: ob.y * scale, w: ob.w * scale, h: ob.h * scale },
+          ["Invoke"],
+          4,
+        ),
+      )
+      ignore(
+        bridge.add_action_node(
+          "Save",
+          @accessibility.AriaRole::Button,
+          { x: sb.x * scale, y: sb.y * scale, w: sb.w * scale, h: sb.h * scale },
+          ["Invoke"],
+          5,
+        ),
+      )
+      ignore(
+        bridge.add_action_node(
+          "Worksheet Editor",
+          @accessibility.AriaRole::Text,
+          { x: 12.0 * scale, y: 40.0 * scale, w: (win.width_dip() - 24.0).max(40.0) * scale, h: (win.height_dip() - 60.0).max(40.0) * scale },
+          [],
+          6,
+        ),
+      )
+      ignore(bridge.publish())
+      Some(bridge)
+    }
+  }
   Ok({
     win,
     graphics,
@@ -625,6 +1763,21 @@ pub fn R4WorksheetRuntime::create(
     input_seq: 0L,
     last_input_us: 0L,
     last_dpi: win.dpi(),
+    ime_host,
+    system_bridge,
+    last_wheel_target: "page",
+    last_input_kind: "",
+    last_input_route: "",
+    last_candidate: None,
+    last_candidate_dpi: 0,
+    pending_high_surrogate: 0,
+    ime_error,
+    last_focused_editor: None,
+    last_frame_us: 0L,
+    diagnostics_enabled: false,
+    suppress_dialogs: false,
+    uia_bridge,
+    uia_action_count: 0,
   })
 }
 
@@ -681,6 +1834,291 @@ fn R4WorksheetRuntime::sync_window(self : R4WorksheetRuntime) -> Result[Unit, St
 }
 
 ///|
+fn r4_rect_changed(a : @c.Rect?, b : @c.Rect) -> Bool {
+  match a {
+    None => true
+    Some(r) =>
+      (r.x - b.x).abs() > 0.01 ||
+      (r.y - b.y).abs() > 0.01 ||
+      (r.w - b.w).abs() > 0.01 ||
+      (r.h - b.h).abs() > 0.01
+  }
+}
+
+///|
+fn R4WorksheetRuntime::feed_utf16_code(
+  self : R4WorksheetRuntime,
+  code : Int32,
+  now_us : Int64,
+) -> Unit {
+  let mut full_code = code
+  if code >= 0xD800 && code <= 0xDBFF {
+    self.pending_high_surrogate = code
+    return
+  }
+  if code >= 0xDC00 && code <= 0xDFFF {
+    if self.pending_high_surrogate == 0 {
+      return
+    }
+    let hi = self.pending_high_surrogate
+    self.pending_high_surrogate = 0
+    full_code = 0x10000 + ((hi - 0xD800) << 10) + (code - 0xDC00)
+  } else {
+    self.pending_high_surrogate = 0
+    if code < 0x20 || code == 0x7F {
+      return
+    }
+  }
+  let text = match full_code.to_char() {
+    Some(c) => c.to_string()
+    None => return
+  }
+  match self.ime_host {
+    Some(host) => {
+      let outcome = host.handle_external_char(text)
+      match outcome.action {
+        @ime.ImeAction::Commit(t) => self.ws.text_input(t, now_us)
+        _ => ()
+      }
+    }
+    None => self.ws.text_input(text, now_us)
+  }
+}
+
+///|
+fn R4WorksheetRuntime::dispatch_input_message(
+  self : R4WorksheetRuntime,
+  msg : @win32_window.Win32InputMessage,
+  now_us : Int64,
+) -> Result[Unit, String] {
+  let route_to_editor = self.ws.focused_editor_index() is Some(_)
+  match msg.kind {
+    0 => {
+      self.ws.pointer_move(msg.x_dip(), msg.y_dip())
+      self.last_input_kind = "move"
+      self.last_input_route = "worksheet"
+    }
+    1 => {
+      if msg.code == 1 {
+        self.ws.pointer_down(msg.x_dip(), msg.y_dip(), now_us)
+        self.last_input_kind = "down"
+        self.last_input_route = "worksheet"
+      }
+    }
+    2 => {
+      if msg.code == 1 {
+        self.ws.pointer_up(msg.x_dip(), msg.y_dip())
+        self.last_input_kind = "up"
+        self.last_input_route = "worksheet"
+      }
+    }
+    3 => {
+      let delta = @win32_window.wheel_delta_notches(msg.delta_raw)
+      let residual = match
+        self.ws.wheel_at(
+          delta,
+          msg.x_dip(),
+          msg.y_dip(),
+          msg.ctrl(),
+          now_us,
+        ) {
+        Err(e) => return Err(e)
+        Ok(r) => r
+      }
+      let _ = residual
+      self.last_wheel_target = self.ws.last_wheel_target()
+      self.last_input_kind = "wheel"
+      self.last_input_route = self.last_wheel_target
+    }
+    4 => {
+      self.ws.key_event_mods(
+        msg.code,
+        msg.ctrl(),
+        msg.shift(),
+        msg.alt(),
+        now_us,
+      )
+      self.last_input_kind = "keydown"
+      self.last_input_route = if route_to_editor {
+        "editor"
+      } else {
+        "worksheet"
+      }
+    }
+    5 => {
+      self.last_input_kind = "keyup"
+      self.last_input_route = "ignore"
+    }
+    6 => {
+      self.last_input_kind = "focus"
+      self.last_input_route = "window"
+    }
+    7 => {
+      self.last_input_kind = "blur"
+      self.last_input_route = "window"
+    }
+    8 => {
+      self.feed_utf16_code(msg.utf16, now_us)
+      self.last_input_kind = "char"
+      self.last_input_route = if route_to_editor {
+        "editor"
+      } else {
+        "ignore"
+      }
+    }
+    9 => {
+      self.ws.pointer_cancelled()
+      self.pending_high_surrogate = 0
+      self.last_input_kind = "capture_lost"
+      self.last_input_route = "worksheet"
+    }
+    _ => ()
+  }
+  Ok(())
+}
+
+///|
+fn R4WorksheetRuntime::sync_ime_focus(self : R4WorksheetRuntime) -> Unit {
+  let cur = self.ws.focused_editor_index()
+  if cur == self.last_focused_editor {
+    return
+  }
+  self.last_focused_editor = cur
+  match self.ime_host {
+    Some(host) =>
+      match cur {
+        Some(_) => host.notify_focus()
+        None => host.notify_blur()
+      }
+    None => ()
+  }
+}
+
+///|
+fn R4WorksheetRuntime::pump_ime(self : R4WorksheetRuntime, now_us : Int64) -> Int64 {
+  match self.ime_host {
+    None => 0L
+    Some(host) => {
+      let events = host.poll_events()
+      let n = events.length().to_int64()
+      for ev in events {
+        self.ws.apply_ime_event(ev, now_us)
+      }
+      n
+    }
+  }
+}
+
+///|
+fn R4WorksheetRuntime::refresh_ime_candidate(self : R4WorksheetRuntime) -> Unit {
+  match (self.ime_host, self.ws.focused_candidate_dip()) {
+    (Some(host), Some(rect)) => {
+      // Re-apply every refresh: the host converts the client point with the
+      // current window origin and DPI, so window moves and DPI changes update
+      // the candidate even when the local rectangle is unchanged.
+      let dpi = self.win.dpi()
+      let _ = r4_rect_changed(self.last_candidate, rect)
+      match host.set_candidate(rect, @ime.ImeCoordSpace::Client, dpi) {
+        Ok(_) => {
+          self.last_candidate = Some(rect)
+          self.last_candidate_dpi = dpi
+          self.ime_error = ""
+        }
+        Err(e) => self.ime_error = e.message()
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
+fn R4WorksheetRuntime::handle_file_requests(
+  self : R4WorksheetRuntime,
+) -> Result[Unit, String] {
+  if self.ws.take_requested_open() {
+    if self.suppress_dialogs {
+      self.ws.set_status("open dialog requested")
+    } else {
+    match self.system_bridge {
+      None => self.ws.set_status("open failed: system services unavailable")
+      Some(bridge) => {
+        let req : @system_services.FileDialogRequest = {
+          title: "Open file",
+          filters: ["*.txt", "*.md", "*.mbt", "*.*"],
+          multiple: false,
+        }
+        match bridge.open_files(req) {
+          Ok(res) =>
+            if res.cancelled || res.paths.length() == 0 {
+              self.ws.set_status("open cancelled")
+            } else {
+              let path = res.paths[0]
+              match r4_read_text_file(path) {
+                Ok(text) => {
+                  ignore(self.ws.open_document(text))
+                  self.ws.set_status("opened: " + path)
+                }
+                Err(e) => self.ws.set_status(e)
+              }
+            }
+          Err(e) => self.ws.set_status("open failed: " + e)
+        }
+      }
+    }
+    }
+  }
+  if self.ws.take_requested_save() {
+    if self.suppress_dialogs {
+      self.ws.set_status("save dialog requested")
+    } else {
+    match self.system_bridge {
+      None => self.ws.set_status("save failed: system services unavailable")
+      Some(bridge) => {
+        let text = self.ws.focused_editor_text()
+        match bridge.save_file("Save file") {
+          Ok(res) =>
+            if res.cancelled || res.paths.length() == 0 {
+              self.ws.set_status("save cancelled")
+            } else {
+              let path = res.paths[0]
+              match r4_write_text_file(path, text) {
+                Ok(_) => self.ws.set_status("saved: " + path)
+                Err(e) => self.ws.set_status(e)
+              }
+            }
+          Err(e) => self.ws.set_status("save failed: " + e)
+        }
+      }
+    }
+    }
+  }
+  let mut hdrop = self.win.take_drop_hdrop()
+  while hdrop != 0UL {
+    match self.system_bridge {
+      Some(bridge) =>
+        match bridge.handle_drop(hdrop) {
+          Ok(ev) =>
+            if ev.paths.length() > 0 {
+              match r4_read_text_file(ev.paths[0]) {
+                Ok(text) => {
+                  ignore(self.ws.open_document(text))
+                  self.ws.set_status("dropped: " + ev.paths[0])
+                }
+                Err(e) => self.ws.set_status(e)
+              }
+            } else {
+              self.ws.set_status("drop cancelled")
+            }
+          Err(e) => self.ws.set_status("drop failed: " + e)
+        }
+      None => ()
+    }
+    hdrop = self.win.take_drop_hdrop()
+  }
+  Ok(())
+}
+
+///|
 pub fn R4WorksheetRuntime::pump_and_dispatch(
   self : R4WorksheetRuntime,
   now_us : Int64,
@@ -691,19 +2129,13 @@ pub fn R4WorksheetRuntime::pump_and_dispatch(
   let mut count = 0L
   let mut done = false
   while !done {
-    match self.win.poll_event() {
+    match self.win.poll_input_message() {
       None => done = true
-      Some(ev) => {
+      Some(msg) => {
         let t0 = @tracing.qpc_now_us()
-        match ev.kind {
-          @c.EventKind::Wheel => {
-            match self.ws.wheel(ev.delta, now_us) {
-              Err(e) => return Err(e)
-              Ok(_) => ()
-            }
-          }
-          @c.EventKind::KeyDown => self.ws.key_event(ev.code, false, false, now_us)
-          _ => ()
+        match self.dispatch_input_message(msg, now_us) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
         }
         let t1 = @tracing.qpc_now_us()
         self.last_input_us = (t1 - t0).max(0L)
@@ -712,6 +2144,15 @@ pub fn R4WorksheetRuntime::pump_and_dispatch(
       }
     }
   }
+  self.sync_ime_focus()
+  let ime_events = self.pump_ime(now_us)
+  self.refresh_ime_candidate()
+  self.poll_uia_actions()
+  match self.handle_file_requests() {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  let _ = ime_events
   Ok(count)
 }
 
@@ -732,6 +2173,8 @@ pub fn R4WorksheetRuntime::inject_wheel(
   let t1 = @tracing.qpc_now_us()
   self.last_input_us = (t1 - t0).max(0L)
   self.input_seq = self.input_seq + 1L
+  self.last_input_kind = "injected_wheel"
+  self.last_input_route = "page"
   Ok(residual)
 }
 
@@ -746,6 +2189,8 @@ pub fn R4WorksheetRuntime::inject_key(
   let t1 = @tracing.qpc_now_us()
   self.last_input_us = (t1 - t0).max(0L)
   self.input_seq = self.input_seq + 1L
+  self.last_input_kind = "injected_key"
+  self.last_input_route = "worksheet"
 }
 
 ///|
@@ -756,6 +2201,8 @@ pub fn R4WorksheetRuntime::inject_text(
 ) -> Unit {
   self.ws.text_input(text, now_us)
   self.input_seq = self.input_seq + 1L
+  self.last_input_kind = "injected_text"
+  self.last_input_route = "editor"
 }
 
 ///|
@@ -811,6 +2258,8 @@ pub fn R4WorksheetRuntime::render_frame(
     Ok(s) => s
   }
   let frame_end_us = @tracing.qpc_now_us()
+  self.last_frame_us = (frame_end_us - now_us).max(0L)
+  self.refresh_ime_candidate()
   ignore(self.tracer.record_phase("draw", 0L, stats.paint_us))
   self.tracer.note_present(self.graphics.borrowed_swapchain_ptr(), seq, stats.present_us)
   self.tracer.note_queue(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L)
@@ -911,6 +2360,20 @@ pub fn R4WorksheetRuntime::close(self : R4WorksheetRuntime) -> Unit {
     return
   }
   self.closed = true
+  match self.ime_host {
+    Some(host) => host.close()
+    None => ()
+  }
+  self.ime_host = None
+  match self.system_bridge {
+    Some(bridge) => bridge.release()
+    None => ()
+  }
+  match self.uia_bridge {
+    Some(bridge) => bridge.close()
+    None => ()
+  }
+  self.uia_bridge = None
   self.tracer.close()
   self.ws.dispose()
   self.graphics.close()
@@ -984,6 +2447,452 @@ pub fn R4WorksheetRuntime::is_dark(self : R4WorksheetRuntime) -> Bool {
 ///|
 /// Resizes the window so its client area is the requested physical pixel size
 /// (used by benchmarks to target the native display resolution exactly).
+///|
+fn R4WorksheetRuntime::poll_uia_actions(self : R4WorksheetRuntime) -> Unit {
+  match self.uia_bridge {
+    None => ()
+    Some(bridge) => {
+      let actions = bridge.poll_invoked_actions()
+      for action in actions {
+        self.uia_action_count = self.uia_action_count + 1
+        match action {
+          1 => self.ws.toggle_theme()
+          2 => self.ws.toggle_checkbox()
+          3 => self.ws.set_slider_value(0.85)
+          4 => self.ws.request_open()
+          5 => self.ws.request_save()
+          6 => self.ws.focus_first_editor()
+          _ => ()
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::uia_action_count(self : R4WorksheetRuntime) -> Int32 {
+  self.uia_action_count
+}
+
+///|
+pub fn R4WorksheetRuntime::uia_invoke_by_name(
+  self : R4WorksheetRuntime,
+  name : String,
+) -> Result[Array[Int32], String] {
+  match self.uia_bridge {
+    None => Err("uia bridge unavailable")
+    Some(bridge) => {
+      match bridge.invoke_action_by_name(name) {
+        Err(e) => Err(e)
+        Ok(actions) => {
+          for action in actions {
+            self.uia_action_count = self.uia_action_count + 1
+            match action {
+              1 => self.ws.toggle_theme()
+              2 => self.ws.toggle_checkbox()
+              3 => self.ws.set_slider_value(0.85)
+              4 => self.ws.request_open()
+              5 => self.ws.request_save()
+              6 => self.ws.focus_first_editor()
+              _ => ()
+            }
+          }
+          Ok(actions)
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::dpi(self : R4WorksheetRuntime) -> Int32 {
+  self.win.dpi()
+}
+
+///|
+pub fn R4WorksheetRuntime::scale(self : R4WorksheetRuntime) -> Double {
+  self.win.scale()
+}
+
+///|
+pub fn R4WorksheetRuntime::set_suppress_dialogs(
+  self : R4WorksheetRuntime,
+  suppress : Bool,
+) -> Unit {
+  self.suppress_dialogs = suppress
+}
+
+///|
+pub fn R4WorksheetRuntime::status(self : R4WorksheetRuntime) -> String {
+  self.ws.last_status()
+}
+
+///|
+pub fn R4WorksheetRuntime::ime_backend_name(self : R4WorksheetRuntime) -> String {
+  self.ws.ime_backend()
+}
+
+///|
+pub fn R4WorksheetRuntime::ime_error(self : R4WorksheetRuntime) -> String {
+  self.ime_error
+}
+
+///|
+pub fn R4WorksheetRuntime::last_wheel_target(self : R4WorksheetRuntime) -> String {
+  self.last_wheel_target
+}
+
+///|
+pub fn R4WorksheetRuntime::last_input_kind(self : R4WorksheetRuntime) -> String {
+  self.last_input_kind
+}
+
+///|
+pub fn R4WorksheetRuntime::last_input_route(self : R4WorksheetRuntime) -> String {
+  self.last_input_route
+}
+
+///|
+pub fn R4WorksheetRuntime::last_candidate_dip(self : R4WorksheetRuntime) -> @c.Rect? {
+  self.last_candidate
+}
+
+///|
+pub fn R4WorksheetRuntime::last_frame_us(self : R4WorksheetRuntime) -> Int64 {
+  self.last_frame_us
+}
+
+///|
+pub fn R4WorksheetRuntime::set_diagnostics_enabled(
+  self : R4WorksheetRuntime,
+  enabled : Bool,
+) -> Unit {
+  self.diagnostics_enabled = enabled
+}
+
+///|
+pub fn R4WorksheetRuntime::diagnostics_enabled(self : R4WorksheetRuntime) -> Bool {
+  self.diagnostics_enabled
+}
+
+///|
+/// Interactive diagnostics line. It never includes raw user text or clipboard
+/// contents: only lengths, positions, focus identity and validity flags.
+pub fn R4WorksheetRuntime::diagnostics_line(self : R4WorksheetRuntime) -> String {
+  let focus = match self.ws.focused_editor_index() {
+    Some(idx) => "editor\{idx}"
+    None => "none"
+  }
+  let cursor = self.ws.focused_editor_caret()
+  let preedit_len = @c.r3_utf16_len(self.ws.focused_editor_preedit())
+  let composing = preedit_len > 0
+  let cand = match self.last_candidate {
+    Some(r) =>
+      "(\{r.x.to_int()},\{r.y.to_int()},\{r.w.to_int()},\{r.h.to_int()})"
+    None => "none"
+  }
+  let (gpu_status, display_source) = match self.tracer.last_record() {
+    Some(rec) => (rec.gpu_status, rec.display_source)
+    None => ("none", "none")
+  }
+  let ime_error_state = if self.ime_error.length() > 0 {
+    "present"
+  } else {
+    "none"
+  }
+  "R4_DIAG focus=\{focus} dpi=\{self.win.dpi()} input=\{self.last_input_kind} route=\{self.last_input_route} ime_backend=\{self.ws.ime_backend()} ime_error=\{ime_error_state} composing=\{composing} preedit_len=\{preedit_len} cursor_utf16=\{cursor} candidate=\{cand} wheel_target=\{self.last_wheel_target} frame_us=\{self.last_frame_us} gpu_status=\{gpu_status} display_source=\{display_source} diagnostics=\{self.diagnostics_enabled}"
+}
+
+///|
+///|
+pub fn R4WorksheetRuntime::test_send_char(
+  self : R4WorksheetRuntime,
+  code_utf16 : Int32,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  ignore(self.win.test_send_char(code_utf16))
+  self.pump_and_dispatch(now_us)
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_ime_char(
+  self : R4WorksheetRuntime,
+  code_utf16 : Int32,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  ignore(self.win.test_send_ime_char(code_utf16))
+  self.pump_and_dispatch(now_us)
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_pointer_down(
+  self : R4WorksheetRuntime,
+  x_px : Int32,
+  y_px : Int32,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  ignore(self.win.test_send_pointer_down(x_px, y_px))
+  self.pump_and_dispatch(now_us)
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_pointer_move(
+  self : R4WorksheetRuntime,
+  x_px : Int32,
+  y_px : Int32,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  ignore(self.win.test_send_pointer_move(x_px, y_px))
+  self.pump_and_dispatch(now_us)
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_pointer_up(
+  self : R4WorksheetRuntime,
+  x_px : Int32,
+  y_px : Int32,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  ignore(self.win.test_send_pointer_up(x_px, y_px))
+  self.pump_and_dispatch(now_us)
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_key(
+  self : R4WorksheetRuntime,
+  vk : Int32,
+  down : Bool,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  ignore(self.win.test_send_key(vk, down))
+  self.pump_and_dispatch(now_us)
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_key_mods(
+  self : R4WorksheetRuntime,
+  vk : Int32,
+  ctrl : Bool,
+  shift : Bool,
+  alt : Bool,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  let mods = (if ctrl { 1 } else { 0 }) +
+    (if shift { 2 } else { 0 }) +
+    (if alt { 4 } else { 0 })
+  self.win.test_force_modifiers(mods)
+  ignore(self.win.test_send_key(vk, true))
+  ignore(self.win.test_send_key(vk, false))
+  let r = self.pump_and_dispatch(now_us)
+  self.win.test_force_modifiers(-1)
+  r
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_capture_lost(
+  self : R4WorksheetRuntime,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  ignore(self.win.test_send_capture_lost())
+  self.pump_and_dispatch(now_us)
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_wheel(
+  self : R4WorksheetRuntime,
+  delta_raw : Int32,
+  x_px : Int32,
+  y_px : Int32,
+  ctrl : Bool,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  if ctrl {
+    self.win.test_force_modifiers(1)
+  } else {
+    self.win.test_force_modifiers(0)
+  }
+  ignore(self.win.test_send_wheel(delta_raw, x_px, y_px))
+  let r = self.pump_and_dispatch(now_us)
+  self.win.test_force_modifiers(-1)
+  r
+}
+
+///|
+pub fn R4WorksheetRuntime::test_send_focus(
+  self : R4WorksheetRuntime,
+  focused : Bool,
+  now_us : Int64,
+) -> Result[Int64, String] {
+  ignore(self.win.test_send_window_focus(focused))
+  self.pump_and_dispatch(now_us)
+}
+
+///|
+pub fn R4WorksheetRuntime::focus_editor_block(
+  self : R4WorksheetRuntime,
+  idx : Int32,
+) -> Unit {
+  self.ws.focus_editor(idx)
+  self.sync_ime_focus()
+  ignore(self.pump_ime(@tracing.qpc_now_us()))
+  self.refresh_ime_candidate()
+}
+
+///|
+pub fn R4WorksheetRuntime::focused_editor_text(self : R4WorksheetRuntime) -> String {
+  self.ws.focused_editor_text()
+}
+
+///|
+pub fn R4WorksheetRuntime::editor_text_block(
+  self : R4WorksheetRuntime,
+  idx : Int32,
+) -> String {
+  self.ws.editor_text_for_block(idx)
+}
+
+///|
+pub fn R4WorksheetRuntime::focused_editor_preedit(self : R4WorksheetRuntime) -> String {
+  self.ws.focused_editor_preedit()
+}
+
+///|
+pub fn R4WorksheetRuntime::set_editor_text_block(
+  self : R4WorksheetRuntime,
+  idx : Int32,
+  text : String,
+) -> Result[Unit, String] {
+  self.ws.set_editor_text_for_block(idx, text)
+}
+
+///|
+pub fn R4WorksheetRuntime::toolbar_checked(self : R4WorksheetRuntime) -> Bool {
+  self.ws.toolbar_checked
+}
+
+///|
+pub fn R4WorksheetRuntime::toolbar_slider(self : R4WorksheetRuntime) -> Double {
+  self.ws.toolbar_slider
+}
+
+///|
+pub fn R4WorksheetRuntime::reveal_editor_block(
+  self : R4WorksheetRuntime,
+  idx : Int32,
+) -> Result[Unit, String] {
+  // Jump so the block's row starts near the top of the content viewport.
+  let mut y = 0.0
+  let mut i = 0
+  while i < idx && i < self.ws.heights.length() {
+    y = y + self.ws.heights[i]
+    i = i + 1
+  }
+  self.ws.jump_to_offset(y)
+}
+
+///|
+pub fn R4WorksheetRuntime::focused_editor_selection(
+  self : R4WorksheetRuntime,
+) -> @c.TextRange {
+  self.ws.focused_editor_selection()
+}
+
+///|
+pub fn R4WorksheetRuntime::content_updates(self : R4WorksheetRuntime) -> Int32 {
+  self.ws.content_updates()
+}
+
+///|
+/// Test-only: feeds the attached native IME host with a synthetic composition
+/// start through its real window message path and pumps the resulting events.
+pub fn R4WorksheetRuntime::test_ime_start(
+  self : R4WorksheetRuntime,
+  now_us : Int64,
+) -> Result[Unit, String] {
+  match self.ime_host {
+    None => Err("ime host unavailable: " + self.ime_error)
+    Some(host) => {
+      match host.test_start() {
+        Err(e) => Err(e.message())
+        Ok(_) => {
+          ignore(self.pump_ime(now_us))
+          self.refresh_ime_candidate()
+          Ok(())
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::test_ime_update(
+  self : R4WorksheetRuntime,
+  text : String,
+  cursor : Int32,
+  now_us : Int64,
+) -> Result[Unit, String] {
+  match self.ime_host {
+    None => Err("ime host unavailable: " + self.ime_error)
+    Some(host) => {
+      match host.test_update(text, cursor) {
+        Err(e) => Err(e.message())
+        Ok(_) => {
+          ignore(self.pump_ime(now_us))
+          self.refresh_ime_candidate()
+          Ok(())
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::test_ime_commit(
+  self : R4WorksheetRuntime,
+  text : String,
+  now_us : Int64,
+) -> Result[Unit, String] {
+  match self.ime_host {
+    None => Err("ime host unavailable: " + self.ime_error)
+    Some(host) => {
+      match host.test_commit(text) {
+        Err(e) => Err(e.message())
+        Ok(_) => {
+          ignore(self.pump_ime(now_us))
+          self.refresh_ime_candidate()
+          Ok(())
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::test_ime_cancel(
+  self : R4WorksheetRuntime,
+  now_us : Int64,
+) -> Result[Unit, String] {
+  match self.ime_host {
+    None => Err("ime host unavailable: " + self.ime_error)
+    Some(host) => {
+      match host.test_cancel() {
+        Err(e) => Err(e.message())
+        Ok(_) => {
+          ignore(self.pump_ime(now_us))
+          self.refresh_ime_candidate()
+          Ok(())
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn R4WorksheetRuntime::request_close_test(self : R4WorksheetRuntime) -> Unit {
+  self.request_close()
+}
+
+///|
 pub fn R4WorksheetRuntime::resize_client_px(
   self : R4WorksheetRuntime,
   width_px : Int32,
