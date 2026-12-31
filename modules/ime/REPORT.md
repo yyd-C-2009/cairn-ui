@@ -1,4 +1,15 @@
-# D01 Windows 输入法：R3.1 整改 + R3.1.1 复核整改报告
+# D01 Windows 输入法：R3.1 整改 + R3.1.1 复核整改报告 + R3.1.2 最小整改
+
+## R3.1.2 最小整改（基线 138cb94）
+
+- 测试资源隔离：`ime_r311_diag_test.mbt` 与 `ime_native_test.mbt` 中所有成功创建的宿主均在创建后立即 `defer close()`（含 `r31n_run_flow` 内宿主与 `Ok(tsf/h)` 分支），异常 `fail`/raise 也会释放；`ime_r311_diag_test.mbt` 各测试改为记录各自进入时 live counter 基线并要求退出时与基线相等（`r311_expect_live_same`），不再假设前一个测试成功或全局绝对零；`ime_native_test.mbt` 使用 `r31n_live_equal(before, after)` 同理。
+- 禁止创建后再禁用私有上下文：`cairn_ime_host_create` 新增 `allow_private` 参数（创建前固定 `himc_private_allowed`），MoonBit 新增 `ImeWindowHost::open_hidden_forced_with_private_policy(...)`；原 `open_hidden_*`/`open_visible_*` 默认 `allow_private=true` 保持兼容。`no context and private creation refused` 测试改用该入口，在创建窗口前禁用私有上下文并先断言 `himc_private_allowed == false`，因此整个生命周期 `himc_private_attempts == 0` 的断言成立，不再在创建窗口后调用 `set_private_context_allowed(false)`。
+- 不假设 `ImmCreateContext` 返回 NULL 时 `GetLastError` 非零：删除原“create_error/last_error 必须非零”断言；私有上下文失败分支保留原始 `attempts/create_err/last_err/reget_ok/created_count/owns_private/associated` 打印并标 `D01_IME_BLOCKED`（环境不可用），只对宿主不变量失败报 `HOST ERROR`（允许分支未尝试、失败后仍 created/owned/associated、资源泄漏），注入未生效/阶段不符等报测试错误；候选失败只断言 `ImmContext` 阶段，不要求错误码非零。`no-context` 注入测试明确断言 `himc_borrow_injected >= 1` 并打印原始 `borrow_err/last_imm_err`。
+- 目标测试单独复跑（Debug，`--filter` 精确名称，每次 `Total tests: 1, passed: 1`，exit 0）：`ime_r311_diag_test.mbt` 基线 290、440、583、735、976、1105 行对应的 `HIMC borrow lifecycle`、`private HIMC created once`、`no context and private creation refused`、`captured IMM structures`、`TSF activation...`、`mid-creation failure...` 六条。
+- 传递复杂度审查：`r3_measure_line_geometry` 已改预计算边界+单遍字符扫描+复用 StringBuilder 增量簇（见 contracts 报告/契约文档）；本轮 D01 生产代码只新增创建参数与策略入口 O(1)，无新增循环/切片/缓存/递归；测试 `defer close` 为 O(1)，live counter 比较为常数 8 字段；`open_hidden_forced_with_private_policy` 调用 `open_host_impl` 一次，无隐式复制展开。
+- 完整复验：Debug/Release 全量测试、`moon check/build`、`scripts/check-r3.ps1 -Package ALL` 结果见 `docs/R3.md` R3.1.2 段。
+
+---
 
 - 模块：`modules/ime`（仅本目录；含 `modules/ime/host` 可运行宿主）。
 - 负责人：MoonBit365 子会话（r311-ime 整改槽，worktree `.r311-workers/ime`）。
@@ -150,7 +161,7 @@ moon fmt --check modules/ime
 - 事件处理 O(1)；字符回显去重 O(提交文本 UTF-16 长度) 且仅匹配紧随序列；候选坐标 O(1)，DIP→像素每空间一次；原生队列固定 256（满则计数 `queue_dropped`）。
 - 诊断采集是创建时一次性 O(1) 组调用（含一次对照窗口创建/销毁），不在热路径；`diagnostics()` 复制 104 个 int。
 - 线程：窗口/TSF/IMM 对象仅在创建线程访问；不跨线程传 GC 指针；`msctf.dll` 在销毁时 `FreeLibrary`；`CoInitializeEx`/`CoUninitialize` 配对。
-- 释放配对：`cairn_ime_host_create`/`release`；`ImmGetContext`/`ImmReleaseContext`；`ImmCreateContext`/`ImmAssociateContext(prev)`/`ImmDestroyContext`（仅自有）；TSF `CreateDocumentMgr`/`CreateContext`/`AdviseSink` 全部成对；`DestroyWindow` 一次（重复返回 `InvalidHandle`）。所有测试结束断言 `ime_live_counters().all_zero()`（含 mid-creation 失败路径）。
+- 释放配对：`cairn_ime_host_create`/`release`；`ImmGetContext`/`ImmReleaseContext`；`ImmCreateContext`/`ImmAssociateContext(prev)`/`ImmDestroyContext`（仅自有）；TSF `CreateDocumentMgr`/`CreateContext`/`AdviseSink` 全部成对；`DestroyWindow` 一次（重复返回 `InvalidHandle`）。R3.1.2 起测试各自记录进入基线并要求退出时与基线相等（不依赖前一个测试成功），宿主 `defer close()` 覆盖异常退出；host selftest 仍断言 `all_zero()`。
 
 ## 8. 未测项 / BLOCKED 与限制（不冒充实机）
 
@@ -166,5 +177,5 @@ moon fmt --check modules/ime
 2. 启动时调用 `host.diagnostics()`，把 `to_string()` 写入诊断日志（含 HWND、线程、区域设置、桌面、默认 HIMC 探测、对照窗口、分路径报告与捕获结构），它是判定“为什么不能输入”的第一手证据。
 3. `poll_event`/`poll_events` 的 `ImeWindowEvent` 送入 C06：`outcome.action` 的 `Preedit`/`Commit`/`Cancel` 对应事务，组合期按键消费用 `outcome.consumed`/`key_consumed`，不要再次插入 `WM_CHAR`（去重语义已在 `ImeBridge` 与测试中固定）。
 4. 光标矩形变化调用 `host.set_candidate_window_dpi(rect_dip, Client)`；跨屏直接用 `Client` + 原生 `ClientToScreen` 或传 `Screen` 空间；核对用 `host.candidate_px(dpi)` / `candidate_px_for(space, dpi)`；单测断言捕获得 `comp_form_style/cand_form_style/cand_form_x/y`。
-5. 关闭流程：`host.destroy_window()`（触发恢复原 HIMC 关联、销毁自有上下文、释放 TSF 对象）→ `host.close()`（幂等）→ 断言 `ime_live_counters().all_zero()`。
+5. 关闭流程：`host.destroy_window()`（触发恢复原 HIMC 关联、销毁自有上下文、释放 TSF 对象）→ `host.close()`（幂等）→ 测试比较进入/退出 live counter 基线相等（host selftest 用 `all_zero()`）。
 6. 若后续接入 TSF：把 TSF 回调转换为 `ImeEvent` 仍走 `ImeBridge::handle_from(Tsf, ...)`；只有当 `tsf_text_store_available` 为 true 且真实组合链路可端到端提交时，才允许把 `auto` 的 TSF 分支改为可选，并把强制 TSF 的错误映射去掉。

@@ -77,6 +77,35 @@ fn r311_unit(r : Result[Unit, @ime.ImeHostError], what : String) -> Unit raise {
 }
 
 ///|
+fn r311_live_equal(a : @ime.ImeLiveCounters, b : @ime.ImeLiveCounters) -> Bool {
+  a.live_hosts == b.live_hosts &&
+  a.live_windows == b.live_windows &&
+  a.live_himc == b.live_himc &&
+  a.live_tsf_thread_mgrs == b.live_tsf_thread_mgrs &&
+  a.live_tsf_doc_mgrs == b.live_tsf_doc_mgrs &&
+  a.live_tsf_contexts == b.live_tsf_contexts &&
+  a.live_tsf_sinks == b.live_tsf_sinks &&
+  a.live_com_inits == b.live_com_inits
+}
+
+///|
+fn r311_expect_live_same(
+  before : @ime.ImeLiveCounters,
+  after : @ime.ImeLiveCounters,
+  what : String,
+) -> Unit raise {
+  if !r311_live_equal(before, after) {
+    fail(
+      what +
+      " leaked native resources: before=" +
+      before.to_string() +
+      " after=" +
+      after.to_string(),
+    )
+  }
+}
+
+///|
 fn r311_drain(host : @ime.ImeWindowHost) -> Unit {
   ignore(host.poll_events())
 }
@@ -110,10 +139,6 @@ const R311_CFS_CANDIDATEPOS : Int32 = 64
 ///|
 test "ime r311 diag: creation-thread identity, locale, desktop, control probe" {
   let before = @ime.ime_live_counters()
-  r311_expect(
-    before.all_zero(),
-    "live counters not zero before diagnostics test: " + before.to_string(),
-  )
   // Independent minimal same-thread control window, separate from any host.
   let control = @ime.ime_probe_control_window()
   println(control.summary())
@@ -139,6 +164,7 @@ test "ime r311 diag: creation-thread identity, locale, desktop, control probe" {
     ),
     "diag probe",
   )
+  defer host.close()
   let d = r311_diag(host, "diag probe")
   println(d.to_string())
   // Identity recorded on the creating thread.
@@ -280,14 +306,12 @@ test "ime r311 diag: creation-thread identity, locale, desktop, control probe" {
   host.close()
   host.close()
   let after = @ime.ime_live_counters()
-  r311_expect(
-    after.all_zero(),
-    "diagnostics probe leaked native resources: " + after.to_string(),
-  )
+  r311_expect_live_same(before, after, "diagnostics probe")
 }
 
 ///|
 test "ime r311 diag: HIMC borrow lifecycle, blur, repeated close" {
+  let before = @ime.ime_live_counters()
   let host = r311_open(
     @ime.ImeWindowHost::open_hidden_forced(
       "Cairn IME himc lifecycle",
@@ -297,6 +321,7 @@ test "ime r311 diag: HIMC borrow lifecycle, blur, repeated close" {
     ),
     "himc lifecycle",
   )
+  defer host.close()
   let d0 = r311_diag(host, "himc lifecycle open")
   println("D01_IME_HIMC_OPEN " + d0.to_string())
   r311_expect(
@@ -430,14 +455,12 @@ test "ime r311 diag: HIMC borrow lifecycle, blur, repeated close" {
     Ok(_) => fail("diagnostics after close unexpectedly succeeded")
   }
   let after = @ime.ime_live_counters()
-  r311_expect(
-    after.all_zero(),
-    "HIMC lifecycle leaked native resources: " + after.to_string(),
-  )
+  r311_expect_live_same(before, after, "HIMC lifecycle")
 }
 
 ///|
 test "ime r311 diag: private HIMC created once, restored and destroyed" {
+  let before = @ime.ime_live_counters()
   // Injected fault: the borrow step reports "no default context" so the real
   // ImmCreateContext / ImmAssociateContext / re-get / restore path runs.
   let host = r311_open(
@@ -449,6 +472,7 @@ test "ime r311 diag: private HIMC created once, restored and destroyed" {
     ),
     "private ctx",
   )
+  defer host.close()
   r311_unit(
     host.set_inject_borrow_unavailable(true),
     "inject borrow unavailable",
@@ -543,18 +567,38 @@ test "ime r311 diag: private HIMC created once, restored and destroyed" {
       "private context ownership not cleared after destroy",
     )
   } else {
-    // This session refuses even a private context: keep the raw evidence.
+    // Environment unavailable (or host refused to create a private context):
+    // keep the raw evidence. GetLastError/error codes may legitimately be 0
+    // when ImmCreateContext returns NULL, so do not assert they are non-zero.
     println(
-      "D01_IME_BLOCKED private context unavailable: private_err=" +
+      "D01_IME_BLOCKED private context unavailable: attempts=" +
+      d1.himc_private_attempts.to_string() +
+      " private_err=" +
       d1.himc_private_last_error.to_string() +
       " create_err=" +
       d1.himc_private_create_error.to_string() +
       " reget_ok=" +
-      d1.himc_reget_ok.to_string(),
+      d1.himc_reget_ok.to_string() +
+      " created_count=" +
+      d1.himc_private_created_count.to_string() +
+      " owns_private=" +
+      d1.himc_owns_private.to_string() +
+      " associated=" +
+      d1.himc_private_associated.to_string(),
     )
     r311_expect(
-      d1.himc_private_create_error != 0 || d1.himc_private_last_error != 0,
-      "private context failure recorded without an error code",
+      d1.himc_private_attempts >= 1,
+      "HOST ERROR: allowed private context branch was not attempted",
+    )
+    r311_expect(
+      d1.himc_private_created_count == 0 && !d1.himc_owns_private &&
+      !d1.himc_private_associated,
+      "HOST ERROR: failed private context left ownership/association state: created=" +
+      d1.himc_private_created_count.to_string() +
+      " owns=" +
+      d1.himc_owns_private.to_string() +
+      " associated=" +
+      d1.himc_private_associated.to_string(),
     )
     match
       host.set_candidate_window_dpi(
@@ -573,24 +617,23 @@ test "ime r311 diag: private HIMC created once, restored and destroyed" {
   }
   host.close()
   let after = @ime.ime_live_counters()
-  r311_expect(
-    after.all_zero(),
-    "private context test leaked native resources: " + after.to_string(),
-  )
+  r311_expect_live_same(before, after, "private context test")
 }
 
 ///|
 test "ime r311 diag: no context and private creation refused fails honestly" {
+  let before = @ime.ime_live_counters()
+  // Private-context policy is fixed BEFORE the window/context are created, so
+  // asserting zero creation attempts over the whole host lifetime is valid.
   let host = r311_open(
-    @ime.ImeWindowHost::open_hidden_forced(
-      "Cairn IME no ctx",
-      320.0,
-      200.0,
-      @ime.ImeBackend::Imm32,
+    @ime.ImeWindowHost::open_hidden_forced_with_private_policy(
+      "Cairn IME no ctx", 320.0, 200.0, @ime.ImeBackend::Imm32, false,
     ),
     "no ctx",
   )
-  r311_unit(host.set_private_context_allowed(false), "disallow private ctx")
+  defer host.close()
+  let d0 = r311_diag(host, "no ctx open")
+  r311_expect(!d0.himc_private_allowed, "private context policy not fixed before create")
   r311_unit(
     host.set_inject_borrow_unavailable(true),
     "inject borrow unavailable",
@@ -614,8 +657,16 @@ test "ime r311 diag: no context and private creation refused fails honestly" {
     "private context created although it was disallowed",
   )
   r311_expect(
-    d1.himc_borrow_last_error != 0,
-    "missing-context failure recorded without an error code",
+    d1.himc_borrow_injected >= 1,
+    "injected missing-context fault was not used",
+  )
+  // Raw error code is evidence only: GetLastError may legitimately be 0 when
+  // an API returns NULL, so do not require a non-zero code here.
+  println(
+    "D01_IME_NO_CTX_RAW borrow_err=" +
+    d1.himc_borrow_last_error.to_string() +
+    " last_imm_err=" +
+    d1.imm_get_last_error.to_string(),
   )
   // Candidate apply must report the failure, not silently succeed.
   match
@@ -628,7 +679,6 @@ test "ime r311 diag: no context and private creation refused fails honestly" {
         e.stage == @ime.ImeHostStage::ImmContext,
         "candidate failure stage: " + e.stage.name(),
       )
-      r311_expect(e.code != 0, "candidate failure lost its error code")
       println("D01_IME_NO_CTX_CANDIDATE_ERR " + e.message())
     }
     Ok(_) => fail("candidate apply succeeded without an input context")
@@ -649,10 +699,7 @@ test "ime r311 diag: no context and private creation refused fails honestly" {
   host.close()
   host.close()
   let after = @ime.ime_live_counters()
-  r311_expect(
-    after.all_zero(),
-    "no-context test leaked native resources: " + after.to_string(),
-  )
+  r311_expect_live_same(before, after, "no-context test")
 }
 
 ///|
@@ -733,6 +780,7 @@ fn r311_check_forms(
 
 ///|
 test "ime r311 diag: captured IMM structures are client physical pixels" {
+  let before = @ime.ime_live_counters()
   let host = r311_open(
     @ime.ImeWindowHost::open_hidden_forced(
       "Cairn IME forms",
@@ -742,6 +790,7 @@ test "ime r311 diag: captured IMM structures are client physical pixels" {
     ),
     "forms",
   )
+  defer host.close()
   r311_unit(host.test_focus(), "focus")
   r311_drain(host)
   let st0 = r311_stats(host, "forms origin")
@@ -966,14 +1015,12 @@ test "ime r311 diag: captured IMM structures are client physical pixels" {
   )
   host.close()
   let after = @ime.ime_live_counters()
-  r311_expect(
-    after.all_zero(),
-    "forms test leaked native resources: " + after.to_string(),
-  )
+  r311_expect_live_same(before, after, "forms test")
 }
 
 ///|
 test "ime r311 diag: TSF activation, text store, events, candidate, fallback reported separately" {
+  let before = @ime.ime_live_counters()
   // 1. auto without preferring TSF must not touch TSF at all.
   let plain = r311_open(
     @ime.ImeWindowHost::open_hidden_auto(
@@ -981,6 +1028,7 @@ test "ime r311 diag: TSF activation, text store, events, candidate, fallback rep
     ),
     "auto imm32",
   )
+  defer plain.close()
   let dp = r311_diag(plain, "auto imm32")
   r311_expect(!dp.tsf_attempted, "auto(prefer_tsf=false) attempted TSF")
   r311_expect(!dp.tsf_activated, "auto(prefer_tsf=false) activated TSF")
@@ -1006,6 +1054,7 @@ test "ime r311 diag: TSF activation, text store, events, candidate, fallback rep
     ),
     "auto tsf",
   )
+  defer auto.close()
   let da = r311_diag(auto, "auto tsf")
   println("D01_IME_TSF_REPORT auto " + da.to_string())
   r311_expect(
@@ -1095,16 +1144,12 @@ test "ime r311 diag: TSF activation, text store, events, candidate, fallback rep
     }
   }
   let after = @ime.ime_live_counters()
-  r311_expect(
-    after.all_zero(),
-    "TSF report test leaked native resources: " + after.to_string(),
-  )
+  r311_expect_live_same(before, after, "TSF report test")
 }
 
 ///|
 test "ime r311 diag: mid-creation failure and invalid arguments leave no leaks" {
   let before = @ime.ime_live_counters()
-  r311_expect(before.all_zero(), "live counters not zero before failure test")
   // Invalid backend selector is rejected before any native work.
   match
     @ime.ImeWindowHost::open_hidden_forced(
@@ -1159,14 +1204,8 @@ test "ime r311 diag: mid-creation failure and invalid arguments leave no leaks" 
         )
     }
     let mid = @ime.ime_live_counters()
-    r311_expect(
-      mid.all_zero(),
-      "mid-creation failure leaked resources: " + mid.to_string(),
-    )
+    r311_expect_live_same(before, mid, "mid-creation failure")
   }
   let after = @ime.ime_live_counters()
-  r311_expect(
-    after.all_zero(),
-    "failure test leaked native resources: " + after.to_string(),
-  )
+  r311_expect_live_same(before, after, "failure test")
 }

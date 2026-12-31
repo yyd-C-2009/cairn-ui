@@ -327,6 +327,7 @@ extern "C" fn c_ime_host_create(
   visible : Int32,
   prefer_tsf : Int32,
   force_backend : Int32,
+  allow_private : Int32,
 ) -> UInt64 = "cairn_ime_host_create"
 
 ///|
@@ -516,6 +517,7 @@ fn open_host_impl(
   visible : Bool,
   prefer_tsf : Bool,
   force_backend : Int32,
+  allow_private : Bool,
 ) -> Result[ImeWindowHost, ImeHostError] {
   let title_bytes = @utf8.encode(title)
   let h = c_ime_host_create(
@@ -534,6 +536,11 @@ fn open_host_impl(
       0
     },
     force_backend,
+    if allow_private {
+      1
+    } else {
+      0
+    },
   )
   if h == 0UL {
     return Err(last_ime_host_error())
@@ -557,7 +564,7 @@ pub fn ImeWindowHost::open_hidden(
   width_dip : Double,
   height_dip : Double,
 ) -> Result[ImeWindowHost, ImeHostError] {
-  open_host_impl(title, width_dip, height_dip, false, true, 0)
+  open_host_impl(title, width_dip, height_dip, false, true, 0, true)
 }
 
 ///|
@@ -567,7 +574,7 @@ pub fn ImeWindowHost::open_hidden_auto(
   height_dip : Double,
   prefer_tsf : Bool,
 ) -> Result[ImeWindowHost, ImeHostError] {
-  open_host_impl(title, width_dip, height_dip, false, prefer_tsf, 0)
+  open_host_impl(title, width_dip, height_dip, false, prefer_tsf, 0, true)
 }
 
 ///|
@@ -579,7 +586,27 @@ pub fn ImeWindowHost::open_hidden_forced(
 ) -> Result[ImeWindowHost, ImeHostError] {
   match force_code(force) {
     Err(e) => Err(e)
-    Ok(code) => open_host_impl(title, width_dip, height_dip, false, false, code)
+    Ok(code) => open_host_impl(title, width_dip, height_dip, false, false, code, true)
+  }
+}
+
+///|
+/// Opens a hidden forced-backend host with the private-context policy fixed
+/// before window creation. Use this instead of mutating the policy after create
+/// when asserting lifetime private-context attempts.
+pub fn ImeWindowHost::open_hidden_forced_with_private_policy(
+  title : String,
+  width_dip : Double,
+  height_dip : Double,
+  force : ImeBackend,
+  allow_private : Bool,
+) -> Result[ImeWindowHost, ImeHostError] {
+  match force_code(force) {
+    Err(e) => Err(e)
+    Ok(code) =>
+      open_host_impl(
+        title, width_dip, height_dip, false, false, code, allow_private,
+      )
   }
 }
 
@@ -590,7 +617,7 @@ pub fn ImeWindowHost::open_visible_auto(
   height_dip : Double,
   prefer_tsf : Bool,
 ) -> Result[ImeWindowHost, ImeHostError] {
-  open_host_impl(title, width_dip, height_dip, true, prefer_tsf, 0)
+  open_host_impl(title, width_dip, height_dip, true, prefer_tsf, 0, true)
 }
 
 ///|
@@ -602,7 +629,7 @@ pub fn ImeWindowHost::open_visible_forced(
 ) -> Result[ImeWindowHost, ImeHostError] {
   match force_code(force) {
     Err(e) => Err(e)
-    Ok(code) => open_host_impl(title, width_dip, height_dip, true, false, code)
+    Ok(code) => open_host_impl(title, width_dip, height_dip, true, false, code, true)
   }
 }
 

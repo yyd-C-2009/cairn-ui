@@ -367,6 +367,7 @@ pub fn ImeWindowHost::last_commit_source(Self) -> ImeSource?
 pub fn ImeWindowHost::open_hidden(String, Double, Double) -> Result[Self, ImeHostError]
 pub fn ImeWindowHost::open_hidden_auto(String, Double, Double, Bool) -> Result[Self, ImeHostError]
 pub fn ImeWindowHost::open_hidden_forced(String, Double, Double, ImeBackend) -> Result[Self, ImeHostError]
+pub fn ImeWindowHost::open_hidden_forced_with_private_policy(String, Double, Double, ImeBackend, Bool) -> Result[Self, ImeHostError]
 pub fn ImeWindowHost::open_visible_auto(String, Double, Double, Bool) -> Result[Self, ImeHostError]
 pub fn ImeWindowHost::open_visible_forced(String, Double, Double, ImeBackend) -> Result[Self, ImeHostError]
 pub fn ImeWindowHost::poll_event(Self) -> ImeWindowEvent?

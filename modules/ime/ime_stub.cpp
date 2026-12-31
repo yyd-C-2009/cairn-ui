@@ -1994,7 +1994,8 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
     double height_dip,
     int32_t visible,
     int32_t prefer_tsf,
-    int32_t force_backend) {
+    int32_t force_backend,
+    int32_t allow_private) {
   CairnImeHost *h;
   HINSTANCE instance;
   wchar_t title_w[512];
@@ -2035,9 +2036,9 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
   h->prefer_tsf = prefer_tsf ? 1 : 0;
   h->force_backend = force_backend;
   h->dpi = cairn_ime_system_dpi();
-  // This is a stand-alone host, so it is allowed to install one private input
-  // context if the window has no default one (never re-created, see acquire).
-  h->himc_private_allowed = 1;
+  // Private-context policy is fixed before the window/context are created so
+  // tests never mutate it after creation and then claim lifetime zero tries.
+  h->himc_private_allowed = allow_private ? 1 : 0;
   h->dpi_awareness_result = dpi_aware;
   // Initialisation order bitmask: 1 DPI awareness, 2 class registered,
   // 4 window created, 8 diagnostics collected, 16 control probe ran,
@@ -2834,9 +2835,9 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_last_error_code(void) {
 extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
     moonbit_bytes_t title, int32_t title_len, double width_dip,
     double height_dip, int32_t visible, int32_t prefer_tsf,
-    int32_t force_backend) {
+    int32_t force_backend, int32_t allow_private) {
   (void)title; (void)title_len; (void)width_dip; (void)height_dip;
-  (void)visible; (void)prefer_tsf; (void)force_backend;
+  (void)visible; (void)prefer_tsf; (void)force_backend; (void)allow_private;
   return 0;
 }
 extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_hwnd(uint64_t handle) { (void)handle; return 0; }
