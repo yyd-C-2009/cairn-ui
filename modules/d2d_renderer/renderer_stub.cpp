@@ -16,6 +16,7 @@
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <vector>
+#include <unordered_map>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -58,6 +59,11 @@ enum ErrorPhase : int32_t {
   PHASE_SWAPCHAIN_GET_BUFFER = 27,
   PHASE_SWAPCHAIN_COPY_BACKBUFFER = 28,
   PHASE_SWAPCHAIN_READBACK = 29,
+  PHASE_VECTOR_GEOMETRY_CREATE = 30,
+  PHASE_VECTOR_GEOMETRY_DECODE = 31,
+  PHASE_VECTOR_STROKE_STYLE = 32,
+  PHASE_VECTOR_LAYER_PUSH = 33,
+  PHASE_VECTOR_MISSING = 34,
 };
 
 thread_local int32_t g_error_phase = PHASE_NONE;
@@ -89,6 +95,12 @@ struct RendererState {
   IDWriteFactory *dwrite_factory = nullptr;
   int32_t width = 0;
   int32_t height = 0;
+  std::unordered_map<uint64_t, ID2D1PathGeometry *> geometries;
+  std::unordered_map<uint64_t, ID2D1StrokeStyle *> stroke_styles;
+  std::vector<ID2D1Layer *> layer_stack;
+  int32_t vector_uploads = 0;
+  int32_t vector_hits = 0;
+  int32_t vector_draws = 0;
 };
 
 struct FixtureState {
@@ -178,6 +190,20 @@ int32_t create_target_resources(RendererState *st, int32_t width, int32_t height
 void release_renderer_state(RendererState *st) {
   if (!st) return;
   release_target_resources(st);
+  while (!st->layer_stack.empty()) {
+    ID2D1Layer *layer = st->layer_stack.back();
+    st->layer_stack.pop_back();
+    if (st->d2d_context) st->d2d_context->PopLayer();
+    if (layer) layer->Release();
+  }
+  for (auto &kv : st->geometries) {
+    if (kv.second) kv.second->Release();
+  }
+  st->geometries.clear();
+  for (auto &kv : st->stroke_styles) {
+    if (kv.second) kv.second->Release();
+  }
+  st->stroke_styles.clear();
   if (st->swapchain) {
     st->swapchain->Release();
     st->swapchain = nullptr;
@@ -872,6 +898,422 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_image(
                               D2D1_INTERPOLATION_MODE_LINEAR, nullptr);
   st->d2d_context->PopAxisAlignedClip();
   bitmap->Release();
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// R4.3 vector path rendering: ID2D1PathGeometry cache, stroke style cache,
+// nested clip layers and styled baseline text. Geometry is uploaded once per
+// cache key (content hash) and reused across frames; colors update per draw.
+// ---------------------------------------------------------------------------
+
+static uint64_t vector_hash_mix(uint64_t h, uint64_t v) {
+  h ^= v;
+  h *= 1099511628211ULL;
+  return h;
+}
+
+static uint64_t vector_hash_double(uint64_t h, double d) {
+  uint64_t bits = 0;
+  memcpy(&bits, &d, sizeof(bits));
+  return vector_hash_mix(h, bits);
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_register_geometry(
+    uint64_t handle, uint64_t key, double *commands, int32_t command_count,
+    int32_t fill_rule) {
+  RendererState *st = as_renderer(handle);
+  if (!st || !st->d2d_context || !st->d2d_factory) {
+    set_error(PHASE_INVALID_HANDLE, E_INVALIDARG);
+    return 1;
+  }
+  clear_error();
+  if (commands == nullptr || command_count < 0) {
+    set_error(PHASE_VECTOR_GEOMETRY_DECODE, E_INVALIDARG);
+    return 1;
+  }
+  auto found = st->geometries.find(key);
+  if (found != st->geometries.end()) {
+    st->vector_hits += 1;
+    return 0;
+  }
+  ID2D1PathGeometry *geom = nullptr;
+  HRESULT hr = st->d2d_factory->CreatePathGeometry(&geom);
+  if (FAILED(hr) || !geom) {
+    set_error(PHASE_VECTOR_GEOMETRY_CREATE, FAILED(hr) ? hr : E_FAIL);
+    return 1;
+  }
+  ID2D1GeometrySink *sink = nullptr;
+  hr = geom->Open(&sink);
+  if (FAILED(hr) || !sink) {
+    geom->Release();
+    set_error(PHASE_VECTOR_GEOMETRY_CREATE, FAILED(hr) ? hr : E_FAIL);
+    return 1;
+  }
+  sink->SetFillMode(fill_rule == 1 ? D2D1_FILL_MODE_ALTERNATE
+                                   : D2D1_FILL_MODE_WINDING);
+  bool figure_open = false;
+  bool have_current = false;
+  D2D1_POINT_2F cur = {0.0f, 0.0f};
+  for (int32_t i = 0; i < command_count; ++i) {
+    const double *c = commands + static_cast<size_t>(i) * 7u;
+    int32_t op = static_cast<int32_t>(c[0]);
+    if (op == 0) {
+      if (figure_open) {
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        figure_open = false;
+      }
+      cur.x = static_cast<float>(c[1]);
+      cur.y = static_cast<float>(c[2]);
+      sink->BeginFigure(cur, D2D1_FIGURE_BEGIN_FILLED);
+      figure_open = true;
+      have_current = true;
+    } else if (op == 1) {
+      D2D1_POINT_2F p = {static_cast<float>(c[1]),
+                         static_cast<float>(c[2])};
+      if (!figure_open) {
+        sink->BeginFigure(have_current ? cur : p, D2D1_FIGURE_BEGIN_FILLED);
+        figure_open = true;
+      }
+      sink->AddLine(p);
+      cur = p;
+    } else if (op == 2) {
+      D2D1_QUADRATIC_BEZIER_SEGMENT seg = {};
+      seg.point1 = {static_cast<float>(c[1]), static_cast<float>(c[2])};
+      seg.point2 = {static_cast<float>(c[3]), static_cast<float>(c[4])};
+      if (!figure_open) {
+        sink->BeginFigure(cur, D2D1_FIGURE_BEGIN_FILLED);
+        figure_open = true;
+      }
+      sink->AddQuadraticBezier(seg);
+      cur = seg.point2;
+    } else if (op == 3) {
+      D2D1_BEZIER_SEGMENT seg = {};
+      seg.point1 = {static_cast<float>(c[1]), static_cast<float>(c[2])};
+      seg.point2 = {static_cast<float>(c[3]), static_cast<float>(c[4])};
+      seg.point3 = {static_cast<float>(c[5]), static_cast<float>(c[6])};
+      if (!figure_open) {
+        sink->BeginFigure(cur, D2D1_FIGURE_BEGIN_FILLED);
+        figure_open = true;
+      }
+      sink->AddBezier(seg);
+      cur = seg.point3;
+    } else if (op == 4) {
+      if (figure_open) {
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        figure_open = false;
+      }
+    }
+  }
+  if (figure_open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+  hr = sink->Close();
+  sink->Release();
+  if (FAILED(hr)) {
+    geom->Release();
+    set_error(PHASE_VECTOR_GEOMETRY_CREATE, hr);
+    return 1;
+  }
+  st->geometries[key] = geom;
+  st->vector_uploads += 1;
+  return 0;
+}
+
+static ID2D1StrokeStyle *vector_get_stroke_style(
+    RendererState *st, double width, int32_t cap_n, int32_t join_n,
+    double miter, double *dash, int32_t dash_count) {
+  uint64_t h = 1469598103934665603ULL;
+  h = vector_hash_double(h, width);
+  h = vector_hash_mix(h, static_cast<uint64_t>(cap_n & 0xFF));
+  h = vector_hash_mix(h, static_cast<uint64_t>(join_n & 0xFF));
+  h = vector_hash_double(h, miter);
+  h = vector_hash_mix(h, static_cast<uint64_t>(dash_count));
+  for (int32_t i = 0; i < dash_count; ++i) {
+    h = vector_hash_double(h, dash[i]);
+  }
+  auto found = st->stroke_styles.find(h);
+  if (found != st->stroke_styles.end()) return found->second;
+  D2D1_CAP_STYLE cap = D2D1_CAP_STYLE_FLAT;
+  if (cap_n == 1) cap = D2D1_CAP_STYLE_ROUND;
+  else if (cap_n == 2) cap = D2D1_CAP_STYLE_SQUARE;
+  D2D1_LINE_JOIN join = D2D1_LINE_JOIN_MITER;
+  if (join_n == 1) join = D2D1_LINE_JOIN_ROUND;
+  else if (join_n == 2) join = D2D1_LINE_JOIN_BEVEL;
+  D2D1_STROKE_STYLE_PROPERTIES props = {};
+  props.startCap = cap;
+  props.endCap = cap;
+  props.dashCap = D2D1_CAP_STYLE_FLAT;
+  props.lineJoin = join;
+  props.miterLimit = static_cast<float>(miter);
+  props.dashStyle = dash_count > 0 ? D2D1_DASH_STYLE_CUSTOM
+                                   : D2D1_DASH_STYLE_SOLID;
+  props.dashOffset = 0.0f;
+  std::vector<FLOAT> dashes;
+  for (int32_t i = 0; i < dash_count; ++i) {
+    double w = width > 1.0e-9 ? width : 1.0;
+    dashes.push_back(static_cast<float>(dash[i] / w));
+  }
+  ID2D1StrokeStyle *style = nullptr;
+  HRESULT hr = st->d2d_factory->CreateStrokeStyle(
+      &props, dashes.empty() ? nullptr : dashes.data(),
+      static_cast<UINT32>(dashes.size()), &style);
+  if (FAILED(hr) || !style) {
+    set_error(PHASE_VECTOR_STROKE_STYLE, FAILED(hr) ? hr : E_FAIL);
+    return nullptr;
+  }
+  st->stroke_styles[h] = style;
+  return style;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_draw_geometry(
+    uint64_t handle, uint64_t key, double a, double b, double c, double d,
+    double e, double f, double frame_scale, uint32_t fill_argb,
+    int32_t has_fill, uint32_t stroke_argb, int32_t has_stroke,
+    double stroke_width, int32_t cap, int32_t join, double miter_limit,
+    double *dash, int32_t dash_count) {
+  RendererState *st = as_renderer(handle);
+  if (!st || !st->d2d_context || !st->brush) {
+    set_error(PHASE_INVALID_HANDLE, E_INVALIDARG);
+    return 1;
+  }
+  auto found = st->geometries.find(key);
+  if (found == st->geometries.end() || !found->second) {
+    set_error(PHASE_VECTOR_MISSING, E_INVALIDARG);
+    return 1;
+  }
+  clear_error();
+  ID2D1PathGeometry *geom = found->second;
+  double s = frame_scale > 0.0 ? frame_scale : 1.0;
+  D2D1_MATRIX_3X2_F m = {static_cast<float>(a * s),
+                         static_cast<float>(b * s),
+                         static_cast<float>(c * s),
+                         static_cast<float>(d * s),
+                         static_cast<float>(e * s),
+                         static_cast<float>(f * s)};
+  st->d2d_context->SetTransform(&m);
+  if (has_fill) {
+    D2D1_COLOR_F color = {};
+    fill_color(fill_argb, &color);
+    st->brush->SetColor(color);
+    st->d2d_context->FillGeometry(geom, st->brush);
+  }
+  if (has_stroke && stroke_width > 0.0) {
+    ID2D1StrokeStyle *style = vector_get_stroke_style(
+        st, stroke_width, cap, join, miter_limit, dash, dash_count);
+    if (!style && g_error_phase != PHASE_NONE) return 1;
+    D2D1_COLOR_F color = {};
+    fill_color(stroke_argb, &color);
+    st->brush->SetColor(color);
+    st->d2d_context->DrawGeometry(geom, st->brush,
+                                  static_cast<float>(stroke_width), style);
+  }
+  st->vector_draws += 1;
+  return 0;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_push_clip_rect(
+    uint64_t handle, double left, double top, double right, double bottom,
+    double frame_scale) {
+  RendererState *st = as_renderer(handle);
+  if (!st || !st->d2d_context) {
+    set_error(PHASE_INVALID_HANDLE, E_INVALIDARG);
+    return 1;
+  }
+  clear_error();
+  double s = frame_scale > 0.0 ? frame_scale : 1.0;
+  D2D1_MATRIX_3X2_F scale_m = {static_cast<float>(s), 0.0f, 0.0f,
+                               static_cast<float>(s), 0.0f, 0.0f};
+  st->d2d_context->SetTransform(&scale_m);
+  D2D1_RECT_F clip = {static_cast<float>(left), static_cast<float>(top),
+                      static_cast<float>(right), static_cast<float>(bottom)};
+  st->d2d_context->PushAxisAlignedClip(&clip,
+                                       D2D1_ANTIALIAS_MODE_ALIASED);
+  return 0;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_pop_clip_rect(
+    uint64_t handle) {
+  RendererState *st = as_renderer(handle);
+  if (!st || !st->d2d_context) {
+    set_error(PHASE_INVALID_HANDLE, E_INVALIDARG);
+    return 1;
+  }
+  st->d2d_context->PopAxisAlignedClip();
+  return 0;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_push_clip_geometry(
+    uint64_t handle, uint64_t key, double a, double b, double c, double d,
+    double e, double f, double frame_scale) {
+  RendererState *st = as_renderer(handle);
+  if (!st || !st->d2d_context) {
+    set_error(PHASE_INVALID_HANDLE, E_INVALIDARG);
+    return 1;
+  }
+  auto found = st->geometries.find(key);
+  if (found == st->geometries.end() || !found->second) {
+    set_error(PHASE_VECTOR_MISSING, E_INVALIDARG);
+    return 1;
+  }
+  clear_error();
+  double s = frame_scale > 0.0 ? frame_scale : 1.0;
+  ID2D1Layer *layer = nullptr;
+  HRESULT hr = st->d2d_context->CreateLayer(nullptr, &layer);
+  if (FAILED(hr) || !layer) {
+    set_error(PHASE_VECTOR_LAYER_PUSH, FAILED(hr) ? hr : E_FAIL);
+    return 1;
+  }
+  D2D1_LAYER_PARAMETERS1 params = {};
+  params.contentBounds.left = -1.0e7f;
+  params.contentBounds.top = -1.0e7f;
+  params.contentBounds.right = 1.0e7f;
+  params.contentBounds.bottom = 1.0e7f;
+  params.geometricMask = found->second;
+  params.maskAntialiasMode = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
+  params.maskTransform = D2D1_MATRIX_3X2_F{
+      static_cast<float>(a * s), static_cast<float>(b * s),
+      static_cast<float>(c * s), static_cast<float>(d * s),
+      static_cast<float>(e * s), static_cast<float>(f * s)};
+  params.opacity = 1.0f;
+  params.layerOptions = D2D1_LAYER_OPTIONS1_NONE;
+  st->d2d_context->PushLayer(&params, layer);
+  st->layer_stack.push_back(layer);
+  return 0;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_pop_clip_geometry(
+    uint64_t handle) {
+  RendererState *st = as_renderer(handle);
+  if (!st || !st->d2d_context) {
+    set_error(PHASE_INVALID_HANDLE, E_INVALIDARG);
+    return 1;
+  }
+  if (st->layer_stack.empty()) {
+    set_error(PHASE_VECTOR_LAYER_PUSH, E_FAIL);
+    return 1;
+  }
+  ID2D1Layer *layer = st->layer_stack.back();
+  st->layer_stack.pop_back();
+  st->d2d_context->PopLayer();
+  if (layer) layer->Release();
+  return 0;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_draw_text_styled(
+    uint64_t handle, moonbit_bytes_t text, int32_t text_len,
+    moonbit_bytes_t family, int32_t family_len, double x, double baseline_y,
+    double font_size, int32_t bold, int32_t italic, int32_t anchor,
+    uint32_t argb, double a, double b, double c, double d, double e,
+    double f, double frame_scale) {
+  RendererState *st = as_renderer(handle);
+  if (!st || !st->d2d_context || !st->brush) {
+    set_error(PHASE_INVALID_HANDLE, E_INVALIDARG);
+    return 1;
+  }
+  clear_error();
+  if (!st->dwrite_factory) {
+    set_error(PHASE_DWRITE_CREATE_FACTORY, E_FAIL);
+    return 1;
+  }
+  if (!(font_size > 0.0) || !(font_size <= 100000.0) || text_len < 0) {
+    set_error(PHASE_DWRITE_CREATE_LAYOUT, E_INVALIDARG);
+    return 1;
+  }
+  std::vector<uint16_t> wtext =
+      decode_utf8_for_dwrite(reinterpret_cast<const uint8_t *>(text), text_len);
+  if (wtext.empty()) return 0;
+  std::vector<uint16_t> wfamily = decode_utf8_for_dwrite(
+      reinterpret_cast<const uint8_t *>(family), family_len);
+  if (wfamily.empty()) {
+    const char *def = "Segoe UI";
+    while (*def) wfamily.push_back(static_cast<uint16_t>(*def++));
+  }
+  wfamily.push_back(0);
+  IDWriteTextFormat *format = nullptr;
+  HRESULT hr = st->dwrite_factory->CreateTextFormat(
+      reinterpret_cast<const WCHAR *>(wfamily.data()), nullptr,
+      bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+      italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+      DWRITE_FONT_STRETCH_NORMAL, static_cast<FLOAT>(font_size), L"en-US",
+      &format);
+  if (FAILED(hr) || !format) {
+    set_error(PHASE_DWRITE_CREATE_FORMAT, FAILED(hr) ? hr : E_FAIL);
+    return 1;
+  }
+  format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  IDWriteTextLayout *layout = nullptr;
+  hr = st->dwrite_factory->CreateTextLayout(
+      reinterpret_cast<const WCHAR *>(wtext.data()),
+      static_cast<UINT32>(wtext.size()), format, 10000000.0f, 10000000.0f,
+      &layout);
+  format->Release();
+  if (FAILED(hr) || !layout) {
+    set_error(PHASE_DWRITE_CREATE_LAYOUT, FAILED(hr) ? hr : E_FAIL);
+    return 1;
+  }
+  DWRITE_TEXT_METRICS tm = {};
+  layout->GetMetrics(&tm);
+  DWRITE_LINE_METRICS line = {};
+  UINT32 line_count = 0;
+  layout->GetLineMetrics(&line, 1, &line_count);
+  float ascent = line_count > 0 ? line.baseline
+                                : static_cast<float>(font_size * 0.8);
+  float width = tm.widthIncludingTrailingWhitespace;
+  float x0 = static_cast<float>(x);
+  if (anchor == 1) x0 -= width * 0.5f;
+  else if (anchor == 2) x0 -= width;
+  double s = frame_scale > 0.0 ? frame_scale : 1.0;
+  D2D1_MATRIX_3X2_F m = {static_cast<float>(a * s),
+                         static_cast<float>(b * s),
+                         static_cast<float>(c * s),
+                         static_cast<float>(d * s),
+                         static_cast<float>(e * s),
+                         static_cast<float>(f * s)};
+  st->d2d_context->SetTransform(&m);
+  D2D1_COLOR_F color = {};
+  fill_color(argb, &color);
+  st->brush->SetColor(color);
+  D2D1_POINT_2F origin = {x0,
+                          static_cast<float>(baseline_y) - ascent};
+  st->d2d_context->DrawTextLayout(origin, layout, st->brush,
+                                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
+  layout->Release();
+  st->vector_draws += 1;
+  return 0;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_vector_cache_stats(
+    uint64_t handle, int32_t *out) {
+  RendererState *st = as_renderer(handle);
+  if (!st || out == nullptr) return 1;
+  out[0] = st->vector_uploads;
+  out[1] = st->vector_hits;
+  out[2] = static_cast<int32_t>(st->geometries.size());
+  out[3] = static_cast<int32_t>(st->stroke_styles.size());
+  out[4] = st->vector_draws;
+  out[5] = static_cast<int32_t>(st->layer_stack.size());
+  return 0;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_clear_vector_cache(
+    uint64_t handle) {
+  RendererState *st = as_renderer(handle);
+  if (!st) return 1;
+  clear_error();
+  if (!st->layer_stack.empty()) {
+    set_error(PHASE_VECTOR_LAYER_PUSH, E_INVALIDARG);
+    return 1;
+  }
+  for (auto &kv : st->geometries) {
+    if (kv.second) kv.second->Release();
+  }
+  st->geometries.clear();
+  for (auto &kv : st->stroke_styles) {
+    if (kv.second) kv.second->Release();
+  }
+  st->stroke_styles.clear();
+  st->vector_uploads = 0;
+  st->vector_hits = 0;
+  st->vector_draws = 0;
   return 0;
 }
 

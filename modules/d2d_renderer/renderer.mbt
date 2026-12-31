@@ -148,6 +148,7 @@ pub struct Renderer {
   priv mut height_px : Int32
   priv mut images : Array[BoundImage]
   priv mut swapchain : UInt64
+  priv vector_keys : Map[Int64, Unit]
 }
 
 ///|
@@ -188,6 +189,11 @@ fn phase_name(phase : Int32) -> String {
     27 => "swapchain_get_buffer"
     28 => "swapchain_copy_backbuffer"
     29 => "swapchain_readback"
+    30 => "vector_geometry_create"
+    31 => "vector_geometry_decode"
+    32 => "vector_stroke_style"
+    33 => "vector_layer_push"
+    34 => "vector_missing"
     _ => "unknown(\{phase})"
   }
 }
@@ -631,7 +637,14 @@ pub fn Renderer::new(
   if handle == 0UL {
     Err(ffi_error("Renderer::new", cairn_d2d_last_error_phase(), cairn_d2d_last_error_hr()))
   } else {
-    Ok({ handle, width_px, height_px, images: [], swapchain: 0UL, })
+    Ok({
+      handle,
+      width_px,
+      height_px,
+      images: [],
+      swapchain: 0UL,
+      vector_keys: Map([]),
+    })
   }
 }
 
@@ -663,6 +676,7 @@ pub fn Renderer::close(self : Renderer) -> Unit {
   }
   self.images = []
   self.swapchain = 0UL
+  self.vector_keys.clear()
 }
 
 ///|

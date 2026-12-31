@@ -3,6 +3,7 @@ package "yyd-C-2009/cairn-ui/modules/d2d_renderer"
 
 import {
   "yyd-C-2009/cairn-ui/contracts",
+  "yyd-C-2009/cairn-ui/modules/vector_graphics",
 }
 
 // Values
@@ -19,6 +20,7 @@ pub fn Renderer::bind_image(Self, @contracts.ResourceId, UInt64) -> Result[Unit,
 pub fn Renderer::blit_to_backbuffer(Self) -> Result[Unit, String]
 pub fn Renderer::blit_to_backbuffer_typed(Self) -> Result[Unit, RendererError]
 pub fn Renderer::clear_images(Self) -> Unit
+pub fn Renderer::clear_vector_cache(Self) -> Unit
 pub fn Renderer::close(Self) -> Unit
 pub fn Renderer::has_swapchain(Self) -> Bool
 pub fn Renderer::height(Self) -> Int32
@@ -29,8 +31,11 @@ pub fn Renderer::read_backbuffer_pixel(Self, Int32, Int32) -> Result[UInt32, Str
 pub fn Renderer::read_pixel(Self, Int32, Int32) -> Result[UInt32, String]
 pub fn Renderer::render_frame(Self, @contracts.FrameSnapshot) -> Result[@contracts.RenderStats, String]
 pub fn Renderer::render_frame_typed(Self, @contracts.FrameSnapshot) -> Result[@contracts.RenderStats, RendererError]
+pub fn Renderer::render_frame_with_vectors(Self, @contracts.FrameSnapshot, Array[@vector_graphics.VectorDrawRequest]) -> Result[@contracts.RenderStats, String]
+pub fn Renderer::render_frame_with_vectors_typed(Self, @contracts.FrameSnapshot, Array[@vector_graphics.VectorDrawRequest]) -> Result[@contracts.RenderStats, RendererError]
 pub fn Renderer::resize(Self, Int32, Int32) -> Result[Unit, String]
 pub fn Renderer::resize_typed(Self, Int32, Int32) -> Result[Unit, RendererError]
+pub fn Renderer::vector_cache_stats(Self) -> VectorCacheStats
 pub fn Renderer::width(Self) -> Int32
 pub impl @contracts.Renderer for Renderer
 
@@ -40,6 +45,15 @@ pub(all) struct RendererError {
   detail : String
 }
 pub fn RendererError::to_string(Self) -> String
+
+pub(all) struct VectorCacheStats {
+  uploaded_geometries : Int32
+  cache_hits : Int32
+  geometries : Int32
+  stroke_styles : Int32
+  draws : Int32
+  open_layers : Int32
+}
 
 // Type aliases
 

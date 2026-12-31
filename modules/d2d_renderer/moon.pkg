@@ -1,5 +1,6 @@
 import {
   "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/vector_graphics" @vg,
   "moonbitlang/core/encoding/utf8",
 }
 
