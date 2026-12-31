@@ -375,3 +375,122 @@ test "exhaustive small samples budgets 0..n+2 both strategies" {
     }
   }
 }
+///|
+test "audit Lttb large bucket product" {
+  let a : Array[Sample] = []
+  for i in 0..<100000 { a.push(smp(i.to_double(), (i%11).to_double())) }
+  match downsample(a,0.0,99999.0,25000,Lttb) {
+    Err(e) => fail(e)
+    Ok(r) => if r.flat_indices().length() != 25000 || !ascending_unique(r.flat_indices()) { fail("length or order") }
+  }
+}
+///|
+test "audit MinMax large bucket product" {
+  let a : Array[Sample] = []
+  for i in 0..<100000 { a.push(smp(i.to_double(), (i%11).to_double())) }
+  match downsample(a,0.0,99999.0,50000,MinMax) {
+    Err(e) => fail(e)
+    Ok(r) => if r.flat_indices().length() != 50000 || !ascending_unique(r.flat_indices()) { fail("length or order") }
+  }
+}
+
+///|
+test "audit 100k budgets 21477 and 21478" {
+  let a : Array[Sample] = []
+  for i in 0..<100000 { a.push(smp(i.to_double(), (i % 11).to_double())) }
+  for budget in [21477, 21478] {
+    let r = match downsample(a, 0.0, 99999.0, budget, Lttb) {
+      Err(e) => fail(e)
+      Ok(v) => v
+    }
+    let ids = r.flat_indices()
+    if ids.length() != budget || !ascending_unique(ids) || ids[0] != 0 ||
+      ids[ids.length() - 1] != 99999 {
+      fail("lttb 100k budget \{budget} wrong length/order/endpoints: \{ids.length()}")
+    }
+    let r2 = match downsample(a, 0.0, 99999.0, budget, MinMax) {
+      Err(e) => fail(e)
+      Ok(v) => v
+    }
+    let ids2 = r2.flat_indices()
+    if ids2.length() > budget || ids2.length() < 2 || !ascending_unique(ids2) ||
+      ids2[0] != 0 || ids2[ids2.length() - 1] != 99999 {
+      fail("minmax 100k budget \{budget} wrong length/order/endpoints: \{ids2.length()}")
+    }
+  }
+}
+
+///|
+test "audit million budgets 4096 and 8192" {
+  let n = 1_000_000
+  let a : Array[Sample] = []
+  for i in 0..<n {
+    let y = (i % 97).to_double() + (if i == 654_321 { 500.0 } else { 0.0 })
+    a.push(smp(i.to_double(), y))
+  }
+  let r = match downsample(a, 0.0, (n - 1).to_double(), 4096, Lttb) {
+    Err(e) => fail(e)
+    Ok(v) => v
+  }
+  let ids = r.flat_indices()
+  if ids.length() != 4096 || !ascending_unique(ids) || ids[0] != 0 ||
+    ids[ids.length() - 1] != n - 1 {
+    fail("lttb million 4096 wrong: \{ids.length()}")
+  }
+  let r2 = match downsample(a, 0.0, (n - 1).to_double(), 8192, MinMax) {
+    Err(e) => fail(e)
+    Ok(v) => v
+  }
+  let ids2 = r2.flat_indices()
+  if ids2.length() > 8192 || ids2.length() < 2 || !ascending_unique(ids2) ||
+    ids2[0] != 0 || ids2[ids2.length() - 1] != n - 1 {
+    fail("minmax million 8192 wrong: \{ids2.length()}")
+  }
+  let mut has_spike = false
+  for idx in ids2 {
+    if idx == 654_321 { has_spike = true }
+  }
+  if !has_spike { fail("minmax million 8192 lost spike") }
+}
+
+///|
+test "audit near-full budget and endpoints spikes" {
+  let n = 1000
+  let a : Array[Sample] = []
+  for i in 0..<n {
+    let y = if i == 0 || i == n - 1 { 100.0 } else if i == 500 || i == 501 {
+      5000.0
+    } else {
+      (i % 13).to_double()
+    }
+    a.push(smp(i.to_double(), y))
+  }
+  for budget in [998, 999, 1000, 1001] {
+    let strategies : Array[DownsampleStrategy] = [Lttb, MinMax]
+    for strategy in strategies {
+      let r = match downsample(a, 0.0, 999.0, budget, strategy) {
+        Err(e) => fail(e)
+        Ok(v) => v
+      }
+      let ids = r.flat_indices()
+      let expected = budget.min(n)
+      if strategy == Lttb && ids.length() != expected {
+        fail("near-full lttb budget=\{budget} wrong: len=\{ids.length()}")
+      }
+      if ids.length() > expected || ids.length() < 2 || !ascending_unique(ids) ||
+        ids[0] != 0 || ids[ids.length() - 1] != n - 1 {
+        fail("near-full budget=\{budget} wrong: len=\{ids.length()}")
+      }
+      if budget >= n && ids.length() != n {
+        fail("full budget dropped points: \{ids.length()}")
+      }
+      if budget >= n {
+        for k in 0..<n {
+          if ids[k] != k {
+            fail("full budget did not preserve source index \{k}")
+          }
+        }
+      }
+    }
+  }
+}

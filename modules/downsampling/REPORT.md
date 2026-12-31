@@ -1,9 +1,27 @@
+# C09 数据降采样报告（R3.1.1 整改）
+
+## R3.1.1 整改摘要（父会话）
+
+- 输入规模与硬上限：样本数受内存限制，无固定上限；单次调用测试覆盖 1,000,000 点。预算为 `Int32` 非负，实际总额取 `min(请求预算, 有效点数)`；x 范围要求有限且 `xmin <= xmax`；缺测/非有限样本切段且不跨段连线。
+- 调用频率与顺序：纯函数，无缓存；输出始终按源索引升序、确定性；支持递增与递减 x 单调方向；分段与预算分配按源段顺序，容量充足零丢点。
+- 算法与数据结构：
+  - 统一私有边界函数 `bucket_edge(j, interior, buckets) = 1 + (j.to_int64() * interior.to_int64() / buckets.to_int64()).to_int()`，契约 `0 <= j <= buckets <= interior, buckets > 0`。LTTB 当前桶/下一桶、MinMax 当前桶全部调用；`edge(0)=1`、`edge(buckets)=n-1`，末桶后继用末点，不越界。先拓宽再乘，避免 Int32 乘法溢出或浮点转索引。
+  - `ds_allocate`：先按源段顺序每段 1 个名额，再给长度 >=2 的段第二个名额；剩余按未分配容量用 Int64 乘除算商与余数；`leftover=0` 立即返回；对有剩余容量的段索引按 `(余数降序, 源段序号升序)` 用自底向上归并排序（单个复用缓冲、显式 Int64/Int32 比较、禁止相减溢出），只取前 leftover 个，每段至多多得 1。
+  - LTTB 桶内选择面积最大点，MinMax 偶数名额桶发出不同的最小/最大源索引，奇数名额末桶按端点连线偏差（同分较早索引；端点 x 相同按索引插值）。
+- 复杂度：扫描/裁剪 O(n)；分配 O(s log s)；各段选择 O(段长)；总时间 O(n + s log s)，输出 O(budget)；内存 O(n + s + budget)。归并比较次数实测（`C09_ALLOC`）：s=1024 → 8161，s=4096 → 37231，s=16384 → 165898。
+- 溢出/边界：`bucket_edge` 用 Int32 大值单测（interior/buckets 至 2,000,000,000，乘积不溢出 Int64）；大预算 100k 点 21477/21478、1M 点 4096/8192、近全长与尖峰/端点、奇数预算、重复 x、全缺测、连续断点、单点混长段、随机小样本与整数参考分配均覆盖。预算不足时极值保证仅限已分配桶内的局部极值/偏差最大点；额度 1 的段只取首点，额度 0 跳过。
+- 缓存失效：无缓存。
+- 反例修复：修复前 100k 点 Lttb 预算 25000 与 MinMax 预算 50000 在 Debug 下 panic（Int32 桶边界乘法溢出），修复后通过；`audit Lttb*` 与 `audit MinMax*` 分别单独执行确认。
+- 验证命令：`moon test --target native modules/downsampling`、`moon test --target native --release modules/downsampling`。Debug/Release 均 14/14（原 6 + 回归补丁 2 + 新增黑盒近全长 1 + 白盒边界/分配/比较 3 + 其他新增 2，见测试文件）。包含比较次数输出 `C09_ALLOC s=...`。
+- 状态：SUBMITTED（R3.1.1 复核用）。R4 接入：按 `segments` 分段绘制，禁止跨缺测/裁剪边界连线。
+
+---
+
 # C09 数据降采样报告（R3.1）
 
 - 模块：`modules/downsampling`（仅本目录）。
 - 负责人：MoonBit365 父会话（逐包执行）。
 - R3.1 基线：`b9e863ca546b31889e9a30d4270ab3a4c9cbac3a`（`work/desktop-r21-r3`，937aefc 祖先已核对）。
-- 状态：SUBMITTED（R3.1 修复与复测完成，待独立复核）。
 - 公开接口：`Sample`、`DownsampleStrategy`（`Lttb`/`MinMax`）、`DownsampleResult`（`flat_indices`/`segment_count`）、`visible_indices`、`downsample`。接口无破坏性变化。
 
 ## R3.1 修复内容

@@ -98,6 +98,14 @@ fn ds_triangle_area(a : Sample, b : Sample, c2 : Sample) -> Double {
 }
 
 ///|
+/// Private bucket boundary contract: 0 <= j <= buckets <= interior,
+/// buckets > 0. Widens before multiplying so large interiors cannot overflow
+/// Int32; edge(0) = 1 and edge(buckets) = interior + 1 = n - 1.
+fn bucket_edge(j : Int32, interior : Int32, buckets : Int32) -> Int32 {
+  1 + (j.to_int64() * interior.to_int64() / buckets.to_int64()).to_int()
+}
+
+///|
 fn ds_lttb_segment(
   samples : Array[Sample],
   idxs : Array[Int32],
@@ -120,13 +128,13 @@ fn ds_lttb_segment(
   let mut anchor_pos = 0
   let mut i = 0
   while i < buckets {
-    let start = 1 + (i * interior) / buckets
-    let end = 1 + ((i + 1) * interior) / buckets
+    let start = bucket_edge(i, interior, buckets)
+    let end = bucket_edge(i + 1, interior, buckets)
     let mut avg_x = 0.0
     let mut avg_y = 0.0
     if i + 1 < buckets {
-      let ns = 1 + ((i + 1) * interior) / buckets
-      let ne = 1 + ((i + 2) * interior) / buckets
+      let ns = bucket_edge(i + 1, interior, buckets)
+      let ne = bucket_edge(i + 2, interior, buckets)
       let mut count = 0
       let mut j = ns
       while j < ne {
@@ -207,8 +215,8 @@ fn ds_minmax_segment(
   let buckets = (m + 1) / 2
   let mut b = 0
   while b < buckets {
-    let start = 1 + (b * interior) / buckets
-    let end = 1 + ((b + 1) * interior) / buckets
+    let start = bucket_edge(b, interior, buckets)
+    let end = bucket_edge(b + 1, interior, buckets)
     let odd_last = (m % 2 == 1) && (b == buckets - 1)
     if odd_last {
       let mut best = start
@@ -247,6 +255,72 @@ fn ds_minmax_segment(
   }
   out.push(idxs[n - 1])
   out
+}
+
+///|
+/// Stable bottom-up merge sort of segment indices by (remainder descending,
+/// source segment index ascending), using one reusable buffer. O(s log s)
+/// worst case; comparisons are exact Int64/Int32 tests without subtraction.
+fn ds_sort_remainders(order : Array[Int32], rems : Array[Int64]) -> Array[Int32] {
+  (ds_sort_remainders_counted(order, rems)).0
+}
+
+///|
+/// Same merge sort returning the number of element comparisons for audit tests.
+fn ds_sort_remainders_counted(
+  order : Array[Int32],
+  rems : Array[Int64],
+) -> (Array[Int32], Int32) {
+  let n = order.length()
+  if n <= 1 {
+    return (order, 0)
+  }
+  let mut comparisons = 0
+  let buf : Array[Int32] = Array::make(n, 0)
+  let mut src = order
+  let mut dst = buf
+  let mut width = 1
+  while width < n {
+    let mut left = 0
+    while left < n {
+      let mid = (left + width).min(n)
+      let right = (left + width * 2).min(n)
+      let mut a = left
+      let mut b = mid
+      let mut k = left
+      while a < mid && b < right {
+        let ia = src[a]
+        let ib = src[b]
+        let ra = rems[ia]
+        let rb = rems[ib]
+        comparisons = comparisons + 1
+        if ra > rb || (ra == rb && ia < ib) {
+          dst[k] = ia
+          a = a + 1
+        } else {
+          dst[k] = ib
+          b = b + 1
+        }
+        k = k + 1
+      }
+      while a < mid {
+        dst[k] = src[a]
+        a = a + 1
+        k = k + 1
+      }
+      while b < right {
+        dst[k] = src[b]
+        b = b + 1
+        k = k + 1
+      }
+      left = left + width * 2
+    }
+    let tmp = src
+    src = dst
+    dst = tmp
+    width = width * 2
+  }
+  (src, comparisons)
 }
 
 ///|
@@ -300,6 +374,9 @@ fn ds_allocate(total_budget : Int32, seg_lengths : Array[Int32]) -> Array[Int32]
         i = i + 1
       }
       let mut leftover = remaining - used
+      if leftover <= 0 {
+        return allocs
+      }
       let order : Array[Int32] = []
       i = 0
       while i < n {
@@ -308,20 +385,10 @@ fn ds_allocate(total_budget : Int32, seg_lengths : Array[Int32]) -> Array[Int32]
         }
         i = i + 1
       }
-      let mut a = 1
-      while a < order.length() {
-        let v = order[a]
-        let mut j = a - 1
-        while j >= 0 && (rems[order[j]] < rems[v] || (rems[order[j]] == rems[v] && order[j] > v)) {
-          order[j + 1] = order[j]
-          j = j - 1
-        }
-        order[j + 1] = v
-        a = a + 1
-      }
+      let sorted = ds_sort_remainders(order, rems)
       let mut oi = 0
-      while leftover > 0 && order.length() > 0 && oi < order.length() {
-        let si = order[oi]
+      while leftover > 0 && sorted.length() > 0 && oi < sorted.length() {
+        let si = sorted[oi]
         if allocs[si] < seg_lengths[si] {
           allocs[si] = allocs[si] + 1
           leftover = leftover - 1
