@@ -340,14 +340,18 @@ pub fn GpuDevice::create_texture(
   width : Int32,
   height : Int32,
 ) -> Result[GpuTexture, CompositorGpuError] {
-  if self.raw == 0UL || width <= 0 || height <= 0 {
+  if self.raw == 0UL {
     return Err(comp_gpu_arg_error("create_texture"))
   }
-  let raw = cairn_comp_create_texture(self.raw, width, height)
+  let layout = match checked_texture_layout(width, height) {
+    Ok(l) => l
+    Err(e) => return Err(comp_gpu_arg_error("create_texture: " + e))
+  }
+  let raw = cairn_comp_create_texture(self.raw, layout.width, layout.height)
   if raw == 0UL {
     Err(comp_gpu_last_error())
   } else {
-    Ok({ raw, width, height, })
+    Ok({ raw, width: layout.width, height: layout.height, })
   }
 }
 
@@ -402,17 +406,56 @@ pub fn GpuDevice::release(self : GpuDevice) -> Result[Unit, CompositorGpuError] 
 }
 
 ///|
-fn comp_gpu_pixels_to_bytes(pixels : Array[UInt32]) -> Bytes {
-  let n = pixels.length()
-  Bytes::makei(n * 4, fn(i) {
-    let pixel = pixels[i / 4]
-    let shift = i % 4 * 8
-    ((pixel >> shift) & 0xFFU).to_byte()
-  })
+fn comp_gpu_pixels_to_bytes(
+  pixels : Array[UInt32],
+  expected_pixels : Int32,
+  expected_bytes : Int32,
+) -> Result[Bytes, String] {
+  if expected_pixels <= 0 || expected_bytes <= 0 {
+    return Err("pixel and byte counts must be positive")
+  }
+  let actual_pixels = pixels.length()
+  if actual_pixels != expected_pixels {
+    return Err(
+      "pixel buffer length mismatch: expected \{expected_pixels}, got \{actual_pixels}",
+    )
+  }
+  let n64 : Int64 = actual_pixels.to_int64()
+  if n64 > COMPOSITOR_MAX_I32.to_int64() / COMPOSITOR_BYTES_PER_PIXEL.to_int64() {
+    return Err("pixel buffer byte count exceeds Int32 target")
+  }
+  let bytes64 : Int64 = n64 * COMPOSITOR_BYTES_PER_PIXEL.to_int64()
+  if bytes64 <= 0L ||
+    bytes64 > COMPOSITOR_MAX_I32.to_int64() ||
+    bytes64 != expected_bytes.to_int64() {
+    return Err("pixel buffer byte count mismatch")
+  }
+  Ok(
+    Bytes::makei(expected_bytes, fn(i) {
+      let pixel = pixels[i / 4]
+      let shift = i % 4 * 8
+      ((pixel >> shift) & 0xFFU).to_byte()
+    }),
+  )
 }
 
 ///|
-fn comp_gpu_bytes_to_pixels(data : Bytes, count : Int32) -> Array[UInt32] {
+fn comp_gpu_bytes_to_pixels(
+  data : Bytes,
+  count : Int32,
+) -> Result[Array[UInt32], String] {
+  if count <= 0 {
+    return Err("pixel count must be positive")
+  }
+  let expected_bytes = match checked_rgba8_bytes(count, COMPOSITOR_MAX_I32) {
+    Ok(b) => b
+    Err(e) => return Err(e)
+  }
+  if data.length() != expected_bytes {
+    return Err(
+      "byte buffer length mismatch: expected \{expected_bytes}, got \{data.length()}",
+    )
+  }
   let pixels : Array[UInt32] = Array::make(count, 0U)
   for i in 0..<count {
     let b0 = data[i * 4].to_uint()
@@ -421,7 +464,7 @@ fn comp_gpu_bytes_to_pixels(data : Bytes, count : Int32) -> Array[UInt32] {
     let b3 = data[i * 4 + 3].to_uint()
     pixels[i] = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
   }
-  pixels
+  Ok(pixels)
 }
 
 ///|
@@ -434,10 +477,22 @@ pub fn GpuDevice::upload_full(
   if self.raw == 0UL || texture.raw == 0UL {
     return Err(comp_gpu_arg_error("upload_full"))
   }
-  if pixels.length() != texture.width * texture.height {
-    return Err(comp_gpu_arg_error("upload_full pixel count"))
+  let layout = match checked_texture_layout(texture.width, texture.height) {
+    Ok(l) => l
+    Err(e) => return Err(comp_gpu_arg_error("upload_full: " + e))
   }
-  let data = comp_gpu_pixels_to_bytes(pixels)
+  if pixels.length() != layout.pixels {
+    return Err(
+      comp_gpu_arg_error(
+        "upload_full pixel count: expected \{layout.pixels}, got \{pixels.length()}",
+      ),
+    )
+  }
+  let data = match
+    comp_gpu_pixels_to_bytes(pixels, layout.pixels, layout.bytes) {
+    Ok(d) => d
+    Err(e) => return Err(comp_gpu_arg_error("upload_full: " + e))
+  }
   let ok = cairn_comp_upload_full(self.raw, texture.raw, data, data.length())
   if ok == 0 {
     Err(comp_gpu_last_error())
@@ -460,20 +515,36 @@ pub fn GpuDevice::copy_region(
   width : Int32,
   height : Int32,
 ) -> Result[Unit, CompositorGpuError] {
-  if self.raw == 0UL ||
-    src.raw == 0UL ||
-    dst.raw == 0UL ||
-    width <= 0 ||
+  if self.raw == 0UL || src.raw == 0UL || dst.raw == 0UL {
+    return Err(comp_gpu_arg_error("copy_region"))
+  }
+  match checked_texture_layout(src.width, src.height) {
+    Ok(_) => ()
+    Err(e) => return Err(comp_gpu_arg_error("copy_region src: " + e))
+  }
+  match checked_texture_layout(dst.width, dst.height) {
+    Ok(_) => ()
+    Err(e) => return Err(comp_gpu_arg_error("copy_region dst: " + e))
+  }
+  if width <= 0 ||
     height <= 0 ||
     src_x < 0 ||
     src_y < 0 ||
     dst_x < 0 ||
     dst_y < 0 ||
-    src_x + width > src.width ||
-    src_y + height > src.height ||
-    dst_x + width > dst.width ||
-    dst_y + height > dst.height {
-    return Err(comp_gpu_arg_error("copy_region"))
+    src_x > src.width ||
+    src_y > src.height ||
+    dst_x > dst.width ||
+    dst_y > dst.height ||
+    width > src.width - src_x ||
+    width > dst.width - dst_x ||
+    height > src.height - src_y ||
+    height > dst.height - dst_y {
+    return Err(comp_gpu_arg_error("copy_region bounds"))
+  }
+  match checked_texture_layout(width, height) {
+    Ok(_) => ()
+    Err(e) => return Err(comp_gpu_arg_error("copy_region size: " + e))
   }
   let ok = cairn_comp_copy_region(
     self.raw,
@@ -505,18 +576,38 @@ pub fn GpuDevice::update_region(
   height : Int32,
   pixels : Array[UInt32],
 ) -> Result[Unit, CompositorGpuError] {
-  if self.raw == 0UL ||
-    texture.raw == 0UL ||
-    x < 0 ||
-    y < 0 ||
-    width <= 0 ||
-    height <= 0 ||
-    x + width > texture.width ||
-    y + height > texture.height ||
-    pixels.length() != width * height {
+  if self.raw == 0UL || texture.raw == 0UL {
     return Err(comp_gpu_arg_error("update_region"))
   }
-  let data = comp_gpu_pixels_to_bytes(pixels)
+  match checked_texture_layout(texture.width, texture.height) {
+    Ok(_) => ()
+    Err(e) => return Err(comp_gpu_arg_error("update_region texture: " + e))
+  }
+  if x < 0 || y < 0 || width <= 0 || height <= 0 {
+    return Err(comp_gpu_arg_error("update_region region must be positive"))
+  }
+  if x > texture.width ||
+    y > texture.height ||
+    width > texture.width - x ||
+    height > texture.height - y {
+    return Err(comp_gpu_arg_error("update_region bounds"))
+  }
+  let layout = match checked_texture_layout(width, height) {
+    Ok(l) => l
+    Err(e) => return Err(comp_gpu_arg_error("update_region region: " + e))
+  }
+  if pixels.length() != layout.pixels {
+    return Err(
+      comp_gpu_arg_error(
+        "update_region pixel count: expected \{layout.pixels}, got \{pixels.length()}",
+      ),
+    )
+  }
+  let data = match
+    comp_gpu_pixels_to_bytes(pixels, layout.pixels, layout.bytes) {
+    Ok(d) => d
+    Err(e) => return Err(comp_gpu_arg_error("update_region: " + e))
+  }
   let ok = cairn_comp_update_region(
     self.raw,
     texture.raw,
@@ -544,12 +635,18 @@ pub fn GpuDevice::readback(
   if self.raw == 0UL || texture.raw == 0UL {
     return Err(comp_gpu_arg_error("readback"))
   }
-  let expected = texture.width * texture.height
+  let layout = match checked_texture_layout(texture.width, texture.height) {
+    Ok(l) => l
+    Err(e) => return Err(comp_gpu_arg_error("readback: " + e))
+  }
   let bytes = cairn_comp_readback(self.raw, texture.raw)
-  if bytes.length() != expected * 4 {
+  if bytes.length() != layout.bytes {
     return Err(comp_gpu_last_error())
   }
-  Ok(comp_gpu_bytes_to_pixels(bytes, expected))
+  match comp_gpu_bytes_to_pixels(bytes, layout.pixels) {
+    Ok(pixels) => Ok(pixels)
+    Err(e) => Err(comp_gpu_arg_error("readback: " + e))
+  }
 }
 
 ///|
@@ -594,7 +691,28 @@ pub fn gpu_render_full(
   scroll_y : Double,
   bg : UInt32,
 ) -> Result[Unit, CompositorGpuError] {
-  let pixels = render_full(layers, width, height, scroll_x, scroll_y, bg)
+  let render_layout = match checked_texture_layout(width, height) {
+    Ok(l) => l
+    Err(e) => return Err(comp_gpu_arg_error("gpu_render_full: " + e))
+  }
+  let target_layout = match
+    checked_texture_layout(target.width, target.height) {
+    Ok(l) => l
+    Err(e) => return Err(comp_gpu_arg_error("gpu_render_full target: " + e))
+  }
+  if target_layout.width != render_layout.width ||
+    target_layout.height != render_layout.height {
+    return Err(
+      comp_gpu_arg_error(
+        "gpu_render_full target size mismatch: target \{target_layout.width}x\{target_layout.height} vs render \{render_layout.width}x\{render_layout.height}",
+      ),
+    )
+  }
+  let pixels = match
+    render_full_checked(layers, width, height, scroll_x, scroll_y, bg) {
+    Ok(p) => p
+    Err(e) => return Err(comp_gpu_arg_error("gpu_render_full: " + e))
+  }
   device.upload_full(target, pixels)
 }
 
@@ -618,9 +736,30 @@ pub fn gpu_render_incremental(
   scroll_y : Double,
   bg : UInt32,
 ) -> Result[GpuIncrementalReport, CompositorGpuError] {
+  let render_layout = match checked_texture_layout(width, height) {
+    Ok(l) => l
+    Err(e) => return Err(comp_gpu_arg_error("gpu_render_incremental: " + e))
+  }
+  let next_layout = match checked_texture_layout(next.width, next.height) {
+    Ok(l) => l
+    Err(e) =>
+      return Err(comp_gpu_arg_error("gpu_render_incremental next: " + e))
+  }
+  if next_layout.width != render_layout.width ||
+    next_layout.height != render_layout.height {
+    return Err(
+      comp_gpu_arg_error(
+        "gpu_render_incremental next size mismatch: next \{next_layout.width}x\{next_layout.height} vs render \{render_layout.width}x\{render_layout.height}",
+      ),
+    )
+  }
   let before = device.stats()
   if plan.full_redraw || !plan.reuse {
-    let pixels = render_full(layers, width, height, scroll_x, scroll_y, bg)
+    let pixels = match
+      render_full_checked(layers, width, height, scroll_x, scroll_y, bg) {
+      Ok(p) => p
+      Err(e) => return Err(comp_gpu_arg_error("gpu_render_incremental: " + e))
+    }
     match device.upload_full(next, pixels) {
       Err(e) => return Err(e)
       Ok(_) => ()
@@ -628,7 +767,8 @@ pub fn gpu_render_incremental(
     let after = device.stats()
     return Ok({
       full_redraw: true,
-      redraw_area: width.to_double() * height.to_double(),
+      redraw_area: render_layout.width.to_double() *
+      render_layout.height.to_double(),
       upload_calls: after.upload_calls - before.upload_calls,
       upload_pixels: after.upload_pixels - before.upload_pixels,
       copy_calls: 0,
@@ -638,8 +778,27 @@ pub fn gpu_render_incremental(
       reason: plan.reason,
     })
   }
-  let dx = (scroll_x - prev_scroll_x).round().to_int()
-  let dy = (scroll_y - prev_scroll_y).round().to_int()
+  let prev_layout = match checked_texture_layout(prev.width, prev.height) {
+    Ok(l) => l
+    Err(e) =>
+      return Err(comp_gpu_arg_error("gpu_render_incremental prev: " + e))
+  }
+  if prev_layout.width != render_layout.width ||
+    prev_layout.height != render_layout.height {
+    return Err(
+      comp_gpu_arg_error(
+        "gpu_render_incremental prev size mismatch: prev \{prev_layout.width}x\{prev_layout.height} vs render \{render_layout.width}x\{render_layout.height}",
+      ),
+    )
+  }
+  let dx = match comp_checked_scroll_delta(scroll_x - prev_scroll_x, width) {
+    Ok(d) => d
+    Err(e) => return Err(comp_gpu_arg_error("gpu_render_incremental: " + e))
+  }
+  let dy = match comp_checked_scroll_delta(scroll_y - prev_scroll_y, height) {
+    Ok(d) => d
+    Err(e) => return Err(comp_gpu_arg_error("gpu_render_incremental: " + e))
+  }
   let adx = dx.abs()
   let ady = dy.abs()
   let copy_w = width - adx
@@ -661,18 +820,23 @@ pub fn gpu_render_incremental(
     let sw = (strip.x + strip.w).ceil().to_int().min(width) - sx
     let sh = (strip.y + strip.h).ceil().to_int().min(height) - sy
     if sw > 0 && sh > 0 {
-      let strip_pixels = render_region(
-        layers,
-        scroll_x,
-        scroll_y,
-        {
-          x: sx.to_double(),
-          y: sy.to_double(),
-          w: sw.to_double(),
-          h: sh.to_double(),
-        },
-        bg,
-      )
+      let strip_pixels = match
+        render_region_checked(
+          layers,
+          scroll_x,
+          scroll_y,
+          {
+            x: sx.to_double(),
+            y: sy.to_double(),
+            w: sw.to_double(),
+            h: sh.to_double(),
+          },
+          bg,
+        ) {
+        Ok(p) => p
+        Err(e) =>
+          return Err(comp_gpu_arg_error("gpu_render_incremental strip: " + e))
+      }
       match device.update_region(next, sx, sy, sw, sh, strip_pixels) {
         Err(e) => return Err(e)
         Ok(_) => ()

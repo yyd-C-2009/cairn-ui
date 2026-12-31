@@ -32,6 +32,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <new>
@@ -129,6 +130,58 @@ ID3D11Texture2D *as_texture(uint64_t handle) {
     return nullptr;
   }
   return reinterpret_cast<ID3D11Texture2D *>(static_cast<uintptr_t>(handle));
+}
+
+constexpr int32_t kBytesPerPixel = 4;
+constexpr int32_t kMaxTextureDimension = 16384;
+
+struct PackedLayout {
+  int32_t width = 0;
+  int32_t height = 0;
+  int32_t pixels = 0;
+  int32_t row_bytes = 0;
+  int32_t bytes = 0;
+};
+
+// Pure checked layout: positive dimensions, device dimension cap, division
+// upper bound before each wide multiply, then Int32/size_t target checks.
+bool checked_packed_layout(int32_t width, int32_t height, PackedLayout *out) {
+  if (width <= 0 || height <= 0) {
+    return false;
+  }
+  if (width > kMaxTextureDimension || height > kMaxTextureDimension) {
+    return false;
+  }
+  if (width > INT32_MAX / height) {
+    return false;
+  }
+  const int64_t pixels64 = static_cast<int64_t>(width) * height;
+  if (pixels64 <= 0 || pixels64 > INT32_MAX) {
+    return false;
+  }
+  if (width > INT32_MAX / kBytesPerPixel) {
+    return false;
+  }
+  const int64_t row64 = static_cast<int64_t>(width) * kBytesPerPixel;
+  if (row64 <= 0 || row64 > INT32_MAX || row64 > SIZE_MAX) {
+    return false;
+  }
+  const int32_t pixels = static_cast<int32_t>(pixels64);
+  if (pixels > INT32_MAX / kBytesPerPixel) {
+    return false;
+  }
+  const int64_t bytes64 = static_cast<int64_t>(pixels) * kBytesPerPixel;
+  if (bytes64 <= 0 || bytes64 > INT32_MAX || bytes64 > SIZE_MAX) {
+    return false;
+  }
+  if (out) {
+    out->width = width;
+    out->height = height;
+    out->pixels = pixels;
+    out->row_bytes = static_cast<int32_t>(row64);
+    out->bytes = static_cast<int32_t>(bytes64);
+  }
+  return true;
 }
 
 uint64_t create_device(int32_t kind) {
@@ -332,14 +385,14 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_device_staging_released(uint64_
 extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_comp_create_texture(
     uint64_t device_handle, int32_t width, int32_t height) {
   CompDevice *d = as_device(device_handle);
-  if (!d || !d->device || width <= 0 || height <= 0 || width > 16384 ||
-      height > 16384) {
+  PackedLayout layout{};
+  if (!d || !d->device || !checked_packed_layout(width, height, &layout)) {
     set_error(E_INVALIDARG, STAGE_INVALID_ARGUMENT);
     return 0;
   }
   D3D11_TEXTURE2D_DESC desc = {};
-  desc.Width = static_cast<UINT>(width);
-  desc.Height = static_cast<UINT>(height);
+  desc.Width = static_cast<UINT>(layout.width);
+  desc.Height = static_cast<UINT>(layout.height);
   desc.MipLevels = 1;
   desc.ArraySize = 1;
   desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -413,19 +466,22 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_upload_full(
   if (!get_texture_desc(texture_handle, &desc, STAGE_UPLOAD_FULL)) {
     return 0;
   }
-  int64_t expected = static_cast<int64_t>(desc.Width) * desc.Height * 4;
-  if (static_cast<int64_t>(data_len) != expected ||
-      data_len > Moonbit_array_length(data)) {
+  PackedLayout layout{};
+  if (desc.Width > static_cast<UINT>(kMaxTextureDimension) ||
+      desc.Height > static_cast<UINT>(kMaxTextureDimension) ||
+      !checked_packed_layout(static_cast<int32_t>(desc.Width),
+                             static_cast<int32_t>(desc.Height), &layout) ||
+      data_len != layout.bytes ||
+      layout.bytes > Moonbit_array_length(data)) {
     set_error(E_INVALIDARG, STAGE_UPLOAD_FULL);
     return 0;
   }
   ID3D11Texture2D *texture = as_texture(texture_handle);
   d->context->UpdateSubresource(
       texture, 0, nullptr, reinterpret_cast<const void *>(data),
-      static_cast<UINT>(desc.Width * 4), 0);
+      static_cast<UINT>(layout.row_bytes), 0);
   d->upload_calls = d->upload_calls + 1;
-  d->upload_pixels =
-      d->upload_pixels + static_cast<int64_t>(desc.Width) * desc.Height;
+  d->upload_pixels = d->upload_pixels + static_cast<int64_t>(layout.pixels);
   clear_error(STAGE_UPLOAD_FULL);
   return 1;
 }
@@ -482,14 +538,17 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_update_region(
   if (!get_texture_desc(texture_handle, &desc, STAGE_UPDATE_REGION)) {
     return 0;
   }
-  if (static_cast<int64_t>(x) + width > desc.Width ||
+  if (desc.Width > static_cast<UINT>(kMaxTextureDimension) ||
+      desc.Height > static_cast<UINT>(kMaxTextureDimension) ||
+      static_cast<int64_t>(x) + width > desc.Width ||
       static_cast<int64_t>(y) + height > desc.Height) {
     set_error(E_INVALIDARG, STAGE_UPDATE_REGION);
     return 0;
   }
-  int64_t expected = static_cast<int64_t>(width) * height * 4;
-  if (static_cast<int64_t>(data_len) != expected ||
-      data_len > Moonbit_array_length(data)) {
+  PackedLayout layout{};
+  if (!checked_packed_layout(width, height, &layout) ||
+      data_len != layout.bytes ||
+      layout.bytes > Moonbit_array_length(data)) {
     set_error(E_INVALIDARG, STAGE_UPDATE_REGION);
     return 0;
   }
@@ -502,9 +561,10 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_comp_update_region(
   box.back = 1;
   d->context->UpdateSubresource(
       as_texture(texture_handle), 0, &box,
-      reinterpret_cast<const void *>(data), static_cast<UINT>(width * 4), 0);
+      reinterpret_cast<const void *>(data),
+      static_cast<UINT>(layout.row_bytes), 0);
   d->update_calls = d->update_calls + 1;
-  d->update_pixels = d->update_pixels + static_cast<int64_t>(width) * height;
+  d->update_pixels = d->update_pixels + static_cast<int64_t>(layout.pixels);
   clear_error(STAGE_UPDATE_REGION);
   return 1;
 }
@@ -520,6 +580,14 @@ extern "C" MOONBIT_FFI_EXPORT moonbit_bytes_t cairn_comp_readback(
   D3D11_TEXTURE2D_DESC desc = {};
   texture->GetDesc(&desc);
   if (desc.Width == 0 || desc.Height == 0) {
+    set_error(E_FAIL, STAGE_GET_DESC);
+    return moonbit_make_bytes(0, 0);
+  }
+  PackedLayout layout{};
+  if (desc.Width > static_cast<UINT>(kMaxTextureDimension) ||
+      desc.Height > static_cast<UINT>(kMaxTextureDimension) ||
+      !checked_packed_layout(static_cast<int32_t>(desc.Width),
+                             static_cast<int32_t>(desc.Height), &layout)) {
     set_error(E_FAIL, STAGE_GET_DESC);
     return moonbit_make_bytes(0, 0);
   }
@@ -549,8 +617,18 @@ extern "C" MOONBIT_FFI_EXPORT moonbit_bytes_t cairn_comp_readback(
     d->staging_released = d->staging_released + 1;
     return moonbit_make_bytes(0, 0);
   }
-  int64_t total = static_cast<int64_t>(desc.Width) * desc.Height * 4;
-  moonbit_bytes_t out = moonbit_make_bytes(static_cast<int32_t>(total), 0);
+  const uint64_t row_bytes = static_cast<uint64_t>(layout.row_bytes);
+  const uint64_t row_pitch = static_cast<uint64_t>(mapped.RowPitch);
+  if (row_pitch < row_bytes ||
+      row_pitch > static_cast<uint64_t>(SIZE_MAX) /
+                     static_cast<uint64_t>(layout.height)) {
+    set_error(E_FAIL, STAGE_READBACK);
+    d->context->Unmap(staging, 0);
+    staging->Release();
+    d->staging_released = d->staging_released + 1;
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t out = moonbit_make_bytes(layout.bytes, 0);
   if (!out) {
     set_error(E_OUTOFMEMORY, STAGE_READBACK);
     d->context->Unmap(staging, 0);
@@ -560,10 +638,11 @@ extern "C" MOONBIT_FFI_EXPORT moonbit_bytes_t cairn_comp_readback(
   }
   uint8_t *dst = reinterpret_cast<uint8_t *>(out);
   const uint8_t *src = reinterpret_cast<const uint8_t *>(mapped.pData);
-  const size_t row_bytes = static_cast<size_t>(desc.Width) * 4;
-  for (UINT row = 0; row < desc.Height; ++row) {
-    std::memcpy(dst + static_cast<size_t>(row) * row_bytes,
-                src + static_cast<size_t>(row) * mapped.RowPitch, row_bytes);
+  const size_t packed_row = static_cast<size_t>(layout.row_bytes);
+  const size_t stride = static_cast<size_t>(row_pitch);
+  for (UINT row = 0; row < static_cast<UINT>(layout.height); ++row) {
+    std::memcpy(dst + static_cast<size_t>(row) * packed_row,
+                src + static_cast<size_t>(row) * stride, packed_row);
   }
   d->context->Unmap(staging, 0);
   staging->Release();

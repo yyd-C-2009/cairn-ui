@@ -6,6 +6,18 @@ import {
 }
 
 // Values
+pub const COMPOSITOR_MAX_TEXTURE_DIMENSION : Int32 = 16384
+
+pub fn checked_pixel_count(Int32, Int32, Int32) -> Result[Int32, String]
+
+pub fn checked_previous_buffer_length(Int32, Int32, Int32) -> Result[CompositorLayout, String]
+
+pub fn checked_readback_layout(Int32, Int32, Int32, Int32) -> Result[CompositorLayout, String]
+
+pub fn checked_rgba8_bytes(Int32, Int32) -> Result[Int32, String]
+
+pub fn checked_texture_layout(Int32, Int32) -> Result[CompositorLayout, String]
+
 pub fn compare_pixels(Array[UInt32], Array[UInt32], Int32) -> PixelDiff
 
 pub fn gpu_live_device_count() -> Int32
@@ -24,9 +36,15 @@ pub fn plan_scroll_resident(Layer, Double, Double, Double, Double, Double, Doubl
 
 pub fn render_full(Array[Layer], Int32, Int32, Double, Double, UInt32) -> Array[UInt32]
 
+pub fn render_full_checked(Array[Layer], Int32, Int32, Double, Double, UInt32) -> Result[Array[UInt32], String]
+
 pub fn render_incremental(Array[UInt32], Double, Double, Array[Layer], CompositorPlan, Int32, Int32, Double, Double, UInt32) -> Array[UInt32]
 
+pub fn render_incremental_checked(Array[UInt32], Double, Double, Array[Layer], CompositorPlan, Int32, Int32, Double, Double, UInt32) -> Result[Array[UInt32], String]
+
 pub fn render_region(Array[Layer], Double, Double, @contracts.Rect, UInt32) -> Array[UInt32]
+
+pub fn render_region_checked(Array[Layer], Double, Double, @contracts.Rect, UInt32) -> Result[Array[UInt32], String]
 
 // Errors
 
@@ -41,6 +59,14 @@ pub(all) struct CompositorGpuError {
   stage : String
 }
 pub fn CompositorGpuError::to_string(Self) -> String
+
+pub(all) struct CompositorLayout {
+  width : Int32
+  height : Int32
+  pixels : Int32
+  row_bytes : Int32
+  bytes : Int32
+}
 
 pub(all) struct CompositorPlan {
   reuse : Bool

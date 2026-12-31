@@ -441,23 +441,85 @@ fn comp_paint_region(
 }
 
 ///|
-/// Render one pixel-aligned rectangle into a tightly packed buffer of size
-/// ceil(w) x ceil(h). Exposed strips use this to upload only the damaged region
-/// to a GPU texture.
-pub fn render_region(
+/// Allocation-free bounds validation for a pixel-aligned render region.
+/// Coordinates must be finite and representable as Int32; width/height deltas
+/// are computed in Int64 before being checked against an Int32 target.
+fn comp_checked_region_bounds(
+  region : @c.Rect,
+) -> Result[(Int32, Int32, Int32, Int32), String] {
+  if !region.x.is_finite() ||
+    !region.y.is_finite() ||
+    !region.w.is_finite() ||
+    !region.h.is_finite() {
+    return Err("render region coordinates must be finite")
+  }
+  if region.w < 0.0 || region.h < 0.0 {
+    return Err("render region width/height must be non-negative")
+  }
+  let rx1 = region.x + region.w
+  let ry1 = region.y + region.h
+  if !rx1.is_finite() || !ry1.is_finite() {
+    return Err("render region extent is not finite")
+  }
+  let min_d = -2147483648.0
+  let max_d = 2147483647.0
+  if region.x < min_d ||
+    region.x > max_d ||
+    region.y < min_d ||
+    region.y > max_d ||
+    rx1 < min_d ||
+    rx1 > max_d ||
+    ry1 < min_d ||
+    ry1 > max_d {
+    return Err("render region coordinates exceed Int32 range")
+  }
+  let x0 = region.x.floor().to_int()
+  let y0 = region.y.floor().to_int()
+  let x1 = rx1.ceil().to_int()
+  let y1 = ry1.ceil().to_int()
+  if x1 < x0 || y1 < y0 {
+    return Err("render region bounds are invalid")
+  }
+  let rw64 : Int64 = x1.to_int64() - x0.to_int64()
+  let rh64 : Int64 = y1.to_int64() - y0.to_int64()
+  if rw64 < 0L ||
+    rh64 < 0L ||
+    rw64 > COMPOSITOR_MAX_I32.to_int64() ||
+    rh64 > COMPOSITOR_MAX_I32.to_int64() {
+    return Err("render region size overflows Int32")
+  }
+  let rw = rw64.to_int()
+  let rh = rh64.to_int()
+  if rw.to_int64() != rw64 || rh.to_int64() != rh64 {
+    return Err("render region size conversion to Int32 failed")
+  }
+  Ok((x0, y0, rw, rh))
+}
+
+///|
+/// Checked entry for rendering one pixel-aligned rectangle. Returns an error
+/// without allocating when the region or its pixel/byte count is invalid or
+/// exceeds the D3D11 device dimension limit.
+pub fn render_region_checked(
   layers : Array[Layer],
   scroll_x : Double,
   scroll_y : Double,
   region : @c.Rect,
   bg : UInt32,
-) -> Array[UInt32] {
-  let x0 = region.x.floor().to_int()
-  let y0 = region.y.floor().to_int()
-  let x1 = (region.x + region.w).ceil().to_int()
-  let y1 = (region.y + region.h).ceil().to_int()
-  let rw = (x1 - x0).max(0)
-  let rh = (y1 - y0).max(0)
-  let out : Array[UInt32] = Array::make(rw * rh, bg)
+) -> Result[Array[UInt32], String] {
+  let (x0, y0, rw, rh) = match comp_checked_region_bounds(region) {
+    Ok(bounds) => bounds
+    Err(e) => return Err(e)
+  }
+  if rw == 0 || rh == 0 {
+    let empty : Array[UInt32] = []
+    return Ok(empty)
+  }
+  let layout = match checked_texture_layout(rw, rh) {
+    Ok(l) => l
+    Err(e) => return Err("render region size invalid: " + e)
+  }
+  let out : Array[UInt32] = Array::make(layout.pixels, bg)
   let mut ly = 0
   while ly < rh {
     let mut lx = 0
@@ -469,19 +531,47 @@ pub fn render_region(
     }
     ly = ly + 1
   }
-  out
+  Ok(out)
 }
 
 ///|
-pub fn render_full(
+/// Render one pixel-aligned rectangle into a tightly packed buffer of size
+/// ceil(w) x ceil(h). Exposed strips use this to upload only the damaged region
+/// to a GPU texture.
+///
+/// Legacy entry: invalid dimensions, non-finite coordinates, overflow or an
+/// oversized region abort with the validation message instead of wrapping or
+/// attempting a huge allocation. Use `render_region_checked` for a `Result`.
+pub fn render_region(
+  layers : Array[Layer],
+  scroll_x : Double,
+  scroll_y : Double,
+  region : @c.Rect,
+  bg : UInt32,
+) -> Array[UInt32] {
+  match render_region_checked(layers, scroll_x, scroll_y, region, bg) {
+    Ok(out) => out
+    Err(e) => abort("render_region: " + e)
+  }
+}
+
+///|
+/// Checked full-frame render. Validates width/height positivity, the 16384
+/// device limit, the Int32 pixel/byte targets and the division upper bound
+/// before allocating the tightly packed buffer.
+pub fn render_full_checked(
   layers : Array[Layer],
   w : Int32,
   h : Int32,
   scroll_x : Double,
   scroll_y : Double,
   bg : UInt32,
-) -> Array[UInt32] {
-  let buf : Array[UInt32] = Array::make((w * h).to_int(), bg)
+) -> Result[Array[UInt32], String] {
+  let layout = match checked_texture_layout(w, h) {
+    Ok(l) => l
+    Err(e) => return Err(e)
+  }
+  let buf : Array[UInt32] = Array::make(layout.pixels, bg)
   comp_paint_region(
     buf,
     w,
@@ -492,13 +582,34 @@ pub fn render_full(
     { x: 0.0, y: 0.0, w: w.to_double(), h: h.to_double(), },
     bg,
   )
-  buf
+  Ok(buf)
 }
 
 ///|
-/// Incremental update using a previous buffer and compositor plan: reuse shifts
-/// retained pixels by integer scroll delta and repaints only exposed strips.
-pub fn render_incremental(
+/// Legacy full-frame render. Invalid/overflowing dimensions abort with the
+/// validation message (the old `(w * h).to_int()` could wrap or allocate a
+/// huge buffer); use `render_full_checked` for a recoverable `Result`.
+pub fn render_full(
+  layers : Array[Layer],
+  w : Int32,
+  h : Int32,
+  scroll_x : Double,
+  scroll_y : Double,
+  bg : UInt32,
+) -> Array[UInt32] {
+  match render_full_checked(layers, w, h, scroll_x, scroll_y, bg) {
+    Ok(buf) => buf
+    Err(e) => abort("render_full: " + e)
+  }
+}
+
+///|
+/// Checked incremental update using a previous buffer and compositor plan.
+/// Full-redraw plans delegate to `render_full_checked` without touching
+/// `prev`. Reuse plans validate width/height and the actual `prev` buffer
+/// length, validate finite in-viewport scroll deltas, then shift retained
+/// pixels and repaint exposed strips.
+pub fn render_incremental_checked(
   prev : Array[UInt32],
   prev_scroll_x : Double,
   prev_scroll_y : Double,
@@ -509,13 +620,27 @@ pub fn render_incremental(
   scroll_x : Double,
   scroll_y : Double,
   bg : UInt32,
-) -> Array[UInt32] {
-  if plan.full_redraw || !plan.reuse {
-    return render_full(layers, w, h, scroll_x, scroll_y, bg)
+) -> Result[Array[UInt32], String] {
+  let layout = match checked_texture_layout(w, h) {
+    Ok(l) => l
+    Err(e) => return Err(e)
   }
-  let out : Array[UInt32] = Array::make((w * h).to_int(), bg)
-  let dx = (scroll_x - prev_scroll_x).round().to_int()
-  let dy = (scroll_y - prev_scroll_y).round().to_int()
+  if plan.full_redraw || !plan.reuse {
+    return render_full_checked(layers, w, h, scroll_x, scroll_y, bg)
+  }
+  match checked_previous_buffer_length(prev.length(), w, h) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  let dx = match comp_checked_scroll_delta(scroll_x - prev_scroll_x, w) {
+    Ok(d) => d
+    Err(e) => return Err(e)
+  }
+  let dy = match comp_checked_scroll_delta(scroll_y - prev_scroll_y, h) {
+    Ok(d) => d
+    Err(e) => return Err(e)
+  }
+  let out : Array[UInt32] = Array::make(layout.pixels, bg)
   let mut y = 0
   while y < h {
     let mut x = 0
@@ -532,7 +657,37 @@ pub fn render_incremental(
   for r in plan.strips {
     comp_paint_region(out, w, h, layers, scroll_x, scroll_y, r, bg)
   }
-  out
+  Ok(out)
+}
+
+///|
+/// Incremental update using a previous buffer and compositor plan: reuse shifts
+/// retained pixels by integer scroll delta and repaints only exposed strips.
+///
+/// Legacy entry: invalid dimensions, an undersized `prev` buffer or an
+/// out-of-range scroll delta abort with the validation message; use
+/// `render_incremental_checked` for a recoverable `Result`. Full-redraw plans
+/// still ignore `prev`, matching the previous behavior.
+pub fn render_incremental(
+  prev : Array[UInt32],
+  prev_scroll_x : Double,
+  prev_scroll_y : Double,
+  layers : Array[Layer],
+  plan : CompositorPlan,
+  w : Int32,
+  h : Int32,
+  scroll_x : Double,
+  scroll_y : Double,
+  bg : UInt32,
+) -> Array[UInt32] {
+  match
+    render_incremental_checked(
+      prev, prev_scroll_x, prev_scroll_y, layers, plan, w, h, scroll_x, scroll_y,
+      bg,
+    ) {
+    Ok(out) => out
+    Err(e) => abort("render_incremental: " + e)
+  }
 }
 
 ///|

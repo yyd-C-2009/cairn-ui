@@ -13,14 +13,20 @@
   - 新增半透明叠层回退（`0 < alpha < 1` 或 NaN → `redraw_area = w*h`，reason `transparent overlay`）；补 NaN/Inf 位移、非有限视口和 `scale` 非有限保护。
   - 新增 `MockTexturePool::contains`；新增严格驻留计划 `plan_scroll_resident` 与图层树计划 `plan_frame_scroll`（检查所有图层的 scale/generation/透明度/驻留；缺失/淘汰纹理回退全量）。保留兼容入口 `plan_scroll`（原软件测试语义：首次计划会登记纹理）。
   - 新增 `render_region`（按条带紧密打包渲染）与 `compare_pixels`/`PixelDiff::describe`（报告首个差异坐标、索引、预期 ARGB、实测 ARGB、差异计数）。
+  - R3.1.1：`render_region`/`render_full`/`render_incremental` 的宽高、像素数、字节数、区域宽高差和 `prev` 长度改为先校验再计算；新增 `render_region_checked`/`render_full_checked`/`render_incremental_checked` 返回 `Result[..., String]`。旧入口调用 checked 版本，失败时 `abort` 并带出校验消息，不再先乘后转宽或尝试超大分配；`render_incremental` 在全量回退路径仍不要求 `prev`。
+- `modules/compositor/compositor_sizes.mbt`（新增，R3.1.1）
+  - 仅做纯算术/布局校验、不分配缓冲：`COMPOSITOR_MAX_TEXTURE_DIMENSION = 16384`、`CompositorLayout`、`checked_pixel_count`、`checked_rgba8_bytes`、`checked_texture_layout`、`checked_readback_layout`、`checked_previous_buffer_length`。顺序为正值 → 设备 16384 上限 → 除法上界 → 宽乘法 → 目标 Int32 逐项回检 → 实际缓冲/`RowPitch` 校验；避免先乘后转宽和 Int64 连乘再次溢出。
 - `modules/compositor/gpu_compositor.mbt`（新增）
   - 固定宽度 FFI 声明与 `GpuDevice`/`GpuTexture` API：创建硬件/WARP 设备、查询真实适配器、创建/释放纹理、全量上传、GPU 区域复制、区域条带更新、staging 回读、按设备统计 GPU 操作与资源计数、错误保留 HRESULT 和阶段字符串。
   - `gpu_render_full` 与 `gpu_render_incremental`：复用计划时用 `CopySubresourceRegion` 复制交集矩形、仅用 `UpdateSubresource` 区域盒上传暴露条带；全量回退时上传完整帧；返回真实设备计数器差值和重绘面积。
+  - R3.1.1：`create_texture` 在 FFI 前校验正值/设备上限；`upload_full`/`update_region`/`readback` 用 checked 布局核对像素数、字节数、`RowPitch` 与实际数组/`Bytes` 长度，`copy_region`/`update_region` 边界改用减法避免 `x + width` 溢出；`gpu_render_full`/`gpu_render_incremental` 迁移到 checked 渲染与 scroll delta 校验。
 - `modules/compositor/compositor_stub.cpp`（新增）
   - 独立离屏 D3D11 纹理宿主（未导入其他 R3/R2 模块）：`D3D11CreateDevice(HARDWARE/WARP)`、`DXGI_FORMAT_B8G8R8A8_UNORM` 默认纹理、`ID3D11DeviceContext::CopySubresourceRegion`、`UpdateSubresource`（全量及 `D3D11_BOX` 区域）、临时 STAGING 纹理 `CopyResource` + `Map` 回读（逐行按 `Mapped.RowPitch` 复制）、设备/纹理/暂存/上传/复制/更新/回读计数。
   - 不创建窗口/交换链/弹窗；不强制重置系统显卡；`#pragma comment(lib, "d3d11.lib")` + `"dxgi.lib"`；只传固定宽度整数/不透明 `UInt64` 句柄；像素经 `Bytes` 借用或 `moonbit_make_bytes` 当次返回；非 Windows 分支返回 `E_NOTIMPL` 符号。
+  - R3.1.1：C++ 侧新增 `checked_packed_layout`（正值、16384 上限、除法上界、宽乘法、Int32/size_t 目标）；上传/区域更新按布局核对 `data_len`，回读在分配和逐行复制前校验 `RowPitch >= row_bytes`、`RowPitch * height` 的 size_t 上界以及输出长度。
 - `modules/compositor/moon.pkg`：注册 `"native-stub": [ "compositor_stub.cpp" ]`，增加 `moonbitlang/core/encoding/utf8`（仅核心包）。
 - `modules/compositor/compositor_rectification_wbtest.mbt`（新增，5 个原生测试）
+- `modules/compositor/compositor_size_wbtest.mbt`（新增，3 个纯函数/尺寸测试，不分配大纹理）
 - `modules/compositor/compositor_test.mbt`：保留原有 2 个软件测试；仅修正 `p1`/`p2` 的暴露条带位置断言（原断言把正滚动的底部暴露条带写成了顶部，属于本次整改的规划缺陷；测试用例本身保留）。
 - `modules/compositor/pkg.generated.mbti`：由 `moon check/test` 自动更新为新公开接口。
 - `modules/compositor/REPORT.md`：本报告。
@@ -31,7 +37,13 @@
 
 新增接口：
 - 规划/软件：`plan_scroll_resident`、`plan_frame_scroll`、`render_region`、`compare_pixels`、`PixelDiff`（`describe`）。
+- R3.1.1 checked/尺寸：`COMPOSITOR_MAX_TEXTURE_DIMENSION`、`CompositorLayout`、`checked_pixel_count`、`checked_rgba8_bytes`、`checked_texture_layout`、`checked_readback_layout`、`checked_previous_buffer_length`、`render_region_checked`、`render_full_checked`、`render_incremental_checked`。
 - 原生 GPU：`CompositorAdapter`（`CompositorHardware`/`CompositorWarp`）、`CompositorGpuError`（`hresult`/`stage`/`to_string`）、`GpuAdapterInfo`、`GpuCompositorStats`、`GpuDevice`（`create_hardware`/`create_warp`/`kind`/`raw_handle`/`is_released`/`adapter_info`/`device_removed_reason`/`stats`/`create_texture`/`release_texture`/`release`/`upload_full`/`copy_region`/`update_region`/`readback`）、`GpuTexture`（`width`/`height`/`is_released`）、`GpuIncrementalReport`、`gpu_render_full`、`gpu_render_incremental`、`gpu_live_device_count`、`gpu_live_texture_count`。
+
+### 旧 API 失败行为（R3.1.1 明确记录）
+
+- `render_full`/`render_incremental`/`render_region`：内部先走 checked 校验；宽高非正、超过设备上限 16384、像素/字节数超出 Int32、区域坐标非有限/越界、`prev` 过短或 scroll delta 非有限/越界时，以 `abort("render_*: <校验消息>")` 失败（不返回伪造结果、不再溢出回绕或尝试巨大分配）。全量回退的 `render_incremental` 仍不访问 `prev`。
+- `GpuDevice::create_texture`/`upload_full`/`copy_region`/`update_region`/`readback` 与 `gpu_render_full`/`gpu_render_incremental` 原本返回 `Result[..., CompositorGpuError]`；失败时继续返回 `hresult = 0x80070057`（-2147024809）的参数错误并保留 `stage` 前缀（如 `create_texture`/`update_region`/`gpu_render_incremental`），不会调用 FFI 或分配巨大缓冲。GPU 原生调用失败仍保留真实 HRESULT/阶段。
 
 ## 语义与回退
 
@@ -39,6 +51,7 @@
 - 对角滚动：重绘面积 `|dy|*w + |dx|*(h-|dy|)`，角区只计一次且只更新一次；对照朴素公式 `|dy|*w + |dx|*h` 节省 `|dx|*|dy|`。
 - 全量回退原因：`fractional/large scroll`（分数/非有限/`|d| >= viewport`）、`scale changed`、`transparent overlay`（半透明叠层或 alpha NaN）、`device generation`（层代际或池代际不匹配/`device_lost`）、`texture missing/evicted`（严格驻留入口发现缺失/淘汰）、`zero viewport`。
 - 严格入口 `plan_scroll_resident`/`plan_frame_scroll` 在纹理缺失时不登记新纹理直接全量回退；旧 `plan_scroll` 保留软件兼容行为。
+- 尺寸/溢出校验顺序（R3.1.1）：(1) `width/height > 0`；(2) 不超过 D3D11 设备上限 16384；(3) 除法上界 `width > max_pixels / height`、`pixels > max_bytes / 4`；(4) 再做 Int64 宽乘法；(5) 校验并回检目标 Int32 像素/行字节/总字节；(6) 校验实际数组/`Bytes` 长度（`prev` 过短拒绝，GPU 像素/字节数精确匹配）；(7) 回读校验 `RowPitch >= row_bytes`、`RowPitch * height` 不超 64 位 size_t 后才逐行复制。所有校验均为纯整数运算，测试不分配任何大纹理。
 
 ## 复现命令与实测结果
 
@@ -46,15 +59,18 @@
 
 - `moon check --target native`：exit 0，0 errors（仓库既有 warning 保留；本包未增加 error）。
 - `moon fmt modules/compositor`：exit 0。
-- `moon test --target native modules/compositor`：exit 0，`Total tests: 7, passed: 7, failed: 0.`
-- `moon test --target native --release modules/compositor`：exit 0，`Total tests: 7, passed: 7, failed: 0.`
+- `moon test --target native modules/compositor`：exit 0，`Total tests: 10, passed: 10, failed: 0.`
+- `moon test --target native --release modules/compositor`：exit 0，`Total tests: 10, passed: 10, failed: 0.`
 
-测试组成：原有软件规划/离屏测试 2 项保留；新增 5 项：
+测试组成：原有软件规划/离屏测试 2 项保留；原有 5 项原生测试保留；R3.1.1 新增 3 项纯函数/尺寸测试（均不分配大纹理）：
 1. `rectified strips, diagonal corner and transparent overlay fallback`
 2. `strict residency, eviction and generation invalidation`
 3. `software incremental equals full on nonuniform diagonal/reverse scrolls`
 4. `gpu hardware/WARP offscreen copy/readback matches full and reports redraw area`
 5. `gpu hardware/WARP fallback cases full-redraw and match reference`
+6. `pure size checks: Int32 boundary, device limit, bytes and negatives`（46340/46341、46340*46341 接受、46340*46342/46341^2/65536^2 拒绝、16384^2 纯布局、Int32 字节边界 536870911/536870912、负数/零/超限）
+7. `pure RowPitch and short-buffer checks`（紧凑/填充 RowPitch、RowPitch 过小、负数、过短/过长缓冲、`prev` 长度）
+8. `checked render entries reject huge, negative and short buffers without allocating`（`render_full_checked`/`render_incremental_checked`/`render_region_checked` 的 65536^2、46341^2、负数、区域 NaN/超限/空区域、过短 `prev`，以及小尺寸与旧结果一致）
 
 ## 实际适配器与 GPU 像素证据
 
