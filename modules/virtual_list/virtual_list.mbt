@@ -48,7 +48,7 @@ fn fenwick_build(heights : Array[Double]) -> Array[Double] {
   let tree : Array[Double] = Array::make(n + 1, 0.0)
   for i in 0..<n {
     tree[i + 1] = tree[i + 1] + heights[i]
-    let parent = i + 1 + ((i + 1) & (-(i + 1)))
+    let parent = i + 1 + ((i + 1) & -(i + 1))
     if parent <= n {
       tree[parent] = tree[parent] + tree[i + 1]
     }
@@ -62,7 +62,7 @@ fn fenwick_add(tree : Array[Double], index : Int32, delta : Double) -> Unit {
   let mut i = index + 1
   while i <= n {
     tree[i] = tree[i] + delta
-    i = i + (i & (-i))
+    i = i + (i & -i)
   }
 }
 
@@ -72,7 +72,7 @@ fn fenwick_prefix(tree : Array[Double], count : Int32) -> Double {
   let mut i = count.max(0).min(tree.length() - 1)
   while i > 0 {
     sum = sum + tree[i]
-    i = i - (i & (-i))
+    i = i - (i & -i)
   }
   sum
 }
@@ -151,7 +151,10 @@ pub fn VirtualList::viewport_extent(self : VirtualList) -> Double {
 }
 
 ///|
-pub fn VirtualList::set_viewport_extent(self : VirtualList, extent : Double) -> Result[Unit, String] {
+pub fn VirtualList::set_viewport_extent(
+  self : VirtualList,
+  extent : Double,
+) -> Result[Unit, String] {
   match virtual_finite_positive(extent, "viewport_extent") {
     Err(e) => Err(e)
     Ok(_) => {
@@ -197,10 +200,18 @@ pub fn VirtualList::append(
     return Err("row height must be positive and finite")
   }
   let index = self.keys.length()
+  // Incremental Fenwick append at one-based position i = index + 1.
+  // tree[i] covers rows [i - lowbit(i), i), so the new cell is the new
+  // height plus the old range sum. No full rebuild is needed.
+  let i = index + 1
+  let low = i & -i
+  let tree_value = h +
+    fenwick_prefix(self.tree, i - 1) -
+    fenwick_prefix(self.tree, i - low)
   self.keys.push(key)
   self.heights.push(h)
-  self.tree.push(0.0)
-  virtual_rebuild_tree(self)
+  self.tree.push(tree_value)
+  self.total = self.total + h
   self.key_index.set(key, index)
   Ok(index)
 }
@@ -223,7 +234,11 @@ pub fn VirtualList::set_count(self : VirtualList, n : Int32) -> Unit {
 }
 
 ///|
-pub fn VirtualList::set_height(self : VirtualList, index : Int32, height : Double) -> Result[Unit, String] {
+pub fn VirtualList::set_height(
+  self : VirtualList,
+  index : Int32,
+  height : Double,
+) -> Result[Unit, String] {
   if index < 0 || index >= self.heights.length() {
     return Err("row index out of range")
   }
@@ -319,7 +334,10 @@ pub fn VirtualList::insert(
 }
 
 ///|
-pub fn VirtualList::remove(self : VirtualList, index : Int32) -> Result[Int64, String] {
+pub fn VirtualList::remove(
+  self : VirtualList,
+  index : Int32,
+) -> Result[Int64, String] {
   if index < 0 || index >= self.keys.length() {
     return Err("remove index out of range")
   }
@@ -340,7 +358,10 @@ pub fn VirtualList::remove(self : VirtualList, index : Int32) -> Result[Int64, S
 }
 
 ///|
-pub fn VirtualList::remove_key(self : VirtualList, key : Int64) -> Result[Int64, String] {
+pub fn VirtualList::remove_key(
+  self : VirtualList,
+  key : Int64,
+) -> Result[Int64, String] {
   match self.key_index.get(key) {
     None => Err("unknown row key \{key}")
     Some(index) => self.remove(index)
@@ -355,7 +376,9 @@ pub fn VirtualList::visible_range(
   offset : Double,
   extent : Double,
 ) -> Result[VisibleRange, String] {
-  if !@c.r3_is_finite(offset) || !@c.r3_is_finite(extent) || offset < 0.0 ||
+  if !@c.r3_is_finite(offset) ||
+    !@c.r3_is_finite(extent) ||
+    offset < 0.0 ||
     extent <= 0.0 {
     return Err("visible_range requires finite offset >= 0 and extent > 0")
   }
@@ -386,7 +409,9 @@ pub fn VirtualList::visible_range(
   let first = (start_row - self.overscan).max(0)
   let last_exclusive = (last_raw + self.overscan).min(n)
   let top_spacer = fenwick_prefix(self.tree, first)
-  let bottom_spacer = (self.total - fenwick_prefix(self.tree, last_exclusive)).max(0.0)
+  let bottom_spacer = (self.total - fenwick_prefix(self.tree, last_exclusive)).max(
+    0.0,
+  )
   self.prefix_queries = self.prefix_queries + 4
   Ok({
     first,
@@ -413,34 +438,24 @@ pub fn VirtualList::reuse_plan(
     Err(e) => return Err(e)
     Ok(r) => r
   }
-  let visible_keys : Array[Int64] = []
-  for i in range.first..<range.last_exclusive {
-    visible_keys.push(self.keys[i])
-  }
+  // Build one membership set per side, then emit reuse/create in visible row
+  // order and release in live array order. This is O(visible + live) expected.
+  let live_set = Set::from_array(live_keys)
+  let visible_set : Set[Int64] = Set([])
   let reuse : Array[Int64] = []
   let create : Array[Int64] = []
   let release : Array[Int64] = []
-  for key in visible_keys {
-    let mut found = false
-    for live in live_keys {
-      if live == key {
-        found = true
-      }
-    }
-    if found {
+  for i in range.first..<range.last_exclusive {
+    let key = self.keys[i]
+    visible_set.insert(key)
+    if live_set.contains(key) {
       reuse.push(key)
     } else {
       create.push(key)
     }
   }
   for live in live_keys {
-    let mut visible = false
-    for key in visible_keys {
-      if key == live {
-        visible = true
-      }
-    }
-    if !visible {
+    if !visible_set.contains(live) {
       release.push(live)
     }
   }
@@ -457,7 +472,11 @@ pub fn VirtualList::reuse_plan(
 
 ///|
 /// Scroll offset that places `key` at the top (or bottom/center variant).
-pub fn VirtualList::offset_of_key(self : VirtualList, key : Int64, align_bottom : Bool) -> Result[Double, String] {
+pub fn VirtualList::offset_of_key(
+  self : VirtualList,
+  key : Int64,
+  align_bottom : Bool,
+) -> Result[Double, String] {
   match self.key_index.get(key) {
     None => Err("unknown row key \{key}")
     Some(index) => {
