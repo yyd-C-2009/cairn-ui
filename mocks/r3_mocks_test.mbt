@@ -132,3 +132,169 @@ test "contract text utilities cover utf16 and grapheme boundaries" {
     fail("non-finite value accepted")
   }
 }
+
+///|
+test "grapheme single-pass flags 1..6, ZWJ, modifiers, CRLF and traversal" {
+  let ri = "🇨"
+  for n in 1..=6 {
+    let mut s = ""
+    for _ in 0..<n {
+      s += ri
+    }
+    let total = n * 2
+    let expected : Array[Int32] = [0]
+    let mut p = 4
+    while p < total {
+      expected.push(p)
+      p = p + 4
+    }
+    if expected[expected.length() - 1] != total {
+      expected.push(total)
+    }
+    let got = @c.r3_grapheme_boundaries(s)
+    if got != expected {
+      fail("RI n=\{n} boundaries=\{got} expected=\{expected}")
+    }
+    if @c.r3_next_grapheme_boundary(s, 0) != (if total >= 4 { 4 } else { total }) {
+      fail("RI n=\{n} next from 0 wrong")
+    }
+    let prev_expected = 4 * ((n - 1) / 2)
+    if @c.r3_prev_grapheme_boundary(s, total) != prev_expected {
+      fail("RI n=\{n} prev from end wrong")
+    }
+    // Forward/backward traversal visits the same boundaries.
+    let forward : Array[Int32] = [0]
+    let mut cur = 0
+    while cur < total {
+      cur = @c.r3_next_grapheme_boundary(s, cur)
+      forward.push(cur)
+    }
+    let back : Array[Int32] = []
+    cur = total
+    while cur > 0 {
+      back.push(cur)
+      cur = @c.r3_prev_grapheme_boundary(s, cur)
+    }
+    back.push(0)
+    back.rev_inplace()
+    if forward != back || forward != got {
+      fail("RI n=\{n} forward/backward mismatch")
+    }
+  }
+  let family = "👨‍👩‍👧‍👦"
+  if @c.r3_grapheme_boundaries(family) != [0, @c.r3_utf16_len(family)] {
+    fail("ZWJ family should be one cluster")
+  }
+  let thumb = "👍🏽"
+  if @c.r3_grapheme_boundaries(thumb) != [0, @c.r3_utf16_len(thumb)] {
+    fail("skin tone modifier should stay with base")
+  }
+  let heart = "❤️"
+  if @c.r3_grapheme_boundaries(heart) != [0, @c.r3_utf16_len(heart)] {
+    fail("variation selector should stay with base")
+  }
+  let crlf = "a\r\nb"
+  if @c.r3_grapheme_boundaries(crlf) != [0, 1, 3, 4] {
+    fail("CRLF boundaries wrong")
+  }
+  if @c.r3_next_grapheme_boundary(crlf, 1) != 3 ||
+    @c.r3_prev_grapheme_boundary(crlf, 3) != 1 {
+    fail("CRLF traversal wrong")
+  }
+  // Long string remains a single O(n) scan with paired boundaries.
+  let mut long = ""
+  for _ in 0..<5000 {
+    long += ri
+  }
+  let lb = @c.r3_grapheme_boundaries(long)
+  if lb.length() != 2501 || lb[0] != 0 || lb[2500] != 10000 {
+    fail("long RI boundaries wrong: len=\{lb.length()}")
+  }
+}
+
+///|
+test "non-monotonic line geometry does not assume sorted x" {
+  let geom : @c.LineGeometry = {
+    line: 0,
+    start_utf16: 0,
+    end_utf16: 3,
+    offsets: [0, 1, 2, 3],
+    xs: [0.0, 20.0, 5.0, 25.0],
+    width: 25.0,
+    height: 20.0,
+    baseline: 16.0,
+    monotonic: false,
+  }
+  if @c.r3_hit_line_geometry(geom, 6.0) != 2 {
+    fail("non-monotonic nearest stop wrong at x=6")
+  }
+  if @c.r3_hit_line_geometry(geom, 12.5) != 1 {
+    fail("non-monotonic tie should pick earlier stop")
+  }
+  if @c.r3_hit_line_geometry(geom, 13.0) != 1 {
+    fail("non-monotonic nearest stop wrong at x=13")
+  }
+}
+
+///|
+test "line geometry stops, tie-break and mock line range reads" {
+  let fm = FixedMeasure::default()
+  let m : &@c.Measure = fm
+  let g1 = @c.r3_measure_line_geometry(0, 0, 2, "e\u{0301}", m, 16.0)
+  if g1.offsets != [0, 2] || g1.xs.length() != 2 || !g1.monotonic {
+    fail("combining line geometry wrong")
+  }
+  // x=8 is equidistant; earlier stop wins.
+  if @c.r3_hit_line_geometry(g1, 8.0) != 0 {
+    fail("tie should pick earlier grapheme stop")
+  }
+  if @c.r3_hit_line_geometry(g1, 9.0) != 2 {
+    fail("nearest stop after midpoint wrong")
+  }
+  let g2 = @c.r3_measure_line_geometry(0, 0, 2, "ab", m, 16.0)
+  if g2.offsets != [0, 1, 2] || g2.xs != [0.0, 8.0, 16.0] {
+    fail("fixed line stops wrong")
+  }
+  if @c.r3_hit_line_geometry(g2, 4.0) != 0 ||
+    @c.r3_hit_line_geometry(g2, 12.0) != 1 {
+    fail("tie/near hit wrong")
+  }
+  let store = MockTextStore::new("a\r\nb\rc\nd")
+  let s : &@c.TextStore = store
+  if s.line_count() != 4 || s.line_of_offset(2) != 0 || s.line_of_offset(3) != 1 {
+    fail("mock line index wrong")
+  }
+  let expected_starts = [0, 3, 5, 7]
+  let expected_ends = [1, 4, 6, 8]
+  for line in 0..<4 {
+    if s.line_start(line) != Some(expected_starts[line]) ||
+      s.line_end(line) != Some(expected_ends[line]) {
+      fail("mock line bounds wrong at \{line}")
+    }
+    match s.read_line(line) {
+      Ok(t) =>
+        if @c.r3_utf16_len(t) != expected_ends[line] - expected_starts[line] {
+          fail("mock read_line wrong at \{line}")
+        }
+      Err(_) => fail("mock read_line failed")
+    }
+  }
+  match s.read_range(0, 4) {
+    Ok(t) =>
+      if t != "a\r\nb" {
+        fail("mock read_range wrong: \{t}")
+      }
+    Err(_) => fail("mock read_range failed")
+  }
+  match s.read_range(0, 99) {
+    Err(@c.TextError::OutOfRange) => ()
+    _ => fail("mock read_range out of range accepted")
+  }
+  match s.read_line(9) {
+    Err(@c.TextError::OutOfRange) => ()
+    _ => fail("mock read_line out of range accepted")
+  }
+  if store.text_reads() != 0 || store.line_reads() != 4 || store.range_reads() != 1 {
+    fail("mock read counters wrong")
+  }
+}

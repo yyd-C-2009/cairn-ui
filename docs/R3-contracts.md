@@ -65,3 +65,14 @@
 
 - 单包/全部：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-r3.ps1 -Package C01`（或 `ALL`）。脚本检查目录映射、必要文件、同轮导入、Debug/Release 测试数非零且无失败、报告存在。
 - 冻结前检查：`moon check --target native`、`moon build --target native`、`moon test --target native`、`moon test --target native --release`。
+
+---
+
+## R3.1.1 契约增补（向后兼容）
+
+以下为 R3.1.1 父子会话冻结的增量接口，保留原调用与语义：
+
+- 字素：`r3_grapheme_boundaries(s) -> Array[Int32]` 输出包含 `0` 与 UTF-16 总长（空串去重为 `[0]`）的单遍有限状态边界。状态维护前一类、连续区域指示符奇偶、组合扩展与 ZWJ：`1–6` 个区域指示符按对成簇（奇数尾单独成簇），非区域指示符重置；CRLF、代理对（码点扫描）、组合记号、变体选择符、肤色修饰符与 ZWJ 序列保持原有规则。`r3_next/prev_grapheme_boundary` 保持兼容并由同一扫描实现；不使用 KMP/AC/后缀自动机。
+- 文本存储 `trait TextStore` 增加行索引/范围读最小接口：`line_count`、`line_start`、`line_end`（内容范围不含 CR/LF/CRLF）、`line_of_offset`、`read_range`、`read_line`（范围/行读不导出全文）。`mocks.MockTextStore` 与 `modules/text_buffer.TextBuffer` 均已实现并保留原方法。
+- 行测量/命中：`LineGeometry { line, start_utf16, end_utf16, offsets, xs, width, height, baseline, monotonic }`；`r3_measure_line_geometry(line,start,end,text,measure,font_size)` 按合法字素簇单次度量并累计停靠点（首次 O(L)）；`r3_hit_line_geometry(geom,x)` 单调时 lower_bound + 相邻距离比较（同距取较早），非单调布局不假设全局单调，退化全停靠点比较。可选 `trait LineHitTester { hit_line(Self, String, Double, Double) -> Result[Int32,String] }` 供 R4 DirectWrite 原生 hit test（比例/连字/双向），结果再按字素吸附。
+- 测量 `trait Measure` 签名保持不变。R3 所有上层包同轮互不导入的约束保持不变。

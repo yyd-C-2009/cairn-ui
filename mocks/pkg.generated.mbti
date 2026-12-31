@@ -44,8 +44,11 @@ pub struct MockTextStore {
 }
 pub fn MockTextStore::can_redo(Self) -> Bool
 pub fn MockTextStore::can_undo(Self) -> Bool
+pub fn MockTextStore::line_reads(Self) -> Int32
 pub fn MockTextStore::new(String) -> Self
+pub fn MockTextStore::range_reads(Self) -> Int32
 pub fn MockTextStore::set_fail_next(Self, Bool) -> Unit
+pub fn MockTextStore::text_reads(Self) -> Int32
 pub impl @contracts.TextStore for MockTextStore
 
 // Type aliases

@@ -107,56 +107,59 @@ fn r3_is_regional(cp : Int) -> Bool {
 }
 
 ///|
-/// Cluster starts in UTF-16 offsets. This is a practical grapheme
-/// approximation covering CRLF, combining marks, variation selectors, emoji
-/// modifiers, ZWJ sequences and regional indicator pairs.
-fn r3_grapheme_starts(s : String) -> Array[Int32] {
-  let starts : Array[Int32] = []
-  let cps : Array[Int32] = []
+/// Single-pass finite-state grapheme cluster scan over UTF-16 offsets. Keeps
+/// the previous codepoint class, the parity of the current consecutive
+/// regional-indicator run, the combining/extend state and the ZWJ state.
+/// Approximation coverage: CRLF, surrogate pairs (scanned as codepoints),
+/// combining marks, variation selectors, emoji skin-tone modifiers, ZWJ
+/// sequences and regional indicator pairs. Output starts with 0 and ends with
+/// the total UTF-16 length (deduplicated for empty strings).
+pub fn r3_grapheme_boundaries(s : String) -> Array[Int32] {
+  let boundaries : Array[Int32] = [0]
   let mut pos = 0
+  let mut first = true
+  let mut prev_cp = -1
+  let mut ri_run = 0
   for c in s {
     let cp = c.to_int()
-    starts.push(pos)
-    cps.push(cp)
-    pos = pos + (if cp > 0xFFFF { 2 } else { 1 })
-  }
-  let breaks : Array[Int32] = []
-  for i in 0..<starts.length() {
-    let mut brk = i == 0
-    if i > 0 {
-      let cp = cps[i]
-      let prev = cps[i - 1]
-      let is_ext = r3_is_extend(cp)
-      let after_zwj = prev == 0x200D
-      let crlf = prev == 13 && cp == 10
-      let regional_pair = r3_is_regional(cp) && r3_is_regional(prev) &&
-        (breaks.length() == 0 || (breaks[breaks.length() - 1] != starts[i - 1]))
-      let mut in_regional_run = false
-      if regional_pair {
-        // Count consecutive regional indicators ending at i-1.
-        let mut count = 0
-        let mut k = i - 1
-        while k >= 0 && r3_is_regional(cps[k]) {
-          count = count + 1
-          k = k - 1
-        }
-        in_regional_run = count % 2 == 1
+    let units = if cp > 0xFFFF { 2 } else { 1 }
+    if first {
+      first = false
+      pos = pos + units
+      ri_run = if r3_is_regional(cp) { 1 } else { 0 }
+      prev_cp = cp
+      continue
+    }
+    let is_ext = r3_is_extend(cp)
+    let after_zwj = prev_cp == 0x200D
+    let crlf = prev_cp == 13 && cp == 10
+    let mut join = is_ext || after_zwj || crlf
+    if r3_is_regional(cp) {
+      if r3_is_regional(prev_cp) && (ri_run % 2 == 1) {
+        join = true
       }
-      brk = !(is_ext || after_zwj || crlf || in_regional_run)
+      ri_run = ri_run + 1
+    } else {
+      ri_run = 0
     }
-    if brk {
-      breaks.push(starts[i])
+    if !join {
+      boundaries.push(pos)
     }
+    pos = pos + units
+    prev_cp = cp
   }
-  breaks
+  if pos > 0 && boundaries[boundaries.length() - 1] != pos {
+    boundaries.push(pos)
+  }
+  boundaries
 }
 
 ///|
 pub fn r3_next_grapheme_boundary(s : String, offset : Int32) -> Int32 {
   let total = r3_utf16_len(s)
   let clamped = offset.max(0).min(total)
-  let starts = r3_grapheme_starts(s)
-  for p in starts {
+  let boundaries = r3_grapheme_boundaries(s)
+  for p in boundaries {
     if p > clamped {
       return p
     }
@@ -168,9 +171,9 @@ pub fn r3_next_grapheme_boundary(s : String, offset : Int32) -> Int32 {
 pub fn r3_prev_grapheme_boundary(s : String, offset : Int32) -> Int32 {
   let total = r3_utf16_len(s)
   let clamped = offset.max(0).min(total)
-  let starts = r3_grapheme_starts(s)
+  let boundaries = r3_grapheme_boundaries(s)
   let mut result = 0
-  for p in starts {
+  for p in boundaries {
     if p < clamped {
       result = p
     }
@@ -236,7 +239,9 @@ pub fn TextChange::new_caret(self : TextChange) -> Int32 {
 ///|
 /// Text storage contract consumed by the editor and future document layer.
 /// Implementations are single-threaded and own their storage; all offsets are
-/// UTF-16 code units with left-closed / right-open ranges.
+/// UTF-16 code units with left-closed / right-open ranges. Line ranges exclude
+/// CR, LF and CRLF terminators. `read_range`/`read_line` never export the full
+/// document and are the hot-path reads for the editor.
 pub(open) trait TextStore {
   fn revision(Self) -> Int64
   fn text(Self) -> String
@@ -244,6 +249,135 @@ pub(open) trait TextStore {
   fn replace(Self, Int32, Int32, String) -> Result[TextChange, TextError]
   fn undo(Self) -> Result[TextChange, TextError]
   fn redo(Self) -> Result[TextChange, TextError]
+  fn line_count(Self) -> Int32
+  fn line_start(Self, Int32) -> Int32?
+  fn line_end(Self, Int32) -> Int32?
+  fn line_of_offset(Self, Int32) -> Int32
+  fn read_range(Self, Int32, Int32) -> Result[String, TextError]
+  fn read_line(Self, Int32) -> Result[String, TextError]
+}
+
+///|
+/// Measured legal grapheme stops for one line, cached by the editor. `offsets`
+/// are relative UTF-16 offsets including 0 and the line length; `xs` are the
+/// corresponding relative x positions. `monotonic` is false when a layout can
+/// place a later logical offset left of an earlier one.
+pub(all) struct LineGeometry {
+  line : Int32
+  start_utf16 : Int32
+  end_utf16 : Int32
+  offsets : Array[Int32]
+  xs : Array[Double]
+  width : Double
+  height : Double
+  baseline : Double
+  monotonic : Bool
+}
+
+///|
+/// Optional native line hit-test provider (for DirectWrite proportional,
+/// ligature or bidi text). Returns a UTF-16 offset relative to the line text;
+/// the editor snaps it to the nearest legal grapheme stop. Implementations
+/// must not assume logical offsets map monotonically to x.
+pub(open) trait LineHitTester {
+  fn hit_line(Self, String, Double, Double) -> Result[Int32, String]
+}
+
+///|
+/// Build line geometry in one pass over legal grapheme clusters: each cluster
+/// is measured once and accumulated, so first-time line measurement is O(L)
+/// in line length (plus one full-line metric call), not repeated prefix
+/// measurement. No global monotonicity is assumed; `monotonic` records it.
+pub fn r3_measure_line_geometry(
+  line : Int32,
+  start_utf16 : Int32,
+  end_utf16 : Int32,
+  text : String,
+  measure : &Measure,
+  font_size : Double,
+) -> LineGeometry {
+  let offsets = r3_grapheme_boundaries(text)
+  let xs : Array[Double] = []
+  xs.push(0.0)
+  let mut x = 0.0
+  for i in 1..<offsets.length() {
+    let cluster = match r3_slice_utf16(text, offsets[i - 1], offsets[i]) {
+      Some(v) => v
+      None => ""
+    }
+    x = x + measure.measure(cluster, font_size, 0.0).width
+    xs.push(x)
+  }
+  let full = measure.measure(text, font_size, 0.0)
+  let mut monotonic = true
+  for i in 1..<xs.length() {
+    if xs[i] < xs[i - 1] {
+      monotonic = false
+    }
+  }
+  {
+    line,
+    start_utf16,
+    end_utf16,
+    offsets,
+    xs,
+    width: full.width,
+    height: full.height,
+    baseline: full.baseline,
+    monotonic,
+  }
+}
+
+///|
+/// Hit a line geometry at x and return the relative UTF-16 offset of the
+/// nearest legal grapheme stop. Monotonic stop arrays use lower_bound with
+/// adjacent-distance comparison; ties pick the earlier stop. Non-monotonic
+/// layouts (bidi/ligatures) fall back to a full stop comparison without
+/// assuming sorted x.
+pub fn r3_hit_line_geometry(geom : LineGeometry, x : Double) -> Int32 {
+  let n = geom.offsets.length()
+  if n == 0 {
+    return 0
+  }
+  if n == 1 {
+    return geom.offsets[0]
+  }
+  if geom.monotonic {
+    let mut lo = 0
+    let mut hi = n
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if geom.xs[mid] < x {
+        lo = mid + 1
+      } else {
+        hi = mid
+      }
+    }
+    if lo == 0 {
+      return geom.offsets[0]
+    }
+    if lo >= n {
+      return geom.offsets[n - 1]
+    }
+    let dl = x - geom.xs[lo - 1]
+    let dr = geom.xs[lo] - x
+    if dl <= dr {
+      geom.offsets[lo - 1]
+    } else {
+      geom.offsets[lo]
+    }
+  } else {
+    let mut best = 0
+    let mut best_dist = (geom.xs[0] - x).abs()
+    for i in 1..<n {
+      let dist = (geom.xs[i] - x).abs()
+      if dist < best_dist {
+        best_dist = dist
+        best = i
+      }
+    }
+    geom.offsets[best]
+  }
 }
 
 ///|

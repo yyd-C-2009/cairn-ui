@@ -16,9 +16,15 @@ pub fn r3_codepoint_count(String) -> Int32
 
 pub fn r3_dip_to_px(Double, Int32) -> Double
 
+pub fn r3_grapheme_boundaries(String) -> Array[Int32]
+
+pub fn r3_hit_line_geometry(LineGeometry, Double) -> Int32
+
 pub fn r3_is_finite(Double) -> Bool
 
 pub fn r3_is_utf16_boundary(String, Int32) -> Bool
+
+pub fn r3_measure_line_geometry(Int32, Int32, Int32, String, &Measure, Double) -> LineGeometry
 
 pub fn r3_next_grapheme_boundary(String, Int32) -> Int32
 
@@ -113,6 +119,18 @@ pub(all) struct LayoutResult {
   bounds : Rect
 }
 
+pub(all) struct LineGeometry {
+  line : Int32
+  start_utf16 : Int32
+  end_utf16 : Int32
+  offsets : Array[Int32]
+  xs : Array[Double]
+  width : Double
+  height : Double
+  baseline : Double
+  monotonic : Bool
+}
+
 pub(all) struct NodeId {
   value : Int32
 }
@@ -199,6 +217,10 @@ pub(open) trait Layout {
   fn layout(Self, NodeId, Constraints) -> LayoutResult
 }
 
+pub(open) trait LineHitTester {
+  fn hit_line(Self, String, Double, Double) -> Result[Int32, String]
+}
+
 pub(open) trait Measure {
   fn measure(Self, String, Double, Double) -> TextLayout
 }
@@ -214,6 +236,12 @@ pub(open) trait TextStore {
   fn replace(Self, Int32, Int32, String) -> Result[TextChange, TextError]
   fn undo(Self) -> Result[TextChange, TextError]
   fn redo(Self) -> Result[TextChange, TextError]
+  fn line_count(Self) -> Int32
+  fn line_start(Self, Int32) -> Int32?
+  fn line_end(Self, Int32) -> Int32?
+  fn line_of_offset(Self, Int32) -> Int32
+  fn read_range(Self, Int32, Int32) -> Result[String, TextError]
+  fn read_line(Self, Int32) -> Result[String, TextError]
 }
 
 pub(open) trait Window {

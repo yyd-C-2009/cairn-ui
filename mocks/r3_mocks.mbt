@@ -47,11 +47,73 @@ pub struct MockTextStore {
   priv undo_stack : Array[(String, Int64)]
   priv redo_stack : Array[(String, Int64)]
   priv mut fail_next : Bool
+  priv mut text_reads : Int32
+  priv mut line_reads : Int32
+  priv mut range_reads : Int32
 }
 
 ///|
 pub fn MockTextStore::new(initial : String) -> MockTextStore {
-  { content: initial, rev: 1L, undo_stack: [], redo_stack: [], fail_next: false, }
+  {
+    content: initial,
+    rev: 1L,
+    undo_stack: [],
+    redo_stack: [],
+    fail_next: false,
+    text_reads: 0,
+    line_reads: 0,
+    range_reads: 0,
+  }
+}
+
+///|
+pub fn MockTextStore::text_reads(self : MockTextStore) -> Int32 {
+  self.text_reads
+}
+
+///|
+pub fn MockTextStore::line_reads(self : MockTextStore) -> Int32 {
+  self.line_reads
+}
+
+///|
+pub fn MockTextStore::range_reads(self : MockTextStore) -> Int32 {
+  self.range_reads
+}
+
+///|
+fn mock_line_ranges(content : String) -> (Array[Int32], Array[Int32]) {
+  let scalars : Array[(Int32, Int32)] = []
+  let mut pos = 0
+  for c in content {
+    let cp = c.to_int()
+    scalars.push((pos, cp))
+    pos = pos + (if cp > 0xFFFF { 2 } else { 1 })
+  }
+  let starts : Array[Int32] = [0]
+  let ends : Array[Int32] = []
+  let mut i = 0
+  while i < scalars.length() {
+    let (p, cp) = scalars[i]
+    if cp == 13 {
+      ends.push(p)
+      if i + 1 < scalars.length() && scalars[i + 1].1 == 10 {
+        starts.push(p + 2)
+        i = i + 2
+      } else {
+        starts.push(p + 1)
+        i = i + 1
+      }
+    } else if cp == 10 {
+      ends.push(p)
+      starts.push(p + 1)
+      i = i + 1
+    } else {
+      i = i + 1
+    }
+  }
+  ends.push(pos)
+  (starts, ends)
 }
 
 ///|
@@ -76,6 +138,7 @@ pub impl @c.TextStore for MockTextStore with fn revision(self) {
 
 ///|
 pub impl @c.TextStore for MockTextStore with fn text(self) {
+  self.text_reads = self.text_reads + 1
   self.content
 }
 
@@ -162,6 +225,76 @@ pub impl @c.TextStore for MockTextStore with fn redo(self) {
         inserted_utf16: @c.r3_utf16_len(new_text),
       })
     }
+  }
+}
+
+///|
+pub impl @c.TextStore for MockTextStore with fn line_count(self) {
+  let (starts, _) = mock_line_ranges(self.content)
+  starts.length()
+}
+
+///|
+pub impl @c.TextStore for MockTextStore with fn line_start(self, line) {
+  let (starts, _) = mock_line_ranges(self.content)
+  if line < 0 || line >= starts.length() {
+    None
+  } else {
+    Some(starts[line])
+  }
+}
+
+///|
+pub impl @c.TextStore for MockTextStore with fn line_end(self, line) {
+  let (starts, ends) = mock_line_ranges(self.content)
+  if line < 0 || line >= starts.length() {
+    None
+  } else {
+    Some(ends[line])
+  }
+}
+
+///|
+pub impl @c.TextStore for MockTextStore with fn line_of_offset(self, offset) {
+  let (starts, _) = mock_line_ranges(self.content)
+  let total = @c.r3_utf16_len(self.content)
+  let o = offset.max(0).min(total)
+  let mut line = 0
+  for i in 0..<starts.length() {
+    if starts[i] <= o {
+      line = i
+    }
+  }
+  line
+}
+
+///|
+pub impl @c.TextStore for MockTextStore with fn read_range(self, start, end) {
+  let total = @c.r3_utf16_len(self.content)
+  if start < 0 || end < start || end > total {
+    return Err(@c.TextError::OutOfRange)
+  }
+  if !@c.r3_is_utf16_boundary(self.content, start) ||
+    !@c.r3_is_utf16_boundary(self.content, end) {
+    return Err(@c.TextError::SurrogateBoundary)
+  }
+  self.range_reads = self.range_reads + 1
+  match @c.r3_slice_utf16(self.content, start, end) {
+    Some(s) => Ok(s)
+    None => Err(@c.TextError::OutOfRange)
+  }
+}
+
+///|
+pub impl @c.TextStore for MockTextStore with fn read_line(self, line) {
+  let (starts, ends) = mock_line_ranges(self.content)
+  if line < 0 || line >= starts.length() {
+    return Err(@c.TextError::OutOfRange)
+  }
+  self.line_reads = self.line_reads + 1
+  match @c.r3_slice_utf16(self.content, starts[line], ends[line]) {
+    Some(s) => Ok(s)
+    None => Err(@c.TextError::OutOfRange)
   }
 }
 
