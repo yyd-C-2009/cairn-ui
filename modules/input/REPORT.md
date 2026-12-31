@@ -2,6 +2,8 @@
 
 R1 任务 B04。仅 `modules/b04/` 下的文件被修改/新增，未提交。基线 HEAD `27fb2de956103fc324a2572f29ad4dbb710750cd`，分支 `task/b04`。
 
+> **R3.1.1 整改（基线 `311dbbe`）**：`dispatch.mbt` 的节点表改为 ID 哈希索引 + 父子邻接表，子树删除改为显式栈遍历 + 对注册数组做一次稳定过滤 + 一次索引重建，路径定位 O(h)。旧 44 条黑盒断言一字未改；新增 8 条黑盒 + 7 条白盒（访问计数/规模）测试。算法、复杂度、内存、计数、反例、实测输出与 R4 接入点见文末 §11。以下 §1–§10 为 R1 B04 原始记录（其中"逐节点回溯""线性找 ID"等实现描述已由 §11 取代；公开接口与语义规则不变）。
+
 - 目标：从模拟节点矩形与父表命中测试，捕获、目标、冒泡、焦点与指针捕获。验证重叠、停止传播、失焦和节点移除。
 - 依赖：仅 MoonBit 标准库与共享契约 `yyd-C-2009/cairn-ui/contracts`（`@c`）。未依赖任何未完成模块，未接线，未改公共契约。
 
@@ -200,3 +202,110 @@ Total tests: 44, passed: 44, failed: 0.
 - **未测**：极端规模（数千节点）命中测试性能（线性扫描，O(n)，未做空间索引——B07 的空间索引在接线层可复用）；并发/跨线程使用（本模块明确仅主线程）；`NaN`/`±Inf` 输入（实现用 `!(w > 0.0)` 这类写法保证不命中，但未写用例覆盖 NaN 与 Inf）。
 - 已知限制：一次投递的监听快照拷贝，热路径上有小量分配；`dispatch_to` 对每个投递节点新建一个 `RoutedEvent`（每个节点一个可变标志位），未做对象复用。
 - `NodeEntry` 作为 `pub struct` 出现在 `pkg.generated.mbti` 中但字段全私有，仅为满足"公开定义不得依赖私有类型"的编译器约束；不属于对外使用面，R2 不应依赖它。
+
+## 11. R3.1.1 整改：ID 索引、父子邻接表与栈式子树删除
+
+基线 `311dbbe`，worktree `C:/workspace/Projects/cairnui/.r311-workers/input`，仅修改 `modules/input/` 下三个文件（`dispatch.mbt`、`dispatch_test.mbt`、新增 `dispatch_wbtest.mbt`）与本报告。公共契约、其他包、`pkg.generated.mbti` 均未改动。
+
+### 11.1 输入规模、频率与硬上限
+
+- 图规模：V = 注册节点数，E = 父子边数（E ≤ V，根无父）。本包**没有**硬上限：`entries` 是只追加的注册顺序数组，节点 id 为任意正 `Int32`（与 `NodeId.value` 同域，因此上限受 `NodeId` 约束）。
+- 调用频率：`dispatch` / `dispatch_pointer` / `dispatch_to` 每次事件调用一次 `path_to_root`（O(h)）；`remove_node` 只在树结构变化时调用；`children_of` / `path_to_root` 供布局与测试读取；`on` / `off` / `capture_pointer` 属配置路径。
+- 顺序与稳定性：`entries` 始终保持注册顺序（尾部追加 + 一次稳定过滤）；`children_of` 按注册顺序；`remove_node.removed` 按注册顺序（不是 DFS 顺序）；`hit_test` 的"z 大者胜、同 z 后者胜"仍依赖 `seq`（注册序号），删除后不重排。外部顺序一律由数组保证，不依赖哈希表迭代顺序（`captures.each` 仅在 `remove_node` 中用于保序释放，与旧实现相同）。
+- 哈希：`index`、`children`、`listeners`、`captures` 为哈希表，其复杂度均为**期望值**；下文所有 O(·) 对哈希项按期望值计算。
+- 溢出边界：`visit_gen` 为 `Int32`，达到 `2147483647` 时清零戳数组并从 1 继续（需 2^31 次走链才触发）；三个计数器为 `Int64` 单调累加。id 比较与数组下标均为 `Int32`，节点数超过 `Int32` 上界前 `entries` 本身就先溢出，属既有接口限制。
+
+### 11.2 算法与数据结构
+
+`Dispatcher` 新增四个私有字段（不改变 `pkg.generated.mbti`，公开结构只显示 `// private fields`）：
+
+- `priv index : Map[Int32, Int32]` —— id → `entries` 下标，期望 O(1)。`index_of` 由线性扫描改为一次哈希查找。
+- `priv children : Map[Int32, Array[Int32]]` —— 父 id → 直接孩子 id，列表按**注册位置**排序。`add_node` 尾部追加（新节点必为最后一项）；`set_parent` 从旧父表删除、按注册位置插入新父表（O(兄弟数)）；`remove_node` 在重建阶段一次性重建，不逐条维护。
+- `priv mut visit : Array[Int32]` + `priv mut visit_gen : Int32` —— 访问戳（与 `entries` 等长、按 entry 下标索引）。`path_to_root`、`set_parent` 判环、`collect_subtree`、`rebuild_index` 共用；不再为每次走链分配 `Map`。旧实现每次 `path_to_root` / `set_parent` 都新建一个 `Map[Int32, Bool]`。
+- `priv mut id_lookups / walk_steps / entry_scans : Int64` —— 单调工作计数器（见 §11.5），只为白盒测试提供访问计数，每步只多一次常量加法。
+
+关键函数：
+
+- `collect_subtree(node) -> Map[Int32, Bool]`：用 `Array[Int32]` 作**显式栈**沿 `children` 邻接表遍历，每节点只戳记一次（`add_node` 允许把父写成尚未注册的 id，因此可以构造出环，戳记保证遍历终止）。返回 doomed 集合；成本 O(V_sub + E_sub)，深度任意不爆调用栈。
+- `rebuild_index()`：一次 O(V + E) 遍历按当前 `entries` 顺序重建 `index`、`children`、`visit` 与 `visit_gen`；因为 `entries` 已是注册顺序，重建出的孩子表天然保序，无需排序。
+- `remove_node` 流程（顺序与旧实现逐步对应）：
+  1. `node <= 0` 或未注册 → 空报告（1 次 `has_node`）。
+  2. `doomed = collect_subtree(node)` —— **在 blur 之前**取快照，与旧实现"先算 `subtree` 再投递 blur"一致。
+  3. 焦点落在 doomed → 先清焦点、树仍完整时投递 `Blur`，记录写入 `report.deliveries`（走正常三段路由，`path_to_root` 现在是 O(h)）。
+  4. 一次遍历 `captures`，释放指向 doomed 的捕获（保持 Map 插入顺序）。
+  5. 对 `entries` 做**一次稳定过滤**：doomed 条目丢弃并各做一次 `listeners.remove_and_get`（每个监听表一次擦除，不是逐个 `remove_node`），其余按原顺序进入 `kept_entries`；`removed` 在此按注册顺序产生。
+  6. `entries = kept_entries` 后调用一次 `rebuild_index()`。
+  删除后续逻辑中没有逐个 `remove_node` 调用，也没有"对每个节点重扫全表"或"对每个节点重建索引"。
+
+### 11.3 复杂度（整改前后）
+
+| 操作 | 整改前 | 整改后 |
+| --- | --- | --- |
+| `has_node` / `rect_of` / `parent_of` / `z_of` / `set_rect` / `set_z` / `on` / `capture_pointer` | O(V) 线性查找 | 期望 O(1) |
+| `children_of(p)` | O(V) | O(deg(p)) |
+| `path_to_root` / `capture_path` | O(h·V)（每步 `has_node` + `parent_of` 各扫一次表），链形 Θ(V²) | O(h)（每节点 1 次 id 查找 + 1 次戳记） |
+| `set_parent` 判环 | O(h·V) + 每次分配一个 Map | O(h)（戳记，无分配）+ O(兄弟数)（维持孩子表顺序） |
+| `remove_node`（子树 s 个节点、表内 V 个、孩子边 E_s、监听 L、捕获 C） | 对每个节点沿父链逐节点回溯且每步线性找 ID：Θ(V·h·V)，链形 Θ(V³) | O(s + E_s) 遍历 + O(C) 捕获 + O(V) 稳定过滤 + O(V) 重建 = **O(V + E + L + C)** |
+| `dispatch_to` / `dispatch` 路由 | O(h·V) + 命中 O(V) | O(h) + 命中 O(V)（命中测试未改，见 §11.8） |
+| `hit_test` | O(V) | O(V)（未改；空间索引属 `modules/spatial_index`，R4 接线） |
+| `emit` 监听快照 | O(该节点监听数) | 未改 |
+
+复杂度结论：批量删除（一次 `remove_node` 删整棵子树）为 O(V + E + 监听器数 + 捕获数)；路径定位 O(h)。**反例边界**：单个叶子的 `remove_node` 仍为 O(V)，因为稳定过滤与重建各扫一次全表（这是任务书指定的"过滤一次并重建索引"方案）；`set_parent` 的老/新父孩子表更新为 O(兄弟数)，大扇出父下频繁重挂可能退化（见 §11.8）。
+
+### 11.4 内存
+
+- 常驻（相对旧实现新增）：`index` 约 V 个哈希项；`children` 约 V 个键 + E 个头 + 每键一个数组对象（含空表清理）；`visit` V × 4 B。全部由 `Dispatcher` 独占持有，`clear()` 与 `remove_node` 的重建会释放旧表，`Dispatcher` 被回收时一并释放；无 FFI、无全局表、无 `unsafe`。
+- 临时：`collect_subtree` 的 doomed `Map`（O(s)）与显式栈（最坏 O(s)）；`remove_node` 的 `kept_entries`（O(V - s)）；`path_to_root` 结果数组 O(h)。旧实现在 `path_to_root` / `set_parent` / `subtree` 里每次调用都分配 `Map`，改后这些分配消失。
+- 监听器闭包：被删节点在过滤阶段即从 `listeners` 表移除，引用可被回收（与旧实现一致）。
+
+### 11.5 访问计数（白盒）
+
+`modules/input/dispatch_wbtest.mbt`（新增，编译进 `input.internal_test`，不改变公开接口）读取三个私有计数器：
+
+- `id_lookups`：`index_of` 调用次数（每次 = 一次期望 O(1) 的 id→下标查找）。
+- `walk_steps`：父/子链走链步数（`path_to_root`、`set_parent` 判环、`collect_subtree`）。
+- `entry_scans`：被检查的 `entries` 项或孩子表项数（`hit_test`、`children_of`、`collect_subtree` 读孩子、删除过滤、`rebuild_index`）。
+
+7 条白盒测试与断言（全部通过）：
+
+| 测试 | 构造 | 断言（实测） |
+| --- | --- | --- |
+| `wb: path localisation is one step per ancestor` | 链 n=300 | `path_to_root` 后 `id_lookups == n`、`walk_steps == n`、`entry_scans == 0`；`capture_path` 后各为 `2n`、`2n`、`0`；再查中间节点只多 `n/2` 步 |
+| `wb: long chain removal is traversal plus one filter pass` | 链 n=400 删根 | `removed` 升序 400 项；`id_lookups == n+1`；`walk_steps == n`；`entry_scans == 2n-1`（= n-1 孩子表访问 + n 过滤扫描 + 0 重建） |
+| `wb: removal work scales linearly from n to 8n` | 链 n=100/200/400/800 | 每次加倍三个计数 ≤ 2×（+8 常数），路径定位同理；旧 O(n³) 在此曲线为 8× / 64× |
+| `wb: batch subtree removal costs V plus E` | 根 + 40 分支 × 15 叶（V=641，E=640） | `removed` = 注册顺序 1..641；`id_lookups == V+1`；`walk_steps == V`；`entry_scans == V+E` |
+| `wb: middle branch removal keeps the surviving order` | 同上，删中间分支（11 节点：mid + 10 叶，V=331） | 遍历步 == 11；`entry_scans == 2V-1`（= 10 孩子表访问 + V 过滤扫描 + (V-11) 重建 ⇒ 661）；`children_of(1)` 保持注册顺序且不含被删分支 |
+| `wb: children_of reads only its own children` | 3 个孩子的父 + 3000 节点长链（V=3005） | `children_of(1) == [2,3,4]`，`id_lookups == 0`、`walk_steps == 0`、`entry_scans == 3`（旧实现扫 3005 项） |
+| `wb: reentrant remove during blur keeps counters and table consistent` | 5 节点链，Blur 监听里再 `remove_node(2)` | 内层 `removed` 4 个、外层 `removed == [1]`、`blurred == 5`；`walk_steps == 14`、`id_lookups == 16`、`entry_scans == 14`；表重建后可继续使用 |
+
+### 11.6 反例（静态推导为准，未测墙钟时间）
+
+1. **链形 O(V³)（旧 `subtree`）**：V=n、h=n，对每个 `entries[i]` 沿父链上溯至多 h 步，每步 `parent_of` → `index_of` 线性扫描 V ⇒ Θ(V²h)=Θ(n³)。n=400 约 6.4×10⁷ 次 id 比较，n=800 约 5.1×10⁸。新实现同形状为线性（见 §11.5 精确计数）。
+2. **路径 O(V²)（旧 `path_to_root`）**：每步 `has_node` + `parent_of` 各扫一次表 ⇒ Θ(hV)。新实现每节点恰好 1 次查找、1 步、0 次表扫描。
+3. **`children_of` 全表扫描**：3 个孩子却扫 V 项（V=3005 时为 3005 次比较）。现在只读该父的孩子表。
+4. **重入反例（blur 中再删/再加）**：旧实现按 blur 前算出的 id 集合过滤；新实现保持"blur 前快照"语义。测试 `a blur listener may remove nodes...`（外层 `removed == [1]`、内层 2 个）、`a blur listener may add a node...`（blur 中新增的节点存活、重新索引后可命中）锁定行为。
+5. **分发中重入**：监听器在目标阶段删除自身（`a listener may remove its own node during dispatch`）或在捕获阶段删除目标（`a capture listener may remove the target before the target phase`）：`delivered` 仍是先解析好的链快照 `1C 2C 3T 2B 1B`，被删节点监听已随节点移除而不再执行；`hit_test` / `children_of` / `path_to_root` 之后完全一致。
+6. **环**：`add_node` 只拒绝 `parent == id`，允许 `parent` 指向未注册/后注册的 id，可构造 20→10→…→20 的环。旧实现靠 `seen` Map 终止；新实现靠访问戳，`path_to_root` 结果与旧实现一致（在重复节点之前停止），`collect_subtree` 每节点只访问一次。（注：`set_parent` 另有完整判环，故环只能经 `add_node` 构造。）
+7. **注册顺序反例**：先注册子（20, parent=10）后注册父（10），再注册 21、11；DFS 顺序为 `[10,20,21,11]`，`removed` 必须是注册顺序 `[20,10,21,11]`（测试断言）。重挂较早注册的节点（`set_parent(8,1)`）后 `children_of(1) == [2,7,8]`，仍是注册顺序而非追加顺序。
+8. **差分测试（固定种子）**：`randomized differential: indexed node table matches the naive reference` 用 LCG（seed 20240517）跑 400 步随机操作（add / remove / set_parent / path / children_of / set_focus / capture_pointer），每步与测试内独立写的朴素参考（仅用 `parent_of` / `has_node` 的逐项上溯）比对 `removed`、`blurred`、`deliveries` 是否为空、捕获是否被释放、`path_to_root`、`capture_path` 长度、`children_of`、`node_count`、`hit_test`。这覆盖了环、悬空父、删除后的重挂等退化状态。
+
+### 11.7 实测命令与结果（worktree `.../input`，HEAD `311dbbe`）
+
+| 命令 | 退出码 | 输出 |
+| --- | --- | --- |
+| `moon check --target native` | 0 | `Finished. moon: ran 39 tasks, now up to date (456 warnings, 0 errors)`；`modules/input` 只有既有 3 条 `pub_struct_all_private` lint（`NodeEntry` / `RoutedEvent` / `Dispatcher`），无新增告警 |
+| `moon test --target native modules/input` | 0 | `Total tests: 59, passed: 59, failed: 0.`（旧 44 + 新黑盒 8 + 新白盒 7） |
+| `moon test --target native --release modules/input` | 0 | `Total tests: 59, passed: 59, failed: 0.` |
+| `moon test --target native runtime` | 0 | `Total tests: 24, passed: 24, failed: 0.`（`runtime` 是唯一依赖 `modules/input` 的包，兼容） |
+| `moon fmt` | 0 | 已运行；它同时改动了仓库内与本包无关的既有格式漂移，已用 `git restore` 全部还原，最终 `git status --short` 只有 `modules/input/` 三个文件 |
+
+未删除、未弱化任何旧断言：`dispatch_test.mbt` 原 44 条测试（第 1–907 行）保持不变，新测试全部追加在其后。`pkg.generated.mbti` 未变（公共接口不变）。新增黑盒测试 8 条：`removing a subtree reports registration order even when a child was added before its parent`、`removing a middle node keeps registration order for the survivors`、`a listener may remove its own node during dispatch`、`a capture listener may remove the target before the target phase`、`a blur listener may remove nodes while an outer removal is in progress`、`a blur listener may add a node while an outer removal is in progress`、`a long chain keeps the same routing and removal semantics`（n=200，深路由 2n-1 次投递）、`randomized differential: indexed node table matches the naive reference`。
+
+### 11.8 未测项、剩余风险与 R4 接入点
+
+- **命中测试仍是 O(V)**：`hit_test` 每次事件线性扫 `entries`。本任务书只要求节点表索引化与删除/路径复杂度；热路径命中测试应在 R4 接 `modules/spatial_index`（保持 z/seq 比较谓词，仅替换候选枚举）。
+- **单节点删除仍 O(V)**：每次 `remove_node` 都会做一次稳定过滤 + 一次索引重建，因此"大量叶子逐个删除"是 O(kV)。R4 若确实需要该模式，可改墓碑 + 批量压缩（与 `reactive/runtime.mbt` 的方案一致）；当前按任务书要求只做一次过滤/重建，未预先引入更复杂结构。
+- **`set_parent` 维持孩子表顺序为 O(兄弟数)**：注册顺序语义要求按 entry 下标有序插入，故不能 O(1) 换位删除。已有测试锁定语义；若 R4 出现大扇出父下的高频重挂，可加"节点→兄弟槽位"的辅助索引。
+- **未测**：真实 Win32 事件时序与 DPI（属 A01/R2 接线）；数千节点下 `hit_test` 的墙钟时间（本次以访问计数替代毫秒阈值，符合 R3.1.1 §复验"计数器优先于易抖动的毫秒阈值"）；跨线程使用（本包明确仅主线程）。
+- **接入方式不变**：`add_node` / `set_rect` / `set_z` / `set_parent` / `remove_node` / `dispatch*` / `on` / `off` / `set_focus` / `capture_pointer` 的签名与语义均未变，R2/R4 既有接线与 §9 的接线要求继续有效；批量删除子树仍是一次 `remove_node(root)`。
+- **诊断计数器**：三个计数器为私有字段，未进入 `pkg.generated.mbti`；若 R4 需要运行时遥测（每次事件统计 `id_lookups` / `walk_steps`），需先在契约层评审再提升为公开访问器，本包不擅自扩大接口。

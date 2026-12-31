@@ -244,18 +244,48 @@ pub fn RoutedEvent::propagation_stopped(self : RoutedEvent) -> Bool {
 /// node" everywhere. All state is owned by the dispatcher: dropping the
 /// dispatcher releases the rectangle table, parent table, listeners, focus
 /// record and pointer captures.
+///
+/// Index layout (R3.1.1):
+/// - `entries` is the registration-ordered node array; it only grows by append
+///   and shrinks by one stable filter pass plus one index rebuild,
+/// - `index` maps id -> position in `entries`,
+/// - `children` maps parent id -> direct children ids in registration order,
+/// - `visit` / `visit_gen` are generation stamps that stop ancestor and
+///   descendant walks on shared prefixes and on cycles,
+/// - `id_lookups`, `walk_steps`, `entry_scans` are monotone work counters for
+///   the access-count tests (each adds one constant per step).
 pub struct Dispatcher {
   priv mut next_seq : Int32
   priv mut entries : Array[NodeEntry]
+  priv index : Map[Int32, Int32]
+  priv children : Map[Int32, Array[Int32]]
+  priv mut visit : Array[Int32]
+  priv mut visit_gen : Int32
   priv listeners : Map[Int32, Array[(RoutedEvent) -> Unit]]
   priv mut focus : Int32
   priv captures : Map[Int32, Int32]
+  priv mut id_lookups : Int64
+  priv mut walk_steps : Int64
+  priv mut entry_scans : Int64
 }
 
 ///|
 /// Create an empty dispatcher.
 pub fn Dispatcher::new() -> Dispatcher {
-  { next_seq: 0, entries: [], listeners: Map([]), focus: 0, captures: Map([]), }
+  {
+    next_seq: 0,
+    entries: [],
+    index: Map([]),
+    children: Map([]),
+    visit: [],
+    visit_gen: 0,
+    listeners: Map([]),
+    focus: 0,
+    captures: Map([]),
+    id_lookups: 0L,
+    walk_steps: 0L,
+    entry_scans: 0L,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -263,13 +293,111 @@ pub fn Dispatcher::new() -> Dispatcher {
 // ---------------------------------------------------------------------------
 
 ///|
+/// Position of `id` in `entries`, or `-1` when `id` is not registered.
+///
+/// Expected O(1) hash lookup. Every call is counted in `id_lookups`, which is
+/// what the access-count tests use to prove that no path rescans the table.
 fn Dispatcher::index_of(self : Dispatcher, id : Int32) -> Int32 {
-  for i = 0; i < self.entries.length(); i = i + 1 {
-    if self.entries[i].id == id {
-      return i
-    }
+  self.id_lookups = self.id_lookups + 1L
+  match self.index.get(id) {
+    Some(i) => i
+    None => -1
   }
-  -1
+}
+
+///|
+/// Next generation stamp for cycle-safe walks. Wrapping clears the stamp array;
+/// a dispatcher would need 2^31 walks to get there.
+fn Dispatcher::next_gen(self : Dispatcher) -> Int32 {
+  if self.visit_gen >= 2147483647 {
+    for i = 0; i < self.visit.length(); i = i + 1 {
+      self.visit[i] = 0
+    }
+    self.visit_gen = 1
+  } else {
+    self.visit_gen = self.visit_gen + 1
+  }
+  self.visit_gen
+}
+
+///|
+/// Append `id` to the children list of `parent`. Only used for a freshly
+/// registered node, which is the last entry, so registration order is kept.
+fn Dispatcher::child_append(
+  self : Dispatcher,
+  parent : Int32,
+  id : Int32,
+) -> Unit {
+  match self.children.get(parent) {
+    Some(list) => list.push(id)
+    None => self.children.set(parent, [id])
+  }
+}
+
+///|
+/// Insert `id` into the children list of `parent`, keeping the list sorted by
+/// registration position (`pos` is the entry index of `id`). O(siblings).
+fn Dispatcher::child_insert_ordered(
+  self : Dispatcher,
+  parent : Int32,
+  id : Int32,
+  pos : Int32,
+) -> Unit {
+  match self.children.get(parent) {
+    Some(list) => {
+      let mut k = list.length()
+      while k > 0 && self.index_of(list[k - 1]) > pos {
+        k = k - 1
+      }
+      list.insert(k, id)
+    }
+    None => self.children.set(parent, [id])
+  }
+}
+
+///|
+/// Drop `id` from the children list of `parent` and prune the list when it
+/// becomes empty. O(siblings).
+fn Dispatcher::child_remove(
+  self : Dispatcher,
+  parent : Int32,
+  id : Int32,
+) -> Unit {
+  match self.children.get(parent) {
+    Some(list) => {
+      let n = list.length()
+      let mut k = 0
+      while k < n && list[k] != id {
+        k = k + 1
+      }
+      if k < n {
+        ignore(list.remove(k))
+      }
+      if list.length() == 0 {
+        ignore(self.children.remove_and_get(parent))
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+/// Rebuild `index`, `children`, `visit` and `visit_gen` from `entries` in one
+/// O(V + E) pass. `entries` is already in registration order, so the rebuilt
+/// adjacency lists keep registration order without sorting.
+fn Dispatcher::rebuild_index(self : Dispatcher) -> Unit {
+  self.index.clear()
+  self.children.clear()
+  self.visit = []
+  self.visit_gen = 0
+  let n = self.entries.length()
+  for i = 0; i < n; i = i + 1 {
+    self.entry_scans = self.entry_scans + 1L
+    let e = self.entries[i]
+    self.index.set(e.id, i)
+    self.visit.push(0)
+    self.child_append(e.parent, e.id)
+  }
 }
 
 ///|
@@ -291,7 +419,11 @@ pub fn Dispatcher::add_node(
     return false
   }
   self.next_seq = self.next_seq + 1
+  let pos = self.entries.length()
   self.entries.push({ id, rect, parent, z, seq: self.next_seq, })
+  self.index.set(id, pos)
+  self.visit.push(0)
+  self.child_append(parent, id)
   true
 }
 
@@ -347,10 +479,14 @@ pub fn Dispatcher::children_of(
   parent : Int32,
 ) -> Array[Int32] {
   let out : Array[Int32] = []
-  for i = 0; i < self.entries.length(); i = i + 1 {
-    if self.entries[i].parent == parent {
-      out.push(self.entries[i].id)
+  match self.children.get(parent) {
+    Some(list) => {
+      self.entry_scans = self.entry_scans + list.length().to_int64()
+      for i = 0; i < list.length(); i = i + 1 {
+        out.push(list[i])
+      }
     }
+    None => ()
   }
   out
 }
@@ -384,7 +520,10 @@ pub fn Dispatcher::set_z(self : Dispatcher, id : Int32, z : Int32) -> Bool {
 ///|
 /// Re-parent a node. Rejects unknown nodes, negative parents, self parenting
 /// and any parent that would create a cycle (including parenting under one of
-/// the node's own descendants).
+/// the node's own descendants). The ancestor walk is O(h) and marks nodes with
+/// a generation stamp instead of allocating a set. The children lists of the
+/// old and new parent are updated in place, which costs O(siblings) because the
+/// lists are kept in registration order.
 pub fn Dispatcher::set_parent(
   self : Dispatcher,
   id : Int32,
@@ -395,20 +534,27 @@ pub fn Dispatcher::set_parent(
     return false
   }
   if parent != 0 {
-    let seen : Map[Int32, Bool] = Map([])
+    let gen = self.next_gen()
     let mut cur = parent
-    while cur != 0 && !seen.contains(cur) {
+    while cur != 0 {
+      let ci = self.index_of(cur)
+      if ci < 0 || self.visit[ci] == gen {
+        break
+      }
       if cur == id {
         return false
       }
-      seen.set(cur, true)
-      cur = match self.parent_of(cur) {
-        Some(p) => p
-        None => 0
-      }
+      self.visit[ci] = gen
+      self.walk_steps = self.walk_steps + 1L
+      cur = self.entries[ci].parent
     }
   }
-  self.entries[i] = { ..self.entries[i], parent, }
+  let old = self.entries[i].parent
+  if old != parent {
+    self.child_remove(old, id)
+    self.child_insert_ordered(parent, id, i)
+    self.entries[i] = { ..self.entries[i], parent, }
+  }
   true
 }
 
@@ -417,20 +563,25 @@ pub fn Dispatcher::set_parent(
 /// ..., root]`. Only registered nodes appear in the chain, so `0`, an
 /// unregistered id, an unregistered parent, or a cycle all end it (an unknown
 /// id therefore yields an empty chain).
+///
+/// One id lookup and one stamped step per node, so the cost is O(h) where `h`
+/// is the number of registered nodes in the chain.
 pub fn Dispatcher::path_to_root(self : Dispatcher, id : Int32) -> Array[Int32] {
   let out : Array[Int32] = []
   if id <= 0 {
     return out
   }
-  let seen : Map[Int32, Bool] = Map([])
+  let gen = self.next_gen()
   let mut cur = id
-  while cur > 0 && !seen.contains(cur) && self.has_node(cur) {
-    out.push(cur)
-    seen.set(cur, true)
-    cur = match self.parent_of(cur) {
-      Some(p) => p
-      None => 0
+  while cur > 0 {
+    let i = self.index_of(cur)
+    if i < 0 || self.visit[i] == gen {
+      break
     }
+    out.push(cur)
+    self.visit[i] = gen
+    self.walk_steps = self.walk_steps + 1L
+    cur = self.entries[i].parent
   }
   out
 }
@@ -462,6 +613,7 @@ pub fn Dispatcher::hit_test(self : Dispatcher, x : Double, y : Double) -> Int32 
   let mut best_z = 0
   let mut best_seq = 0
   for i = 0; i < self.entries.length(); i = i + 1 {
+    self.entry_scans = self.entry_scans + 1L
     let e = self.entries[i]
     if rect_hit(e.rect, x, y) {
       if !found || e.z > best_z || (e.z == best_z && e.seq > best_seq) {
@@ -530,6 +682,10 @@ pub fn Dispatcher::listener_count(self : Dispatcher, node : Int32) -> Int32 {
 /// captures. The dispatcher stays usable afterwards.
 pub fn Dispatcher::clear(self : Dispatcher) -> Unit {
   self.entries = []
+  self.index.clear()
+  self.children.clear()
+  self.visit = []
+  self.visit_gen = 0
   self.listeners.clear()
   self.captures.clear()
   self.focus = 0
@@ -835,30 +991,40 @@ pub fn Dispatcher::captured_node(
 // ---------------------------------------------------------------------------
 
 ///|
-/// Collect `node` and all registered descendants in registration order.
-fn Dispatcher::subtree(self : Dispatcher, node : Int32) -> Array[Int32] {
-  let out : Array[Int32] = []
-  for i = 0; i < self.entries.length(); i = i + 1 {
-    let id = self.entries[i].id
-    let mut cur = id
-    let seen : Map[Int32, Bool] = Map([])
-    let mut hit = false
-    while cur > 0 && !seen.contains(cur) {
-      if cur == node {
-        hit = true
-        break
+/// Collect `node` and every registered descendant into a set, using an explicit
+/// stack over the children adjacency table: no recursion and no per-node
+/// ancestor walk. Each node is stamped once, so a cycle created through
+/// `add_node` cannot loop the traversal. Cost O(V_sub + E_sub).
+fn Dispatcher::collect_subtree(
+  self : Dispatcher,
+  node : Int32,
+) -> Map[Int32, Bool] {
+  let doomed : Map[Int32, Bool] = Map([])
+  let stack : Array[Int32] = [node]
+  let gen = self.next_gen()
+  while stack.length() > 0 {
+    match stack.pop() {
+      Some(cur) => {
+        let i = self.index_of(cur)
+        if i >= 0 && self.visit[i] != gen {
+          self.visit[i] = gen
+          self.walk_steps = self.walk_steps + 1L
+          doomed.set(cur, true)
+          match self.children.get(cur) {
+            Some(kids) => {
+              self.entry_scans = self.entry_scans + kids.length().to_int64()
+              for k = 0; k < kids.length(); k = k + 1 {
+                stack.push(kids[k])
+              }
+            }
+            None => ()
+          }
+        }
       }
-      seen.set(cur, true)
-      cur = match self.parent_of(cur) {
-        Some(p) => p
-        None => 0
-      }
-    }
-    if hit {
-      out.push(id)
+      None => ()
     }
   }
-  out
+  doomed
 }
 
 ///|
@@ -868,6 +1034,14 @@ fn Dispatcher::subtree(self : Dispatcher, node : Int32) -> Array[Int32] {
 /// delivered to it while the tree is still intact, then focus is cleared.
 /// Pointer captures held on removed nodes are released. Listeners attached to
 /// removed nodes are dropped so their closures can be collected.
+///
+/// The subtree set is snapshotted before the `Blur` is dispatched, so a
+/// listener that mutates the tree during that delivery cannot change what the
+/// outer call removes. Afterwards the registration array is filtered once
+/// against that snapshot (doomed entries dropped, the rest keep their order)
+/// and the id index, children adjacency and stamps are rebuilt in one pass.
+/// Total cost O(V + E + listeners + captures); the traversal uses an explicit
+/// stack, so a chain of any length cannot overflow the call stack.
 pub fn Dispatcher::remove_node(
   self : Dispatcher,
   node : Int32,
@@ -879,13 +1053,9 @@ pub fn Dispatcher::remove_node(
   if node <= 0 || !self.has_node(node) {
     return { removed, blurred: 0, released_captures: released, deliveries, }
   }
-  let doomed = self.subtree(node)
-  let in_doomed : Map[Int32, Bool] = Map([])
-  for i = 0; i < doomed.length(); i = i + 1 {
-    in_doomed.set(doomed[i], true)
-  }
+  let doomed = self.collect_subtree(node)
   let mut blurred = 0
-  if self.focus != 0 && in_doomed.contains(self.focus) {
+  if self.focus != 0 && doomed.contains(self.focus) {
     blurred = self.focus
     self.focus = 0
     let blur_ev : @c.InputEvent = {
@@ -905,7 +1075,7 @@ pub fn Dispatcher::remove_node(
   // Release captures pointing into the removed subtree.
   let freed : Array[Int32] = []
   self.captures.each(fn(pointer_id, target) {
-    if in_doomed.contains(target) {
+    if doomed.contains(target) {
       freed.push(pointer_id)
     }
   })
@@ -913,20 +1083,21 @@ pub fn Dispatcher::remove_node(
     self.captures.remove(freed[i])
     released.push(freed[i])
   }
-  // Drop listeners, then the entries themselves.
+  // One stable pass over the registration array: doomed entries are dropped
+  // with one listener-table removal each, the rest keep their registration
+  // order; the side tables are rebuilt once at the end.
   let kept_entries : Array[NodeEntry] = []
   for i = 0; i < self.entries.length(); i = i + 1 {
+    self.entry_scans = self.entry_scans + 1L
     let e = self.entries[i]
-    if in_doomed.contains(e.id) {
+    if doomed.contains(e.id) {
       removed.push(e.id)
-      match self.listeners.remove_and_get(e.id) {
-        Some(_) => ()
-        None => ()
-      }
+      ignore(self.listeners.remove_and_get(e.id))
     } else {
       kept_entries.push(e)
     }
   }
   self.entries = kept_entries
+  self.rebuild_index()
   { removed, blurred, released_captures: released, deliveries, }
 }
