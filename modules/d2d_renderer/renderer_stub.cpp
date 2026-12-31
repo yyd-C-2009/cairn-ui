@@ -1110,6 +1110,20 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_draw_geometry(
   return 0;
 }
 
+// Vector primitives leave their object transform on the shared device context.
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_restore_frame(
+    uint64_t handle, double scale) {
+  RendererState *st = as_renderer(handle);
+  if (!st || !st->d2d_context) {
+    set_error(PHASE_INVALID_HANDLE, E_INVALIDARG);
+    return 1;
+  }
+  const float s = static_cast<float>(scale);
+  const D2D1_MATRIX_3X2_F frame = {s, 0, 0, s, 0, 0};
+  st->d2d_context->SetTransform(frame);
+  return 0;
+}
+
 extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_push_clip_rect(
     uint64_t handle, double left, double top, double right, double bottom,
     double frame_scale) {

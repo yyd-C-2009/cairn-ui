@@ -488,6 +488,8 @@ fn check_ffi_status(prefix : String, status : Int32) -> Result[Unit, String] {
 
 ///|
 fn paint_commands(
+  renderer : Renderer,
+  requests : Array[@vg.VectorDrawRequest],
   handle : UInt64,
   width_px : Int32,
   height_px : Int32,
@@ -495,7 +497,23 @@ fn paint_commands(
   images : Array[BoundImage],
 ) -> Result[Unit, String] {
   let state = DrawState::new(width_px, height_px, frame.scale)
-  for op in frame.commands.items {
+  let mut next = 0
+  for index, op in frame.commands.items {
+    while next < requests.length() && requests[next].before_op == Some(index) {
+      let req = requests[next]
+      next += 1
+      let clip = match req.clip_rect {
+        Some(b) => intersect_rect(state.clip, { x: b.x, y: b.y, w: b.w, h: b.h })
+        None => state.clip
+      }
+      if clip.w > 0.0 && clip.h > 0.0 {
+        let bounds = @vg.VectorBounds::from_rect(clip.x, clip.y, clip.w, clip.h)
+        match paint_vector_request(renderer, { ..req, clip_rect: Some(bounds) }, frame.scale) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
+      }
+    }
     match op {
       Fill(r, color) =>
         if r.w > 0.0 && r.h > 0.0 && state.clip.w > 0.0 && state.clip.h > 0.0 {
@@ -711,7 +729,7 @@ pub fn Renderer::render_frame(
     Err(e) => return Err(e)
     Ok(_) => ()
   }
-  match paint_commands(self.handle, self.width_px, self.height_px, frame, self.images) {
+  match paint_commands(self, [], self.handle, self.width_px, self.height_px, frame, self.images) {
     Err(e) => return Err(e)
     Ok(_) => ()
   }

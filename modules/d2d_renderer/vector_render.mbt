@@ -37,6 +37,9 @@ extern "C" fn cairn_d2d_renderer_draw_geometry(
 ) -> Int32 = "cairn_d2d_renderer_draw_geometry"
 
 ///|
+extern "C" fn cairn_d2d_renderer_restore_frame(handle : UInt64, scale : Double) -> Int32 = "cairn_d2d_renderer_restore_frame"
+
+///|
 extern "C" fn cairn_d2d_renderer_push_clip_rect(
   handle : UInt64,
   left : Double,
@@ -328,6 +331,8 @@ fn paint_vector_request(
       }
     None => ()
   }
+  let restored = cairn_d2d_renderer_restore_frame(handle, frame_scale)
+  if restored != 0 { return check_ffi_status("Renderer::restore_frame", restored) }
   match failure {
     Some(e) => Err(e)
     None => Ok(())
@@ -336,8 +341,7 @@ fn paint_vector_request(
 
 ///|
 /// Render a snapshot plus vector draw requests into the offscreen target. The
-/// frame DrawOps paint first; vector requests are clipped to their own bounds
-/// and painted after them, sharing the same Direct2D device context.
+/// requests follow display-list order. Unpositioned requests paint last.
 pub fn Renderer::render_frame_with_vectors(
   self : Renderer,
   frame : @c.FrameSnapshot,
@@ -357,7 +361,18 @@ pub fn Renderer::render_frame_with_vectors(
     Err(e) => return Err(e)
     Ok(_) => ()
   }
+  let mut last = 0
   for req in requests {
+    let position = match req.before_op {
+      None => frame.commands.items.length()
+      Some(i) => {
+        if i < last || i >= frame.commands.items.length() {
+          return Err("invalid vector insertion order")
+        }
+        i
+      }
+    }
+    last = position
     if !req.transform.is_finite() || req.transform.is_singular() {
       return Err("vector request transform must be finite and invertible")
     }
@@ -380,11 +395,12 @@ pub fn Renderer::render_frame_with_vectors(
     Err(e) => return Err(e)
     Ok(_) => ()
   }
-  match paint_commands(self.handle, self.width_px, self.height_px, frame, self.images) {
+  match paint_commands(self, requests, self.handle, self.width_px, self.height_px, frame, self.images) {
     Err(e) => return Err(e)
     Ok(_) => ()
   }
   for req in requests {
+    if req.before_op is Some(_) { continue }
     match paint_vector_request(self, req, frame.scale) {
       Err(e) => return Err(e)
       Ok(_) => ()

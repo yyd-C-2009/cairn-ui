@@ -82,6 +82,7 @@ pub(all) enum VectorDiagnosticSeverity {
 }
 
 pub(all) struct VectorDrawRequest {
+  before_op : Int32?
   scene : VectorFlatScene
   transform : VectorTransform
   clip_rect : VectorBounds?

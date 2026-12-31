@@ -524,6 +524,8 @@ fn vector_flatten_items(
 /// optional clip_rect is in destination coordinates (DIP) and clips the whole
 /// scene (used for component/block clipping).
 pub(all) struct VectorDrawRequest {
+  // Insert before this display-list command, or append after all commands.
+  before_op : Int?
   scene : VectorFlatScene
   transform : VectorTransform
   clip_rect : VectorBounds?
@@ -535,7 +537,7 @@ pub fn VectorDrawRequest::new(
   transform : VectorTransform,
   clip_rect : VectorBounds?,
 ) -> VectorDrawRequest {
-  { scene, transform, clip_rect }
+  { scene, transform, clip_rect, before_op: None }
 }
 
 ///|

@@ -689,6 +689,10 @@ fn AppRuntime::build_frame_snapshot(
     }
     i = i + 1
   }
+  // Paint document vectors inside the content clip, below all overlays.
+  for i in 0..<vectors.length() {
+    vectors[i] = { ..vectors[i], before_op: Some(ops.length()) }
+  }
   ops.push(@c.DrawOp::PopClip)
   if self.layout.sidebar_visible {
     let sb = self.layout.sidebar

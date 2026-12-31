@@ -201,3 +201,27 @@ test "direct2d vector rejects non-finite requests and invalid transforms" {
   renderer.close()
   cairn_d2d_fixture_free(fx)
 }
+
+///|
+test "translated chart keeps the status bar and modal in frame coordinates" {
+  let fx = fixture_with_bgra()
+  let renderer = unwrap_renderer(Renderer::new(cairn_d2d_fixture_device(fx), 200, 200))
+  let scene = @vg.VectorScene::new(@vg.VectorViewport::new(0.0, 0.0, 100.0, 100.0))
+  scene.add_shape(vg_rect_path(0.0, 0.0, 80.0, 80.0), @vg.VectorStyle::fill_only(@vg.ExplicitColor(0xFF00AA00U)), @vg.VectorTransform::identity())
+  let req = @vg.VectorDrawRequest::new(scene.flatten(@vg.VectorThemeColors::light()), @vg.VectorTransform::translate(10.0, 40.0), None)
+  let frame = f(1L, 2.0, [
+    PushClip(r(0.0, 0.0, 100.0, 90.0)), PopClip,
+    Fill(r(0.0, 90.0, 100.0, 10.0), 0xFF336699U),
+    Fill(r(20.0, 10.0, 60.0, 50.0), 0xFFCC8800U),
+  ])
+  match renderer.render_frame_with_vectors(frame, [{ ..req, before_op: Some(1) }]) {
+    Err(e) => fail(e)
+    Ok(_) => ()
+  }
+  assert_pixel(renderer, 100, 190, 0xFF336699U, 1)
+  assert_pixel(renderer, 100, 30, 0xFFCC8800U, 1)
+  assert_pixel(renderer, 100, 100, 0xFFCC8800U, 1)
+  assert_pixel(renderer, 100, 150, 0xFF00AA00U, 1)
+  renderer.close()
+  cairn_d2d_fixture_free(fx)
+}

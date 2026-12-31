@@ -164,13 +164,21 @@ fn AppRuntime::render_if_needed(
     Err(e) => return Err(e)
     Ok(_) => ()
   }
-  let t_layout1 = @tracing.qpc_now_us()
   if self.pending_focus_scroll != "" {
     let target = self.pending_focus_scroll
     self.pending_focus_scroll = ""
     self.ensure_block_visible(target)
+    // The jump invalidates the visible range computed before the focus change.
+    match self.view.sync() {
+      Err(e) => return Err("virtual list: " + e)
+      Ok(rep) => {
+        self.last_visible_first = rep.first
+        self.last_visible_last = rep.last_exclusive
+      }
+    }
     self.dirty = true
   }
+  let t_layout1 = @tracing.qpc_now_us()
   let layout_us = (t_layout1 - t_layout0).max(0L)
   let seq = self.last_frame_count + 1L
   let scale = self.host.scale()
@@ -241,6 +249,7 @@ pub fn AppRuntime::resize_for_test(
 ///|
 pub fn AppRuntime::focus_cell_for_test(self : AppRuntime, id : String) -> Unit {
   self.model.focus_cell(id)
+  self.pending_focus_scroll = id
   self.dirty = true
 }
 
@@ -364,6 +373,34 @@ pub fn AppRuntime::document_snapshot_json(self : AppRuntime) -> String {
   root["height"] = @json.Json::number(self.layout.height)
   root["toolbar_h"] = @json.Json::number(self.layout.toolbar_h)
   root["banner_h"] = @json.Json::number(self.layout.banner_h)
+  root["first_row"] = @json.Json::number(self.last_visible_first.to_double())
+  root["last_row"] = @json.Json::number(self.last_visible_last.to_double())
+  // Read the composed frame only for diagnostic dumps, never on the live path.
+  let scale = self.host.scale()
+  let measure = self.host.as_measure()
+  match self.build_frame_snapshot(self.last_frame_count + 1L, scale, measure, @tracing.qpc_now_us()) {
+    Ok((snapshot, vectors)) => {
+      match self.host.render_offscreen(snapshot, vectors, 0L) {
+        Ok(_) => {
+          let panel = r5_theme_colors(self.model.settings.dark).panel
+          let x = self.layout.width - 5.0
+          let y = self.layout.height - 5.0
+          match self.host.read_pixel_at_dip(x, y) {
+            Ok(pixel) => root["status_pixel_ok"] = @json.Json::boolean(pixel == panel)
+            Err(_) => ()
+          }
+          if self.model.help_open {
+            match self.host.read_pixel_at_dip(self.layout.width * 0.05, self.layout.height * 0.05 + 6.0) {
+              Ok(pixel) => root["help_pixel_ok"] = @json.Json::boolean(pixel == panel)
+              Err(_) => ()
+            }
+          }
+        }
+        Err(_) => ()
+      }
+    }
+    Err(_) => ()
+  }
   root["status_h"] = @json.Json::number(self.layout.status_h)
   root["content_y"] = @json.Json::number(self.layout.content_y)
   root["content_w"] = @json.Json::number(self.layout.content_w)
