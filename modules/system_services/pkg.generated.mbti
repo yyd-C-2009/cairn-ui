@@ -48,6 +48,58 @@ pub fn MockSystemProvider::set_save_fail(Self, String?) -> Unit
 pub fn MockSystemProvider::set_save_result(Self, FileDialogResult) -> Unit
 pub impl SystemProvider for MockSystemProvider
 
+pub struct NativeSystemProvider {
+  mut raw : UInt64
+}
+pub fn NativeSystemProvider::handle_drop(Self, UInt64) -> Result[DropEvent, String]
+pub fn NativeSystemProvider::is_released(Self) -> Bool
+pub fn NativeSystemProvider::new() -> Result[Self, String]
+pub fn NativeSystemProvider::release(Self) -> Unit
+pub fn NativeSystemProvider::set_owner_hwnd(Self, UInt64) -> Bool
+pub fn NativeSystemProvider::stats(Self) -> NativeSystemStats
+pub fn NativeSystemProvider::with_owner(UInt64) -> Result[Self, String]
+pub impl SystemProvider for NativeSystemProvider
+
+pub(all) struct NativeSystemStats {
+  clipboard_opens : Int64
+  clipboard_open_failures : Int64
+  clipboard_closes : Int64
+  clipboard_close_failures : Int64
+  clipboard_empties : Int64
+  clipboard_empty_failures : Int64
+  clipboard_sets : Int64
+  clipboard_set_failures : Int64
+  clipboard_set_transfers : Int64
+  clipboard_gets : Int64
+  clipboard_get_failures : Int64
+  global_allocs : Int64
+  global_alloc_failures : Int64
+  global_frees : Int64
+  global_transfers : Int64
+  global_owned_live : Int64
+  dialog_creates : Int64
+  dialog_create_failures : Int64
+  dialog_live : Int64
+  dialog_releases : Int64
+  dialog_configures : Int64
+  dialog_configure_failures : Int64
+  dialog_shows : Int64
+  dialog_cancels : Int64
+  dialog_errors : Int64
+  dialog_successes : Int64
+  dialog_paths : Int64
+  com_path_allocs : Int64
+  com_path_frees : Int64
+  shell_array_releases : Int64
+  shell_item_releases : Int64
+  drop_received : Int64
+  drop_query_calls : Int64
+  drop_finishes : Int64
+  drop_successes : Int64
+  drop_cancels : Int64
+  drop_errors : Int64
+}
+
 // Type aliases
 
 // Traits

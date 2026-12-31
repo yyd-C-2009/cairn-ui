@@ -34,7 +34,7 @@ pub(open) trait SystemProvider {
 /// empty entries. A payload starting with a single NUL marks a cancelled drop.
 pub fn parse_drop_payload(payload : String) -> DropEvent {
   if payload.length() == 0 {
-    return { paths: [], canceled: true }
+    return { paths: [], canceled: true, }
   }
   let paths : Array[String] = []
   let mut current = ""
@@ -51,7 +51,7 @@ pub fn parse_drop_payload(payload : String) -> DropEvent {
   if current.length() > 0 {
     paths.push(current)
   }
-  { paths, canceled: false }
+  { paths, canceled: false, }
 }
 
 ///|
@@ -72,9 +72,9 @@ pub fn MockSystemProvider::new() -> MockSystemProvider {
   {
     clip_text: "",
     clip_fail: false,
-    open_result: { paths: [], cancelled: true },
+    open_result: { paths: [], cancelled: true, },
     open_fail: None,
-    save_result: { paths: [], cancelled: true },
+    save_result: { paths: [], cancelled: true, },
     save_fail: None,
     open_handles: 0,
     clipboard_ops: 0,
@@ -83,32 +83,50 @@ pub fn MockSystemProvider::new() -> MockSystemProvider {
 }
 
 ///|
-pub fn MockSystemProvider::set_clipboard(self : MockSystemProvider, text : String) -> Unit {
+pub fn MockSystemProvider::set_clipboard(
+  self : MockSystemProvider,
+  text : String,
+) -> Unit {
   self.clip_text = text
 }
 
 ///|
-pub fn MockSystemProvider::set_clipboard_fail(self : MockSystemProvider, fail : Bool) -> Unit {
+pub fn MockSystemProvider::set_clipboard_fail(
+  self : MockSystemProvider,
+  fail : Bool,
+) -> Unit {
   self.clip_fail = fail
 }
 
 ///|
-pub fn MockSystemProvider::set_open_result(self : MockSystemProvider, result : FileDialogResult) -> Unit {
+pub fn MockSystemProvider::set_open_result(
+  self : MockSystemProvider,
+  result : FileDialogResult,
+) -> Unit {
   self.open_result = result
 }
 
 ///|
-pub fn MockSystemProvider::set_open_fail(self : MockSystemProvider, err : String?) -> Unit {
+pub fn MockSystemProvider::set_open_fail(
+  self : MockSystemProvider,
+  err : String?,
+) -> Unit {
   self.open_fail = err
 }
 
 ///|
-pub fn MockSystemProvider::set_save_result(self : MockSystemProvider, result : FileDialogResult) -> Unit {
+pub fn MockSystemProvider::set_save_result(
+  self : MockSystemProvider,
+  result : FileDialogResult,
+) -> Unit {
   self.save_result = result
 }
 
 ///|
-pub fn MockSystemProvider::set_save_fail(self : MockSystemProvider, err : String?) -> Unit {
+pub fn MockSystemProvider::set_save_fail(
+  self : MockSystemProvider,
+  err : String?,
+) -> Unit {
   self.save_fail = err
 }
 
@@ -163,11 +181,11 @@ pub impl SystemProvider for MockSystemProvider with fn open_files(self, req) {
     None => {
       self.open_handles = self.open_handles + 1
       if self.open_result.cancelled {
-        Ok({ paths: [], cancelled: true })
+        Ok({ paths: [], cancelled: true, })
       } else if req.multiple {
         Ok(self.open_result)
       } else if self.open_result.paths.length() > 1 {
-        Ok({ paths: [self.open_result.paths[0]], cancelled: false })
+        Ok({ paths: [self.open_result.paths[0]], cancelled: false, })
       } else {
         Ok(self.open_result)
       }
@@ -176,7 +194,10 @@ pub impl SystemProvider for MockSystemProvider with fn open_files(self, req) {
 }
 
 ///|
-pub impl SystemProvider for MockSystemProvider with fn save_file(self, _suggested) {
+pub impl SystemProvider for MockSystemProvider with fn save_file(
+  self,
+  _suggested,
+) {
   self.dialog_ops = self.dialog_ops + 1
   match self.save_fail {
     Some(e) => Err(e)

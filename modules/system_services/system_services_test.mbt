@@ -18,10 +18,7 @@ test "unicode clipboard roundtrip, empty and failure" {
     Err(_) => fail("empty clipboard set failed")
   }
   match p.clipboard_get() {
-    Ok(t) =>
-      if t != "" {
-        fail("empty clipboard did not clear")
-      }
+    Ok(t) => if t != "" { fail("empty clipboard did not clear") }
     Err(_) => fail("empty clipboard get failed")
   }
   // Failure propagates and does not mutate text.
@@ -33,10 +30,7 @@ test "unicode clipboard roundtrip, empty and failure" {
   }
   mock.set_clipboard_fail(false)
   match p.clipboard_get() {
-    Ok(t) =>
-      if t != "keep" {
-        fail("failed set mutated clipboard")
-      }
+    Ok(t) => if t != "keep" { fail("failed set mutated clipboard") }
     Err(_) => fail("clipboard get after failure failed")
   }
 }
@@ -64,16 +58,13 @@ test "file dialogs cancel, denial, long path, multiple and handle release" {
   // Denied/error surfaces and does not acquire handle.
   mock.set_open_fail(Some("access denied"))
   match p.open_files(req) {
-    Err(e) =>
-      if !e.contains("denied") {
-        fail("denial message lost")
-      }
+    Err(e) => if !e.contains("denied") { fail("denial message lost") }
     Ok(_) => fail("denied open succeeded")
   }
   // Long path + multiple files preserved.
   let long_path = "C:/very/" + "segment/".repeat(60) + "file.txt"
   mock.set_open_fail(None)
-  mock.set_open_result({ paths: [long_path, "C:/b.txt"], cancelled: false })
+  mock.set_open_result({ paths: [long_path, "C:/b.txt"], cancelled: false, })
   match p.open_files(req) {
     Ok(res) =>
       if res.cancelled || res.paths.length() != 2 || res.paths[0] != long_path {
@@ -82,7 +73,7 @@ test "file dialogs cancel, denial, long path, multiple and handle release" {
     Err(_) => fail("multi open failed")
   }
   // Single-select request returns at most one path.
-  let single_req : FileDialogRequest = { ..req, multiple: false }
+  let single_req : FileDialogRequest = { ..req, multiple: false, }
   match p.open_files(single_req) {
     Ok(res) =>
       if res.paths.length() != 1 {
@@ -91,20 +82,14 @@ test "file dialogs cancel, denial, long path, multiple and handle release" {
     Err(_) => fail("single open failed")
   }
   // Save cancel/error.
-  mock.set_save_result({ paths: [], cancelled: true })
+  mock.set_save_result({ paths: [], cancelled: true, })
   match p.save_file("out.txt") {
-    Ok(res) =>
-      if !res.cancelled {
-        fail("save cancel wrong")
-      }
+    Ok(res) => if !res.cancelled { fail("save cancel wrong") }
     Err(_) => fail("save cancel errored")
   }
   mock.set_save_fail(Some("disk full"))
   match p.save_file("out.txt") {
-    Err(e) =>
-      if !e.contains("disk") {
-        fail("save error lost")
-      }
+    Err(e) => if !e.contains("disk") { fail("save error lost") }
     Ok(_) => fail("save failure succeeded")
   }
   // Release returns and zeroes outstanding handles.
@@ -121,7 +106,9 @@ test "drag-drop payload parsing handles empty, multiple and cancellation" {
     fail("empty drop should be canceled")
   }
   let multi = parse_drop_payload("C:/a.txt\u{0000}C:/b c.txt\u{0000}")
-  if multi.canceled || multi.paths.length() != 2 || multi.paths[1] != "C:/b c.txt" {
+  if multi.canceled ||
+    multi.paths.length() != 2 ||
+    multi.paths[1] != "C:/b c.txt" {
     fail("multi path drop parse wrong")
   }
   let long = "C:/" + "x".repeat(1000) + ".txt"
