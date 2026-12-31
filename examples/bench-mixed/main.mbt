@@ -448,7 +448,8 @@ fn main {
   let input_candidate_ok = input_evidence &&
     input_p95.to_double() <= input_mult * refresh_period_us.to_double()
   let content_changed = sigs != 0L
-  let ok = frames_ok && presented_ok && content_changed && trace_valid
+  let ok = frames_ok && presented_ok && content_changed && trace_valid &&
+    gate_frame_ok && wall_gate_ok
   let n = records.length().to_double().max(1.0)
   // Emit raw per-frame JSONL between markers (script extracts it verbatim).
   println("BENCH_TRACE_JSONL_BEGIN")
@@ -459,7 +460,7 @@ fn main {
     "BENCH_RESULT {\"bench\":\"bench-mixed\",\"tag\":\"\{tag}\",\"seed\":\{seed},\"warmup_s\":\{warmup_s},\"sample_s\":\{sample_s},\"rows\":\{block_count},\"chart_points\":\{chart_points},\"adapter\":\"\{info.adapter.description}\",\"warp\":\{info.is_warp},\"screen_px\":[\{screen_w},\{screen_h}],\"window_px\":[\{rt.window_width_px()},\{rt.window_height_px()}],\"dpi\":\{screen_dpi},\"frames\":\{records.length()},\"elapsed_ms\":\{elapsed_ms},\"frame_budget_us\":\{budget_us},\"refresh_period_us\":\{refresh_period_us},\"cpu_work_p50_us\":\{cpu_p50},\"cpu_work_p95_us\":\{cpu_p95},\"cpu_work_p99_us\":\{cpu_p99},\"cpu_work_max_us\":\{cpu_max},\"cpu_over_budget\":\{over_cpu},\"cpu_over_budget_ratio\":\{(over_cpu.to_double() / n)},\"work_p50_us\":\{work_p50},\"work_p95_us\":\{work_p95},\"work_p99_us\":\{work_p99},\"work_max_us\":\{work_max},\"work_over_budget\":\{over_work},\"work_over_budget_ratio\":\{(over_work.to_double() / n)},\"wall_p50_us\":\{wall_p50},\"wall_p95_us\":\{wall_p95},\"wall_p99_us\":\{wall_p99},\"wall_max_us\":\{wall_max},\"wall_over_budget\":\{wall_over_budget},\"present_p95_us\":\{present_p95},\"gpu_ready_frames\":\{gpu_ready},\"display_evidence_available\":\{display_evidence},\"display_events\":\{display_times.length()},\"display_missing\":\{display_missing},\"refresh_clock_samples\":\{refresh_times.length()},\"refresh_interval_p95_us\":\{refresh_p95},\"display_interval_p50_us\":\{display_p50},\"display_interval_p95_us\":\{display_p95},\"missed_refresh\":\{missed},\"input_source_os\":\{input_os},\"input_source_injected\":\{input_injected},\"input_to_state_p95_us\":\{input_state_p95},\"input_to_snapshot_p95_us\":\{input_snapshot_p95},\"input_to_present_p95_us\":\{input_present_p95},\"input_to_display_available\":\{input_evidence},\"input_to_display_p50_us\":\{input_p50},\"input_to_display_p95_us\":\{input_p95},\"content_changed\":\{content_changed},\"presented_ok\":\{presented_ok},\"present_id_missing\":\{present_id_missing},\"trace_valid\":\{trace_valid},\"gate_frame_ok\":\{gate_frame_ok},\"wall_gate_ok\":\{wall_gate_ok},\"display_candidate_ok\":\{display_candidate_ok},\"input_candidate_ok\":\{input_candidate_ok},\"candidate_standards_approved\":\{candidate_approved},\"display_candidate_threshold_us\":\{(display_mult * refresh_period_us.to_double())},\"input_candidate_threshold_us\":\{(input_mult * refresh_period_us.to_double())},\"self_check_ok\":\{ok},\"ok\":\{ok}}",
   )
   rt.close()
-  if !ok || !gate_frame_ok {
+  if !ok {
     exit(1)
   }
 }
