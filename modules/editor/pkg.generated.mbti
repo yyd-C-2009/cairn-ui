@@ -31,6 +31,7 @@ pub fn Editor::new_with_layout(&@contracts.TextStore, &@contracts.Clipboard, &@c
 pub fn Editor::preedit(Self) -> String
 pub fn Editor::preedit_cursor(Self) -> Int32
 pub fn Editor::preedit_layout_metrics(Self) -> (Double, Double)
+pub fn Editor::replace_range_and_set_caret(Self, Int32, Int32, String) -> Result[Int32, String]
 pub fn Editor::scroll_offset(Self) -> Double
 pub fn Editor::selection(Self) -> @contracts.TextRange
 pub fn Editor::selection_rects_line(Self, Int32) -> Array[@contracts.Rect]

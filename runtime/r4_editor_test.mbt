@@ -500,3 +500,56 @@ test "r4 editor fixed-seed 1000 random text positioning roundtrip" {
     }
   }
 }
+///|
+test "r4 editor replace_range moves caret and undo restores" {
+  let engine = match @directwrite.TextEngine::new() {
+    Err(e) => fail("text engine create failed: " + e)
+    Ok(e) => e
+  }
+  let mock = @system_services.MockSystemProvider::new()
+  let clip = R4ClipboardAdapter::new(mock)
+  let clip_iface : &@c.Clipboard = clip
+  let session = match
+    R4EditorSession::new("abcdef", engine, clip_iface, 16.0, 120.0, 320.0, 96) {
+    Err(e) => fail("session create failed: " + e)
+    Ok(s) => s
+  }
+  defer session.dispose()
+  // Completion/help-style insertion at the caret updates Editor anchor/focus.
+  let caret = match session.replace_range(6, 6, "()") {
+    Ok(c) => c
+    Err(e) => fail("replace_range at end failed: " + e)
+  }
+  if caret != 8 || session.caret() != 8 {
+    fail("replace_range caret wrong: result=\{caret} editor=\{session.caret()}")
+  }
+  let sel = session.selection()
+  if sel.start_utf16 != 8 || sel.end_utf16 != 8 {
+    fail("replace_range left stale selection: \{sel.start_utf16}..\{sel.end_utf16}")
+  }
+  if session.text() != "abcdef()" {
+    fail("replace_range text wrong: '\{session.text()}'")
+  }
+  // Ctrl+Z restores text and clamps the caret to the restored document end.
+  ignore(session.key(90, true, false, 100L))
+  if session.text() != "abcdef" || session.caret() != 6 {
+    fail(
+      "undo after replace_range wrong: text='\{session.text()}' caret=\{session.caret()}",
+    )
+  }
+  // Mid-line replacement places the caret at the end of inserted text.
+  let mid_caret = match session.replace_range(2, 4, "XYZ") {
+    Ok(c) => c
+    Err(e) => fail("replace_range in middle failed: " + e)
+  }
+  if mid_caret != 5 || session.caret() != 5 {
+    fail("middle replace_range caret wrong: result=\{mid_caret} editor=\{session.caret()}")
+  }
+  if session.text() != "abXYZef" {
+    fail("middle replace_range text wrong: '\{session.text()}'")
+  }
+  ignore(session.key(90, true, false, 200L))
+  if session.text() != "abcdef" {
+    fail("undo after middle replace_range wrong: '\{session.text()}'")
+  }
+}

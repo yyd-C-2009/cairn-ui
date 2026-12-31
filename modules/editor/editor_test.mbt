@@ -26,6 +26,25 @@ fn ed_key(editor : Editor, code : Int32, mods : KeyMods) -> Unit raise {
 }
 
 ///|
+fn ed_text_input(editor : Editor, text : String) -> EditorOutcome raise {
+  let out = editor.handle_event(TextInput(text), 1L)
+  match out.error {
+    Some(e) => fail("editor text input failed: " + e)
+    None => out
+  }
+}
+
+///|
+fn ed_caret_offset(editor : Editor, offset : Int32) -> Unit raise {
+  ed_key(editor, 36, KeyMods::none())
+  let mut i = 0
+  while i < offset {
+    ed_key(editor, 39, KeyMods::none())
+    i = i + 1
+  }
+}
+
+///|
 test "mixed CJK emoji editing, grapheme boundaries and undo redo" {
   let (editor, store, _clip, _fm) = ed_editor("a😀中e\u{0301}")
   // Text UTF-16: a0, emoji 1-3, 中3, e4, acute5 => total 6.
@@ -628,5 +647,195 @@ test "hundred thousand line store: repeated clicks cache, no full text export" {
   }
   if cm.calls[0] != calls_after_first {
     fail("key/cursor operations remeasured cached line")
+  }
+}
+///|
+test "smart pairing auto-closes bracket, brace, paren and quote" {
+  let pairs = [("(", ")"), ("{", "}"), ("[", "]"), ("\"", "\"")]
+  for pair in pairs {
+    let (open_s, close_s) = pair
+    let (editor, _store, _clip, _fm) = ed_editor("")
+    let out = ed_text_input(editor, open_s)
+    if !out.changed {
+      fail("auto-close input not reported changed for " + open_s)
+    }
+    if editor.text() != open_s + close_s {
+      fail("auto-close text wrong for \{open_s}: '\{editor.text()}'")
+    }
+    if editor.caret() != 1 {
+      fail("auto-close caret not between pair for \{open_s}: \{editor.caret()}")
+    }
+  }
+}
+
+///|
+test "smart pairing reuses existing closer and nests when unmatched" {
+  let (editor, _store, _clip, _fm) = ed_editor(")")
+  ed_caret_offset(editor, 0)
+  ignore(ed_text_input(editor, "("))
+  if editor.text() != "()" || editor.caret() != 1 {
+    fail(
+      "existing closer not reused: text='\{editor.text()}' caret=\{editor.caret()}",
+    )
+  }
+  let (editor2, _store2, _clip2, _fm2) = ed_editor("()")
+  ed_caret_offset(editor2, 1)
+  ignore(ed_text_input(editor2, "("))
+  if editor2.text() != "(())" || editor2.caret() != 2 {
+    fail(
+      "nested opener wrong: text='\{editor2.text()}' caret=\{editor2.caret()}",
+    )
+  }
+  let (editor3, _store3, _clip3, _fm3) = ed_editor("}")
+  ignore(ed_text_input(editor3, "{"))
+  if editor3.text() != "{}" || editor3.caret() != 1 {
+    fail(
+      "brace closer not reused: text='\{editor3.text()}' caret=\{editor3.caret()}",
+    )
+  }
+  let (editor4, _store4, _clip4, _fm4) = ed_editor("]")
+  ignore(ed_text_input(editor4, "["))
+  if editor4.text() != "[]" || editor4.caret() != 1 {
+    fail(
+      "bracket closer not reused: text='\{editor4.text()}' caret=\{editor4.caret()}",
+    )
+  }
+}
+
+///|
+test "smart pairing closer type-over skips without store edit" {
+  let (editor, _store, _clip, _fm) = ed_editor("()")
+  ed_caret_offset(editor, 1)
+  let rev_before = editor.history_tokens()
+  let out = ed_text_input(editor, ")")
+  if !out.changed {
+    fail("closer skip not reported changed")
+  }
+  if editor.text() != "()" || editor.caret() != 2 {
+    fail(
+      "closer type-over wrong: text='\{editor.text()}' caret=\{editor.caret()}",
+    )
+  }
+  if editor.history_tokens() != rev_before {
+    fail("closer skip created a store edit/undo entry")
+  }
+  ignore(ed_text_input(editor, ")"))
+  if editor.text() != "())" || editor.caret() != 3 {
+    fail("closer beyond existing closer wrong: '\{editor.text()}'")
+  }
+  let quote = "\""
+  let (editor2, _store2, _clip2, _fm2) = ed_editor(quote)
+  ed_caret_offset(editor2, 1)
+  ignore(ed_text_input(editor2, ")"))
+  if editor2.text() != quote + ")" || editor2.caret() != 2 {
+    fail(
+      "closer inside string not inserted literally: '\{editor2.text()}'",
+    )
+  }
+}
+
+///|
+test "smart pairing backspace deletes empty pair in one undo step" {
+  let pairs = ["()", "{}", "[]", "\"\""]
+  for p in pairs {
+    let (editor, _store, _clip, _fm) = ed_editor(p)
+    ed_caret_offset(editor, 1)
+    ed_key(editor, 8, KeyMods::none())
+    if editor.text() != "" || editor.caret() != 0 {
+      fail(
+        "pair backspace did not delete both for '\{p}': '\{editor.text()}' caret=\{editor.caret()}",
+      )
+    }
+    ed_key(editor, 90, KeyMods::ctrl())
+    if editor.text() != p {
+      fail("single undo did not restore pair '\{p}': '\{editor.text()}'")
+    }
+  }
+}
+
+///|
+test "smart pairing quotes close inside string, skip ahead and respect escapes" {
+  let quote = "\""
+  let (editor, _store, _clip, _fm) = ed_editor(quote)
+  ed_caret_offset(editor, 1)
+  ignore(ed_text_input(editor, quote))
+  if editor.text() != quote + quote || editor.caret() != 2 {
+    fail(
+      "quote inside string did not insert single closer: '\{editor.text()}'",
+    )
+  }
+  let (editor2, _store2, _clip2, _fm2) = ed_editor(quote + quote)
+  let rev_before = editor2.history_tokens()
+  let out = ed_text_input(editor2, quote)
+  if !out.changed {
+    fail("quote skip not reported changed")
+  }
+  if editor2.text() != quote + quote || editor2.caret() != 1 {
+    fail(
+      "quote ahead was not skipped: '\{editor2.text()}' caret=\{editor2.caret()}",
+    )
+  }
+  if editor2.history_tokens() != rev_before {
+    fail("quote skip created a store edit/undo entry")
+  }
+  let (editor3, _store3, _clip3, _fm3) = ed_editor("\\")
+  ed_caret_offset(editor3, 1)
+  ignore(ed_text_input(editor3, quote))
+  if editor3.text() != "\\\"" || editor3.caret() != 2 {
+    fail("escaped quote insertion wrong: '\{editor3.text()}'")
+  }
+}
+
+///|
+test "smart pairing insertion is a single undo step" {
+  let (editor, _store, _clip, _fm) = ed_editor("x")
+  ed_caret_offset(editor, 1)
+  ignore(ed_text_input(editor, "("))
+  if editor.text() != "x()" || editor.caret() != 2 {
+    fail(
+      "pair insertion at end wrong: '\{editor.text()}' caret=\{editor.caret()}",
+    )
+  }
+  ed_key(editor, 90, KeyMods::ctrl())
+  if editor.text() != "x" || editor.caret() != 1 {
+    fail(
+      "single undo did not restore pair insert: '\{editor.text()}' caret=\{editor.caret()}",
+    )
+  }
+  ed_key(editor, 90, KeyMods::ctrl())
+  if editor.text() != "x" {
+    fail("second undo changed restored text: '\{editor.text()}'")
+  }
+}
+
+///|
+test "smart pairing ignores strings, selections and normal text" {
+  let quote = "\""
+  let (editor, _store, _clip, _fm) = ed_editor(quote)
+  ed_caret_offset(editor, 1)
+  ignore(ed_text_input(editor, "("))
+  if editor.text() != quote + "(" || editor.caret() != 2 {
+    fail("opener inside string was paired: '\{editor.text()}'")
+  }
+  let (editor2, _store2, _clip2, _fm2) = ed_editor("")
+  ignore(ed_text_input(editor2, "a"))
+  if editor2.text() != "a" || editor2.caret() != 1 {
+    fail("normal character input affected: '\{editor2.text()}'")
+  }
+  ignore(ed_text_input(editor2, "()"))
+  if editor2.text() != "a()" || editor2.caret() != 3 {
+    fail("multi-character input affected: '\{editor2.text()}'")
+  }
+  let (editor3, _store3, _clip3, _fm3) = ed_editor("abc")
+  ed_key(editor3, 65, KeyMods::ctrl())
+  ignore(ed_text_input(editor3, "("))
+  if editor3.text() != "(" || editor3.caret() != 1 {
+    fail("selection replacement was wrapped: '\{editor3.text()}'")
+  }
+  let (editor4, _store4, _clip4, _fm4) = ed_editor("ab")
+  ed_caret_offset(editor4, 1)
+  ed_key(editor4, 8, KeyMods::none())
+  if editor4.text() != "b" || editor4.caret() != 0 {
+    fail("normal backspace affected: '\{editor4.text()}'")
   }
 }

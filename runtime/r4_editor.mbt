@@ -717,10 +717,7 @@ pub fn R4EditorSession::replace_range(
   end : Int32,
   text : String,
 ) -> Result[Int32, String] {
-  match self.buffer.replace(start, end, text) {
-    Err(_) => Err("replace failed")
-    Ok(ch) => Ok(ch.new_caret())
-  }
+  self.editor.replace_range_and_set_caret(start, end, text)
 }
 
 ///|

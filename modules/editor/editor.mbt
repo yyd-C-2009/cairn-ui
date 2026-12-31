@@ -882,6 +882,47 @@ fn Editor::selection_replace(self : Editor, insert : String) -> Result[Unit, Str
 }
 
 ///|
+fn Editor::replace_range_at(
+  self : Editor,
+  start : Int32,
+  end : Int32,
+  insert : String,
+  caret_override : Int32?,
+) -> Result[Int32, String] {
+  let old_count = self.store.line_count()
+  let affected_start = self.store.line_of_offset(start.max(0))
+  let affected_end = self.store.line_of_offset(end.max(0))
+  match self.store.replace(start, end, insert) {
+    Err(e) => Err("editor replace failed: " + editor_text_error_name(e))
+    Ok(ch) => {
+      self.invalidate_after_change(old_count, affected_start, affected_end)
+      let default_caret = ch.new_caret()
+      let caret = match caret_override {
+        Some(c) => c.max(0).min(self.store.utf16_len())
+        None => default_caret
+      }
+      self.anchor = caret
+      self.focus = caret
+      self.ensure_cursor_visible()
+      Ok(caret)
+    }
+  }
+}
+
+///|
+/// Replaces the UTF-16 range `[start, end)` with `text` in a single store
+/// edit (one undo entry), moves anchor/focus to the resulting caret,
+/// invalidates affected line caches and keeps the cursor visible.
+pub fn Editor::replace_range_and_set_caret(
+  self : Editor,
+  start : Int32,
+  end : Int32,
+  text : String,
+) -> Result[Int32, String] {
+  self.replace_range_at(start, end, text, None)
+}
+
+///|
 fn Editor::delete_selection_or(self : Editor, insert : String) -> Result[Bool, String] {
   let range = self.selection()
   if !range.is_empty() {
@@ -1076,6 +1117,22 @@ fn Editor::handle_key(self : Editor, code : Int32, mods : KeyMods) -> Result[Boo
       if self.focus <= 0 {
         return Ok(false)
       }
+     let (line_text, rel) = self.caret_line_context()
+     let mut paired_delete = false
+     if rel > 0 && rel < @c.r3_utf16_len(line_text) {
+       let prev_cp = editor_cp_before_unit(line_text, rel)
+       let next_cp = editor_cp_at_unit(line_text, rel)
+       paired_delete = (prev_cp == 40 && next_cp == 41) ||
+         (prev_cp == 123 && next_cp == 125) ||
+         (prev_cp == 91 && next_cp == 93) ||
+         (prev_cp == 34 && next_cp == 34)
+     }
+     if paired_delete {
+       match self.replace_range_at(self.focus - 1, self.focus + 1, "", None) {
+         Err(e) => return Err(e)
+         Ok(_) => return Ok(true)
+       }
+     }
       let old_focus = self.focus
       let prev = self.prev_boundary(self.focus)
       self.anchor = prev
@@ -1129,6 +1186,159 @@ fn Editor::cancel_composition(self : Editor) -> Unit {
 }
 
 ///|
+fn editor_single_ascii_cp(input : String) -> Int {
+  let mut cp = -1
+  let mut count = 0
+  for c in input {
+    count = count + 1
+    if count == 1 {
+      cp = c.to_int()
+    }
+  }
+  if count == 1 && cp >= 0 && cp < 128 {
+    cp
+  } else {
+    -1
+  }
+}
+
+///|
+fn editor_cp_at_unit(text : String, rel : Int32) -> Int {
+  if rel < 0 {
+    return -1
+  }
+  let mut pos = 0
+  for c in text {
+    let cp = c.to_int()
+    let units = if cp > 0xFFFF {
+      2
+    } else {
+      1
+    }
+    if pos == rel {
+      return cp
+    }
+    if pos < rel && rel < pos + units {
+      return -1
+    }
+    pos = pos + units
+  }
+  -1
+}
+
+///|
+fn editor_cp_before_unit(text : String, rel : Int32) -> Int {
+  if rel <= 0 {
+    return -1
+  }
+  let mut pos = 0
+  for c in text {
+    let cp = c.to_int()
+    let units = if cp > 0xFFFF {
+      2
+    } else {
+      1
+    }
+    if pos >= rel {
+      return -1
+    }
+    if pos + units == rel {
+      return cp
+    }
+    if pos + units > rel {
+      return -1
+    }
+    pos = pos + units
+  }
+  -1
+}
+
+///|
+/// Scans `text` before UTF-16 offset `rel`: returns whether the caret is
+/// inside a double-quoted string literal and whether the prefix ends with an
+/// odd number of backslashes. Escaped quotes follow backslash parity.
+fn editor_scan_prefix_state(text : String, rel : Int32) -> (Bool, Bool) {
+  let mut in_string = false
+  let mut backslashes = 0
+  let mut pos = 0
+  for c in text {
+    if pos >= rel {
+      break
+    }
+    let cp = c.to_int()
+    if cp == 92 {
+      backslashes = backslashes + 1
+    } else {
+      if cp == 34 && backslashes % 2 == 0 {
+        in_string = !in_string
+      }
+      backslashes = 0
+    }
+    pos = pos + (if cp > 0xFFFF {
+      2
+    } else {
+      1
+    })
+  }
+  (in_string, backslashes % 2 == 1)
+}
+
+///|
+/// True when the prefix ends with an unmatched `opener_cp` outside string
+/// literals (escaped quotes ignored with backslash parity).
+fn editor_prefix_has_unmatched_opener(
+  text : String,
+  rel : Int32,
+  opener_cp : Int,
+  closer_cp : Int,
+) -> Bool {
+  let mut in_string = false
+  let mut backslashes = 0
+  let mut depth = 0
+  let mut pos = 0
+  for c in text {
+    if pos >= rel {
+      break
+    }
+    let cp = c.to_int()
+    if cp == 92 {
+      backslashes = backslashes + 1
+    } else {
+      if cp == 34 && backslashes % 2 == 0 {
+        in_string = !in_string
+      } else if !in_string && cp == opener_cp {
+        depth = depth + 1
+      } else if !in_string && cp == closer_cp {
+        if depth > 0 {
+          depth = depth - 1
+        }
+      }
+      backslashes = 0
+    }
+    pos = pos + (if cp > 0xFFFF {
+      2
+    } else {
+      1
+    })
+  }
+  depth > 0
+}
+
+///|
+/// Current line content and caret offset relative to the line's UTF-16
+/// start, without exporting the full document.
+fn Editor::caret_line_context(self : Editor) -> (String, Int32) {
+  let total = self.store.utf16_len()
+  let focus = self.focus.max(0).min(total)
+  let line = self.store.line_of_offset(focus)
+  let (start, _end) = self.line_bounds(line)
+  let text = self.read_line_string(line)
+  let line_len = @c.r3_utf16_len(text)
+  let rel = (focus - start).max(0).min(line_len)
+  (text, rel)
+}
+
+///|
 fn Editor::handle_text_input(self : Editor, input : String) -> Result[Bool, String] {
   if self.composing {
     return Ok(false)
@@ -1157,6 +1367,73 @@ fn Editor::handle_text_input(self : Editor, input : String) -> Result[Bool, Stri
   }
   if plain_control {
     return Ok(false)
+  }
+  let ascii = editor_single_ascii_cp(input)
+  let is_pair_char = ascii == 40 || ascii == 123 || ascii == 91 ||
+    ascii == 41 || ascii == 125 || ascii == 93 || ascii == 34
+  if is_pair_char && self.selection().is_empty() {
+    let (line_text, rel) = self.caret_line_context()
+    let (in_string, trailing_bs_odd) = editor_scan_prefix_state(line_text, rel)
+    let next_cp = editor_cp_at_unit(line_text, rel)
+    if ascii == 40 || ascii == 123 || ascii == 91 {
+      if !in_string {
+        let (closer_cp, opener_s, closer_s) = match ascii {
+          40 => (41, "(", ")")
+          123 => (125, "{", "}")
+          _ => (93, "[", "]")
+        }
+        let unmatched = editor_prefix_has_unmatched_opener(
+          line_text, rel, ascii, closer_cp,
+        )
+        if next_cp == closer_cp && !unmatched {
+          match self.replace_range_at(self.focus, self.focus, opener_s, None) {
+            Err(e) => return Err(e)
+            Ok(_) => return Ok(true)
+          }
+        } else {
+          let pair = opener_s + closer_s
+          match
+            self.replace_range_at(
+              self.focus, self.focus, pair, Some(self.focus + 1),
+            ) {
+            Err(e) => return Err(e)
+            Ok(_) => return Ok(true)
+          }
+        }
+      }
+    } else if ascii == 41 || ascii == 125 || ascii == 93 {
+      if !in_string && next_cp == ascii {
+        let target = self.focus + 1
+        self.anchor = target
+        self.focus = target
+        self.ensure_cursor_visible()
+        return Ok(true)
+      }
+    } else if ascii == 34 {
+      if !trailing_bs_odd {
+        if next_cp == 34 {
+          let target = self.focus + 1
+          self.anchor = target
+          self.focus = target
+          self.ensure_cursor_visible()
+          return Ok(true)
+        }
+        if in_string {
+          match self.replace_range_at(self.focus, self.focus, "\"", None) {
+            Err(e) => return Err(e)
+            Ok(_) => return Ok(true)
+          }
+        } else {
+          match
+            self.replace_range_at(
+              self.focus, self.focus, "\"\"", Some(self.focus + 1),
+            ) {
+            Err(e) => return Err(e)
+            Ok(_) => return Ok(true)
+          }
+        }
+      }
+    }
   }
   match self.delete_selection_or(input) {
     Err(e) => Err(e)
