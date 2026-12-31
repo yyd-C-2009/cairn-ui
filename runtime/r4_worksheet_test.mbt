@@ -22,7 +22,7 @@ fn r4_ws_px(rt : R4WorksheetRuntime, dip : Double) -> Int32 {
 ///|
 test "r4 worksheet production wiring routes real Win32 input and controls" {
   let rt = match
-    R4WorksheetRuntime::create(
+    R4WorksheetRuntime::create_isolated(
       false,
       "Cairn R4 wiring test",
       640.0,
@@ -35,6 +35,9 @@ test "r4 worksheet production wiring routes real Win32 input and controls" {
     Ok(r) => r
   }
   defer rt.close()
+  if rt.clipboard_is_native() {
+    fail("isolated runtime unexpectedly uses the native clipboard")
+  }
   rt.set_suppress_dialogs(true)
   let now0 = @tracing.qpc_now_us()
   // Click inside the editor block after revealing it: real WM_LBUTTONDOWN/UP.
@@ -253,6 +256,21 @@ test "r4 worksheet production wiring routes real Win32 input and controls" {
   // IME composition through the attached native host (window-subclass path).
   rt.focus_editor_block(8)
   ignore(rt.set_editor_text_block(8, ""))
+  let d_focus = rt.diagnostics_line()
+  if d_focus.contains("ime_tsf_tried=true") {
+    fail(
+      "attached IME host probed/activated TSF on the application UI thread: " +
+      d_focus,
+    )
+  }
+  if d_focus.contains("ime_error=present") {
+    fail("idle editor focus reported IME error without composition: " + d_focus)
+  }
+  if !d_focus.contains("ime_stage=") || !d_focus.contains("ime_setcontext=") ||
+    !d_focus.contains("ime_himc=") || !d_focus.contains("ime_cand_ok=") ||
+    !d_focus.contains("ime_fallback=true") {
+    fail("IME diagnostics fields missing: " + d_focus)
+  }
   let backend = rt.ime_backend_name()
   if backend == "none" {
     fail("attached IME host reported no backend: " + rt.ime_error())
@@ -273,6 +291,9 @@ test "r4 worksheet production wiring routes real Win32 input and controls" {
     let dline = rt.diagnostics_line()
     if !dline.contains("composing=true") || dline.contains("zhong") {
       fail("diagnostics composing/content leak wrong: " + dline)
+    }
+    if !dline.contains("ime_stage=") || !dline.contains("ime_comp_ok=") {
+      fail("composition diagnostics fields missing: " + dline)
     }
     if rt.last_candidate_dip() is None {
       fail("candidate missing during composition")
@@ -372,7 +393,9 @@ test "r4 worksheet mixed blocks build valid snapshots and change with input" {
   if !ws.is_dark() || sig2 == sig1 || snap2.commands.items.is_empty() {
     fail("theme switch did not change worksheet")
   }
-  // Chart zoom changes content and signature.
+  // Chart zoom changes content and signature (reveal the chart block first:
+  // content-derived text heights push it below the first screen).
+  ws.reveal_block(7)
   match ws.zoom_chart(1.5) {
     Ok(_) => ()
     Err(e) => fail("zoom failed: " + e)
@@ -383,10 +406,7 @@ test "r4 worksheet mixed blocks build valid snapshots and change with input" {
     fail("chart zoom did not change worksheet")
   }
   // Editor focus (Tab) and text input update the editor block content.
-  match ws.jump_to_offset(560.0) {
-    Ok(_) => ()
-    Err(e) => fail("jump to editor block failed: " + e)
-  }
+  ws.reveal_block(8)
   ws.key_event(9, false, false, 5_000L)
   ws.text_input("Q", 5_100L)
   let _snap4 = r4_ws_snapshot(ws, engine, 5L)
@@ -422,6 +442,9 @@ test "r4 worksheet runtime scrolls, presents and traces real frames" {
     Ok(r) => r
   }
   defer rt.close()
+  if !rt.clipboard_is_native() {
+    fail("production runtime is not wired to the native clipboard provider")
+  }
   let mut frame = 0
   let sigs : Array[Int64] = []
   for i in 0..<6 {
@@ -528,6 +551,15 @@ test "r4 gpu canvas upload draw and incremental composition run on shared render
     Ok(r) => r
   }
   defer rt.close()
+  if !rt.clipboard_is_native() {
+    fail("production GPU runtime is not wired to the native clipboard provider")
+  }
+  // Chart geometry is only emitted when its block is visible; reveal it so the
+  // GPU canvas path actually receives the chart command stream.
+  match rt.reveal_block(7) {
+    Ok(_) => ()
+    Err(e) => fail("reveal chart block failed: " + e)
+  }
   let now = @tracing.qpc_now_us()
   match rt.step(now, 0) {
     Err(e) => fail("initial step failed: " + e)
@@ -668,6 +700,12 @@ test "r4 gpu canvas upload draw and incremental composition run on shared render
     Err(e) => fail("gpu composition parity error after scroll: " + e)
   }
   // Zoom invalidates the GPU canvas upload key and the composition cache.
+  // The wheel steps above scrolled the chart off-screen; reveal it again so
+  // its command stream is rebuilt with the new transform.
+  match rt.reveal_block(7) {
+    Ok(_) => ()
+    Err(e) => fail("reveal chart before zoom failed: " + e)
+  }
   match rt.zoom_chart(1.25) {
     Err(e) => fail("zoom failed: " + e)
     Ok(_) => ()
@@ -693,6 +731,10 @@ test "r4 gpu canvas upload draw and incremental composition run on shared render
     )
   }
   // Theme change invalidates both GPU paths.
+  match rt.reveal_block(7) {
+    Ok(_) => ()
+    Err(e) => fail("reveal chart before theme failed: " + e)
+  }
   rt.toggle_theme()
   match rt.step(now + 70L, 0) {
     Err(e) => fail("theme step failed: " + e)

@@ -563,9 +563,11 @@ fn main {
       mode = 3
     } else if a == "--demo" {
       mode = 4
+    } else if a == "--interaction-test" {
+      mode = 5
     } else if a == "--help" || a == "-h" {
       println(
-        "Usage: desktop [--warp] [--diagnostics] [--worksheet-smoke | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --diagnostics: print focus/DPI/input/IME/candidate/wheel/frame/GPU display validity (no raw text)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
+        "Usage: desktop [--warp] [--diagnostics] [--worksheet-smoke | --interaction-test | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --diagnostics: print focus/DPI/input/IME/candidate/wheel/frame/GPU display validity (no raw text)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --interaction-test: R4.2 manual acceptance window with prefilled mixed editors/chart/paragraphs\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
       )
       exit(0)
     }
@@ -579,6 +581,8 @@ fn main {
     run_worksheet_smoke(force_warp)
   } else if mode == 4 {
     run_interactive(force_warp)
+  } else if mode == 5 {
+    run_worksheet_interaction_test(force_warp, diagnostics)
   } else {
     run_worksheet_interactive(force_warp, diagnostics)
   }
@@ -662,6 +666,82 @@ fn run_worksheet_interactive(force_warp : Bool, diagnostics : Bool) -> Unit {
 }
 
 ///|
+/// R4.2 manual interaction entry: same production runtime/rendering/input/IME/
+/// clipboard/file paths as the default worksheet, with mixed first-screen
+/// sample text in three editor blocks (Chinese/English, consecutive spaces,
+/// emoji, combining mark; two adjacent editors) plus the chart, formula and
+/// text blocks above/below. No separate demo implementation is used.
+fn run_worksheet_interaction_test(force_warp : Bool, diagnostics : Bool) -> Unit {
+  let rt = create_worksheet_runtime(
+    true,
+    "Cairn UI R4.2 Interaction Test",
+    760.0,
+    500.0,
+    force_warp,
+    20,
+    1200,
+  )
+  rt.set_diagnostics_enabled(diagnostics)
+  ignore(
+    rt.set_editor_text_block(
+      8,
+      "R4.2 交互验收 editor 8: mixed 中文 English    five spaces 😀 e\u{301}\nSecond line: 0123456789 abcdefghij\nThird line: caret/selection/IME/clipboard\nFourth line: Tab Enter Backspace Delete\nFifth line: keep this to test viewport scrolling",
+    ),
+  )
+  ignore(
+    rt.set_editor_text_block(
+      9,
+      "Adjacent editor 9: 中文第二编辑器 😀\nThis text must never draw outside this block.\nThird line of the adjacent editor.",
+    ),
+  )
+  ignore(
+    rt.set_editor_text_block(
+      18,
+      "Editor 18 below: scroll here for a distant editor block.\n远离首屏的编辑块用于滚动与打开文件测试。",
+    ),
+  )
+  ignore(rt.reveal_block(8))
+  rt.focus_editor_block(8)
+  println("R4_INTERACTION_TEST START " + describe_device(rt.device_info()))
+  println(
+    "R4.2 MANUAL CONTROLS: Theme(8,6) Grid(104,9) Zoom(230,6) Open(392,6) Save(464,6) | click scripted editors 8/9 (Tab moves focus) | scroll up for chart/formula/text blocks above, down for more text blocks | Ctrl+wheel over chart zooms, drag chart pans | Ctrl+O open, Ctrl+S save, Ctrl+T theme | close window to exit",
+  )
+  println(
+    "R4_INTERACTION_TEST NOTE: editor 8/9/18 are prefilled with unsaved sample text; Open on a dirty editor asks before discarding",
+  )
+  let mut last_diag_us = 0L
+  while !rt.should_close() {
+    let now = @task_queue.monotonic_time_us()
+    match rt.step(now, 1) {
+      Err(e) => {
+        println("Interaction runtime error: " + e)
+        rt.close()
+        exit(1)
+      }
+      Ok((events, rendered)) => {
+        if rt.should_close() {
+          break
+        }
+        if diagnostics && (events > 0L || now - last_diag_us >= 250_000L) {
+          println(rt.diagnostics_line())
+          last_diag_us = now
+        }
+        if !rendered && events == 0L {
+          rt.wait_for_message()
+        } else if rendered {
+          @task_queue.sleep_us(2_000L)
+        }
+      }
+    }
+  }
+  if diagnostics {
+    println(rt.diagnostics_line())
+  }
+  println(rt.worksheet_info_line())
+  rt.close()
+}
+
+///|
 fn run_worksheet_smoke(force_warp : Bool) -> Unit {
   let rt = create_worksheet_runtime(
     true,
@@ -712,7 +792,19 @@ fn run_worksheet_smoke(force_warp : Bool) -> Unit {
   let sig2 = rt.last_signature()
   sm_expect(rt.info().theme_dark, "worksheet theme did not switch to dark")
   sm_expect(sig2 != sig1, "worksheet theme did not change content")
-  // Chart zoom.
+  // Chart zoom: content-derived text heights push the chart block below the
+  // first screen, so reveal it before zooming.
+  match rt.reveal_block(7) {
+    Err(e) => sm_expect(false, "worksheet reveal chart failed: " + e)
+    Ok(_) => ()
+  }
+  now = @task_queue.monotonic_time_us()
+  match rt.render_frame(now, 1) {
+    Err(e) => sm_expect(false, "worksheet reveal render failed: " + e)
+    Ok(true) => ()
+    Ok(false) => sm_expect(false, "worksheet reveal frame skipped")
+  }
+  let sig_chart = rt.last_signature()
   match rt.zoom_chart(1.25) {
     Err(e) => sm_expect(false, "worksheet zoom failed: " + e)
     Ok(_) => ()
@@ -724,12 +816,13 @@ fn run_worksheet_smoke(force_warp : Bool) -> Unit {
     Ok(false) => sm_expect(false, "worksheet zoom frame skipped")
   }
   let sig3 = rt.last_signature()
-  sm_expect(sig3 != sig2, "worksheet zoom did not change content")
+  sm_expect(sig3 != sig_chart, "worksheet zoom did not change content")
   // Editor editing while scrolled (Tab focuses editor, text input edits).
-  match rt.jump_to_offset(560.0) {
-    Err(e) => sm_expect(false, "worksheet jump failed: " + e)
+  match rt.reveal_block(8) {
+    Err(e) => sm_expect(false, "worksheet reveal editor failed: " + e)
     Ok(_) => ()
   }
+  now = @task_queue.monotonic_time_us()
   rt.inject_key(9, now)
   rt.inject_text("Z", now)
   now = @task_queue.monotonic_time_us()
@@ -740,6 +833,10 @@ fn run_worksheet_smoke(force_warp : Bool) -> Unit {
   }
   let sig4 = rt.last_signature()
   sm_expect(sig4 != sig3, "worksheet editor edit did not change content")
+  sm_expect(
+    rt.editor_text_block(8).contains("Z"),
+    "worksheet editor text did not receive input",
+  )
   // Resize.
   let old_w = rt.window_width_px()
   match rt.resize_window(800.0, 600.0) {
