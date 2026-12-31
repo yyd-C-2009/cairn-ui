@@ -191,20 +191,32 @@ pub impl @c.TextLayoutEngine for R4DwriteLayoutEngine with fn layout_line_metric
     Err(e) => return Err(e)
     Ok(h) => h
   }
-  let ms = match self.engine.layout_line_metrics(h, 256) {
+  let total = match self.engine.layout_ext_metrics(h) {
     Err(e) => return Err(e)
-    Ok(v) => v
+    Ok(ext) => ext.line_count.max(1)
   }
   let out : Array[@c.TextLayoutMetric] = []
-  for m in ms {
-    out.push({
-      length_utf16: m.length,
-      trailing_whitespace_utf16: m.trailing_whitespace_length,
-      newline_utf16: m.newline_length,
-      height: m.height,
-      baseline: m.baseline,
-      is_trimmed: m.is_trimmed,
-    })
+  let mut first = 0
+  while first < total {
+    let page = match
+      self.engine.layout_line_metrics_range(h, first, 256) {
+      Err(e) => return Err(e)
+      Ok(v) => v
+    }
+    if page.length() == 0 {
+      break
+    }
+    for m in page {
+      out.push({
+        length_utf16: m.length,
+        trailing_whitespace_utf16: m.trailing_whitespace_length,
+        newline_utf16: m.newline_length,
+        height: m.height,
+        baseline: m.baseline,
+        is_trimmed: m.is_trimmed,
+      })
+    }
+    first = first + 256
   }
   Ok(out)
 }

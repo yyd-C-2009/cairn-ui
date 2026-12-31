@@ -26,6 +26,7 @@ import {
   "yyd-C-2009/cairn-ui/modules/tracing",
   "yyd-C-2009/cairn-ui/modules/vector_graphics",
   "yyd-C-2009/cairn-ui/modules/widget_tree",
+  "yyd-C-2009/cairn-ui/modules/win32_window",
 }
 
 // Values
@@ -68,6 +69,82 @@ pub fn validate_queue_final(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int
 // Errors
 
 // Types and methods
+pub struct AppHost {
+  // private fields
+}
+pub fn AppHost::add_uia_action(Self, String, @accessibility.AriaRole, @contracts.Rect, Array[String], Int32) -> Result[Int32, String]
+pub fn AppHost::as_measure(Self) -> &@contracts.Measure
+pub fn AppHost::clipboard_get(Self) -> Result[String, String]
+pub fn AppHost::clipboard_set(Self, String) -> Result[Unit, String]
+pub fn AppHost::close(Self) -> Unit
+pub fn AppHost::create(String, Double, Double, Bool) -> Result[Self, String]
+pub fn AppHost::create_hidden(String, Double, Double, Bool) -> Result[Self, String]
+pub fn AppHost::device_info(Self) -> @dxgi_device.DeviceInfo
+pub fn AppHost::dpi(Self) -> Int32
+pub fn AppHost::drop_error(Self) -> String
+pub fn AppHost::frame_change_flags(Self, Bool) -> (Bool, Bool, Bool)
+pub fn AppHost::frames_rendered(Self) -> Int64
+pub fn AppHost::has_ime(Self) -> Bool
+pub fn AppHost::height_dip(Self) -> Double
+pub fn AppHost::height_px(Self) -> Int32
+pub fn AppHost::hwnd(Self) -> UInt64
+pub fn AppHost::ime_error(Self) -> String
+pub fn AppHost::ime_external_char(Self, String) -> String
+pub fn AppHost::ime_is_composing(Self) -> Bool
+pub fn AppHost::ime_notify_focus(Self, Bool) -> Unit
+pub fn AppHost::ime_path(Self) -> String
+pub fn AppHost::ime_set_candidate(Self, @contracts.Rect) -> Result[Unit, String]
+pub fn AppHost::is_closed(Self) -> Bool
+pub fn AppHost::is_warp(Self) -> Bool
+pub fn AppHost::last_candidate(Self) -> @contracts.Rect?
+pub fn AppHost::last_frame_us(Self) -> Int64
+pub fn AppHost::last_input_us(Self) -> Int64
+pub fn AppHost::last_record(Self) -> R4FrameRecord?
+pub fn AppHost::last_render_stats(Self) -> @contracts.RenderStats?
+pub fn AppHost::minimize(Self) -> Result[Unit, String]
+pub fn AppHost::needs_redraw(Self, Bool) -> Bool
+pub fn AppHost::note_input_cost(Self, Int64) -> Unit
+pub fn AppHost::note_state_change(Self, Int64, Int64, String) -> Unit
+pub fn AppHost::open_files(Self, @system_services.FileDialogRequest) -> Result[@system_services.FileDialogResult, String]
+pub fn AppHost::poll_drops(Self) -> Array[String]
+pub fn AppHost::poll_ime_events(Self) -> Array[@ime.ImeWindowEvent]
+pub fn AppHost::poll_input_message(Self) -> @win32_window.Win32InputMessage?
+pub fn AppHost::poll_uia_actions(Self) -> Array[Int32]
+pub fn AppHost::publish_uia(Self) -> Result[Unit, String]
+pub fn AppHost::read_pixel_at_dip(Self, Double, Double) -> Result[UInt32, String]
+pub fn AppHost::render_and_present(Self, @contracts.FrameSnapshot, Array[@vector_graphics.VectorDrawRequest], Int64, Int64, Int32) -> Result[Bool, String]
+pub fn AppHost::render_offscreen(Self, @contracts.FrameSnapshot, Array[@vector_graphics.VectorDrawRequest], Int64) -> Result[@contracts.RenderStats, String]
+pub fn AppHost::request_close(Self) -> Unit
+pub fn AppHost::reset_trace_records(Self) -> Unit
+pub fn AppHost::resize_window(Self, Double, Double) -> Result[Unit, String]
+pub fn AppHost::restore(Self) -> Result[Unit, String]
+pub fn AppHost::save_file(Self, String) -> Result[@system_services.FileDialogResult, String]
+pub fn AppHost::scale(Self) -> Double
+pub fn AppHost::should_close(Self) -> Bool
+pub fn AppHost::sync_window(Self) -> Result[Bool, String]
+pub fn AppHost::system_provider(Self) -> &@system_services.SystemProvider
+pub fn AppHost::text_engine(Self) -> @directwrite.TextEngine
+pub fn AppHost::trace_etw_enabled(Self) -> Bool
+pub fn AppHost::trace_gpu_ring_available(Self) -> Bool
+pub fn AppHost::trace_jsonl(Self) -> String
+pub fn AppHost::trace_records(Self) -> Array[R4FrameRecord]
+pub fn AppHost::uia_invoke_by_name(Self, String) -> Result[Array[Int32], String]
+pub fn AppHost::wait_for_message(Self) -> Unit
+pub fn AppHost::width_dip(Self) -> Double
+pub fn AppHost::width_px(Self) -> Int32
+pub fn AppHost::window_info(Self) -> AppHostWindowInfo
+
+pub(all) struct AppHostWindowInfo {
+  width_px : Int32
+  height_px : Int32
+  width_dip : Double
+  height_dip : Double
+  dpi : Int32
+  scale : Double
+  minimized : Bool
+  closed : Bool
+}
+
 pub struct DesktopRuntime {
   // private fields
 }

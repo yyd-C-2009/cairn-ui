@@ -79,6 +79,7 @@ pub fn TextEngine::layout_hit_test_point(Self, LayoutHandle, Double, Double) -> 
 pub fn TextEngine::layout_hit_test_text_position(Self, LayoutHandle, Int32, Bool) -> Result[HitTestCaret, String]
 pub fn TextEngine::layout_hit_test_text_range(Self, LayoutHandle, Int32, Int32, Double, Double) -> Result[HitTestRangeResult, String]
 pub fn TextEngine::layout_line_metrics(Self, LayoutHandle, Int32) -> Result[Array[LayoutLineMetric], String]
+pub fn TextEngine::layout_line_metrics_range(Self, LayoutHandle, Int32, Int32) -> Result[Array[LayoutLineMetric], String]
 pub fn TextEngine::layout_metrics(Self, LayoutHandle) -> Result[@contracts.TextLayout, String]
 pub fn TextEngine::new() -> Result[Self, String]
 pub fn TextEngine::release_layout(Self, LayoutHandle) -> Result[Unit, String]

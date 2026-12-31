@@ -1482,3 +1482,103 @@ int32_t cairn_dwrite_layout_hit_test_text_range(
   return CAIRN_E_INVALIDARG;
 #endif
 }
+
+/* R5 paged line metrics: DirectWrite exposes all lines in one call, but the
+ * existing public binding caps each response at 256 lines. This range entry
+ * lets callers page through long wrapped paragraphs without losing lines
+ * after the 256th visual row. */
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_layout_line_metrics_range(
+    int64_t engine_handle,
+    int32_t slot,
+    int32_t generation,
+    int32_t first_line,
+    int32_t max_lines,
+    int32_t *out_ints,
+    double *out_doubles) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  cairn_layout_slot *entry;
+  uint32_t needed = 0;
+  uint32_t cap;
+  uint32_t actual = 0;
+  cairn_line_metrics *lines;
+  uint32_t i;
+  uint32_t first;
+  uint32_t available;
+  HRESULT hr;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_ints == NULL || out_doubles == NULL || max_lines <= 0 ||
+      max_lines > 256 || first_line < 0) {
+    return CAIRN_E_INVALIDARG;
+  }
+  if (!cairn_validate_handle(engine, slot, generation)) {
+    return CAIRN_E_HANDLE;
+  }
+  entry = &engine->slots[slot];
+  out_ints[0] = 0;
+  out_ints[1] = 0;
+  if (entry->is_empty) {
+    return CAIRN_S_OK;
+  }
+  {
+    void **vtbl = cairn_vtbl(entry->layout);
+    cairn_get_line_metrics_fn get_line_metrics =
+        (cairn_get_line_metrics_fn)vtbl[SLOT_LAYOUT_GET_LINE_METRICS];
+    hr = get_line_metrics(entry->layout, NULL, 0, &needed);
+    if (FAILED(hr) && !(hr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && needed > 0)) {
+      return hr;
+    }
+    out_ints[1] = needed > 0x7fffffffU ? 0x7fffffff : (int32_t)needed;
+    if (needed == 0) {
+      return CAIRN_S_OK;
+    }
+    if (needed > 1000000u) return CAIRN_E_OUTOFMEMORY;
+    cap = needed;
+    lines = (cairn_line_metrics *)calloc(cap, sizeof(cairn_line_metrics));
+    if (lines == NULL) {
+      return CAIRN_E_OUTOFMEMORY;
+    }
+    hr = get_line_metrics(entry->layout, lines, cap, &actual);
+    if (FAILED(hr)) {
+      free(lines);
+      return hr;
+    }
+    first = (uint32_t)first_line;
+    available = actual > first ? actual - first : 0;
+    if (available > (uint32_t)max_lines) {
+      available = (uint32_t)max_lines;
+    }
+    for (i = 0; i < available; ++i) {
+      uint32_t idx = first + i;
+      out_ints[2 + (int32_t)i * 4 + 0] =
+          lines[idx].length > 0x7fffffffU ? 0x7fffffff : (int32_t)lines[idx].length;
+      out_ints[2 + (int32_t)i * 4 + 1] =
+          lines[idx].trailing_whitespace_length > 0x7fffffffU
+              ? 0x7fffffff
+              : (int32_t)lines[idx].trailing_whitespace_length;
+      out_ints[2 + (int32_t)i * 4 + 2] =
+          lines[idx].newline_length > 0x7fffffffU
+              ? 0x7fffffff
+              : (int32_t)lines[idx].newline_length;
+      out_ints[2 + (int32_t)i * 4 + 3] = lines[idx].is_trimmed ? 1 : 0;
+      out_doubles[(int32_t)i * 2 + 0] = (double)lines[idx].height;
+      out_doubles[(int32_t)i * 2 + 1] = (double)lines[idx].baseline;
+    }
+    out_ints[0] = (int32_t)available;
+    free(lines);
+  }
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)slot;
+  (void)generation;
+  (void)first_line;
+  (void)max_lines;
+  (void)out_ints;
+  (void)out_doubles;
+  return CAIRN_E_INVALIDARG;
+#endif
+}

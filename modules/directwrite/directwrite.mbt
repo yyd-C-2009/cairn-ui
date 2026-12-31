@@ -718,3 +718,53 @@ pub fn TextEngine::layout_hit_test_text_range(
     needed_count: out_i[1],
   })
 }
+///|
+#borrow(out_i, out_d)
+extern "C" fn layout_line_metrics_range_ffi(
+  engine : Int64,
+  slot : Int32,
+  generation : Int32,
+  first_line : Int32,
+  max_lines : Int32,
+  out_i : FixedArray[Int32],
+  out_d : FixedArray[Double],
+) -> Int32 = "cairn_dwrite_layout_line_metrics_range"
+
+///|
+/// Paged visual line metrics (R5). Unlike `layout_line_metrics` (capped at
+/// 256 lines), callers can request any 256-line page via `first_line`.
+pub fn TextEngine::layout_line_metrics_range(
+  self : TextEngine,
+  handle : LayoutHandle,
+  first_line : Int32,
+  max_lines : Int32,
+) -> Result[Array[LayoutLineMetric], String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("layout_line_metrics_range failed: TextEngine is closed")
+  }
+  if first_line < 0 || max_lines <= 0 || max_lines > 256 {
+    return Err("layout_line_metrics_range: range out of bounds")
+  }
+  let out_i : FixedArray[Int32] = FixedArray::make(2 + max_lines * 4, 0)
+  let out_d : FixedArray[Double] = FixedArray::make(max_lines * 2, 0.0)
+  let hr = layout_line_metrics_range_ffi(
+    raw, handle.slot, handle.generation, first_line, max_lines, out_i, out_d,
+  )
+  if hr != 0 {
+    return Err(hresult_error("layout_line_metrics_range", hr))
+  }
+  let actual = out_i[0].max(0).min(max_lines)
+  let out : Array[LayoutLineMetric] = []
+  for i in 0..<actual {
+    out.push({
+      length: out_i[2 + i * 4 + 0],
+      trailing_whitespace_length: out_i[2 + i * 4 + 1],
+      newline_length: out_i[2 + i * 4 + 2],
+      height: out_d[i * 2 + 0],
+      baseline: out_d[i * 2 + 1],
+      is_trimmed: out_i[2 + i * 4 + 3] != 0,
+    })
+  }
+  Ok(out)
+}
