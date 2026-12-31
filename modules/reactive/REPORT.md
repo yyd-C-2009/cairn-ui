@@ -1,132 +1,97 @@
-# B01 响应式状态（Signal / Computed / Effect）报告
+# B01 响应式状态（Signal / Computed / Effect）R3.1.1 整改报告
 
-## 范围与文件
+## 范围、输入规模与约束
 
-只修改/新增 `modules/b01` 下文件，未修改 `contracts`、`mocks`、其他 `modules/`、根目录配置或 `AGENTS.md`：
+本次 R3.1.1 只修改 `modules/reactive/`：
 
-- 新增 `modules/b01/runtime.mbt`：节点图、版本/脏标记、批量调度、循环检测、释放、统计。
-- 新增 `modules/b01/signal.mbt`：`Signal[A]`。
-- 新增 `modules/b01/computed.mbt`：`Computed[A]`。
-- 新增 `modules/b01/effect.mbt`：`Effect`。
-- 新增 `modules/b01/reactive_test.mbt`：12 个可执行测试。
-- 新增 `modules/b01/REPORT.md`。
-- `modules/b01/pkg.generated.mbti` 由 `moon check/test` 自动更新（未手工修改）。
-- `modules/b01/moon.pkg` 未改，不需要额外导入；仅使用 MoonBit 标准库/prelude，不依赖 `contracts`、`mocks` 或未完成模块。
+- 修改 `modules/reactive/runtime.mbt`：邻接数组 + 反向位置索引、墓碑与批量压缩、版本戳读去重、显式栈通知与上游刷新、pending 墓碑化。
+- 修改 `modules/reactive/reactive_test.mbt`：原 12 条断言原样保留，追加 10 条黑盒测试（长链、通知顺序、星形、换边、墓碑保序、嵌套读去重、反馈环、dispose、批内移除队列）。
+- 新增 `modules/reactive/runtime_wbtest.mbt`：4 条白盒访问/比较计数规模测试。
+- 未修改 `modules/reactive/pkg.generated.mbti`（公共接口与布局无差异）、`moon.pkg` 或其他目录；未修改公共契约。
 
-## 公开接口
+规模与调用约定：
 
-完整接口以 `modules/b01/pkg.generated.mbti` 为准：
+- 输入规模：`V` 个节点（Signal / Computed / Effect），`E` 条有向依赖边（observer -> source）。节点 id 为稠密 `Int32`，边数组为 `Int32`；本模块不另设硬上限，受 `Int32` 下标和可用内存限制。UI scope 为单线程图。
+- 调用频率：`track_read` 在 computed/effect 求值期间每次读源调用；`notify_observers` 在有效 `Signal::set` 或 computed 版本变化时调用；批处理内 flush 推迟到最外层 batch 结束，最多 256 波（原语义保留）。`probe` 计数器仅供白盒规模测试，默认单线程维护，不改变公共行为。
+- 顺序与稳定性：源按首次读取顺序保存，观察者按订阅建立顺序保存；墓碑删除与批量压缩保持所有存活项的插入顺序；通知使用显式 DFS 栈精确复刻原递归先序；pending 效果数组按通知入队顺序执行，批内 dispose 以墓碑跳过而不打乱其余顺序。
+- 算法适用范围：本包是动态依赖图，适用“脏子图传播 + 邻接数组 + 反向位置索引 + 墓碑/批量压缩 + 版本戳去重”。不涉及字符串匹配、文本差分或流式算法（不适用 KMP/AC/后缀自动机）；不做每次全图拓扑排序，也不为单次边更新引入平衡树或哈希容器。
 
-```moonbit
-pub suberror ReactiveError {
-  Cycle(Int)
-  Disposed(Int)
-  EffectLoop(Int)
-}
+## 算法与数据结构
 
-pub(all) struct ReactiveStats {
-  nodes : Int
-  live_nodes : Int
-  subscriptions : Int
-  pending_effects : Int
-}
+1. **节点邻接数组 + 反向位置索引**
+   - 每个节点保存出边 `sources`（并行 `source_versions`）和入边 `observers`，两者都保留插入顺序。
+   - 每条边在两端的并行位置数组互相记录反向位置：`observer.source_observer_pos[i]` 是其在 `source.observers` 中的下标；`source.observer_source_pos[j]` 是其在 `observer.sources` 中的下标。
+   - 删除边时用反向位置直接定位并置墓碑，不再线性 `search/remove`；`detach_sources`、源节点 dispose、观察者 dispose 均为按度数线性、逐边 O(1)。
+2. **墓碑与批量压缩（保序）**
+   - 删除边将两端槽位置为 `TOMBSTONE = -1` 并递增 `source_dead` / `observer_dead`；不交换数组元素，因此存活边插入顺序不变。
+   - 仅当 `dead > live`（即 `2*dead > length`）时原地单遍压缩：保持存活项相对顺序，截断尾部，并同步修正对端反向位置。因此任意时刻槽位数不超过 `2*live`（空列表压缩为 0），每次删除摊销 O(1)，单次遍历仍 O(live)。
+   - `stats().subscriptions` 只统计存活 `sources` 项，不把墓碑算作订阅。
+3. **版本戳读去重**
+   - 每个节点有 `eval_serial`（每次开始求值递增），每个源节点有 `seen_by` / `seen_serial` / `seen_pos` 记录最近一次追踪它的求值帧及边下标。
+   - `track_read` 先比较 `(current, observer.eval_serial)` 与源的版本戳：命中且下标仍指向该边时 O(1) 更新 `source_versions[idx]`；否则追加边并保存源的旧版本戳。
+   - 每次求值结束/出错/自释放时通过 `source_prev_by/serial/pos` 恢复被嵌套求值覆盖的源版本戳，保证嵌套 computed 读取后外层重复读仍能 O(1) 去重，且不产生重复依赖边。
+4. **显式栈通知（精确原顺序）**
+   - `notify_observers` 用 `(node_id, next_observer_index)` 双栈模拟原递归：遇到未 stale 的 computed 观察者，先标记 stale，压入该节点并立即下降；返回后从父节点保存的下一位置继续。Effect 在扫描到它的位置按原序调用 `schedule_effect`。
+   - 不使用“先标记全部子节点再逆序压栈”的近似写法；后者会在多路径 DAG（如根同时观察 C1/C2 且 C1 观察 C2）改变 effect 入队顺序。
+5. **显式栈上游刷新**
+   - `ensure_computed` 保持惰性、版本比较、动态清理和错误/环检测语义；上游 computed 拉取改用 `EnsureFrame` 栈按源插入顺序深度优先处理，避免已初始化长链失效刷新时的递归爆栈。
+6. **批处理与 pending**
+   - 保持原 batch/flush 波次与 256 波 `EffectLoop` 语义；pending 条目记录节点 `pending_pos`，dispose 时置墓碑而非线性 `search/remove`，flush 取波时跳过墓碑并在每波结束清空，保持其余排队顺序。
 
-pub struct Runtime
-pub fn Runtime::new() -> Runtime
-pub fn Runtime::stats(Self) -> ReactiveStats
-pub fn Runtime::last_error(Self) -> ReactiveError?
-pub fn Runtime::take_error(Self) -> ReactiveError?
-pub fn Runtime::clear_error(Self) -> Unit
-pub fn Runtime::batch(Self, () -> Unit raise ReactiveError) -> Unit
-pub fn Runtime::flush(Self) -> Unit
-pub fn Runtime::dispose_all(Self) -> Unit
-pub fn Runtime::signal[A](Self, A) -> Signal[A]
-pub fn[A : Eq] Runtime::computed(Self, () -> A raise ReactiveError) -> Computed[A]
-pub fn Runtime::effect(Self, () -> Unit raise ReactiveError) -> Effect
+## 预期与最坏复杂度
 
-pub struct Signal[A]
-pub fn[A] Signal::get(Self[A]) -> A
-pub fn[A : Eq] Signal::set(Self[A], A) -> Unit
-pub fn[A] Signal::dispose(Self[A]) -> Unit
-pub fn[A] Signal::is_disposed(Self[A]) -> Bool
+| 操作 | 预期/摊销复杂度 | 最坏或说明 |
+|---|---|---|
+| 单次 `track_read`（新边） | 摊销 O(1)（数组追加 + 版本戳 O(1)） | 数组扩容单次 O(旧容量)，总 append 摊销 O(1)；重复读 O(1) |
+| 高扇入建边（E 条边） | 期望/摊销 O(E) | 无线性查重；空间 O(V+E) |
+| 单次失效传播 `notify_observers` | O(受影响 V + E_affected) | 每节点至多看一次观察者槽；墓碑受 `dead <= live` 约束，故仍 O(live)；显式栈 O(深度) 辅助内存 |
+| affected computed 刷新（不含用户回调） | O(受影响 V + E_affected) | 每个受影响 computed 拉取/比较一次源列表并重连边；用户回调成本另计 |
+| 动态换依赖（detach + 重读 D 个源） | O(旧度数 + 新度数) 摊销 | 逐边反向位置删除 O(1)，压缩摊销 O(1)；用户读取回调另计 |
+| dispose 单节点 | O(入度 + 出度) + O(1) pending 墓碑 | 反向位置删边；`dispose_all` 总共 O(V+E) 量级边清理 |
+| batch 内重复写/用户回调 | 不承诺线性 | 每次有效写仍立即做失效传播；用户回调次数、回调内写循环、effect 自写波次（至多 256 波）不在此线性界内 |
 
-pub struct Computed[A]
-pub fn[A] Computed::get(Self[A]) -> A raise ReactiveError
-pub fn[A] Computed::dispose(Self[A]) -> Unit
-pub fn[A] Computed::is_disposed(Self[A]) -> Bool
+旧实现反例：`track_read` 用 `find_index(observer.sources, source)` 线性查重，高扇入单 computed 读 N 个源为 O(N²)；`detach_sources`/`remove_source` 每边 `search/remove` O(度数)；`notify_observers` 递归且复制 observers，长链深度受限；pending dispose 线性查找。规模测试 `audit scale fan-in build and refresh stay linear`、`audit scale duplicate reads are constant time via version stamps`、`audit scale long chain invalidation is linear`、`audit scale dynamic edge churn has amortized compaction` 用访问/比较计数验证：建边 `reads == edge_adds == n`，刷新/换边 `reverse_removals == edge_removals`，长链 `ensure_frames == n` 且通知槽访问 O(n)，压缩总槽数受 `4*removed + 常数` 约束。
 
-pub struct Effect
-pub fn Effect::dispose(Self) -> Unit
-pub fn Effect::is_disposed(Self) -> Bool
-```
+## 内存
 
-类型内部字段不对外暴露（`pub struct`，无 `pub(all)` 数据字段；`pkg.generated.mbti` 中字段仅为编译器布局信息）。构造入口为 `Runtime::signal / computed / effect`，批量入口为 `Runtime::batch`，释放入口为各节点 `dispose` 与 `Runtime::dispose_all`。
+- 每个存活依赖边：观察者侧 `sources / source_versions / source_observer_pos / source_prev_by / source_prev_serial / source_prev_pos` 共 6×4 = 24 字节；源侧 `observers / observer_source_pos` 共 2×4 = 8 字节；合计约 32 字节/边（`Int32` 与 `Int64` 计数器单独存放于私有 `probe`）。
+- 墓碑上限 `dead <= live`，数组槽位容量上界约为 2×存活边（另加数组扩容余量）；空邻接数组压缩为空。
+- 每节点额外固定字段：`eval_serial`、`seen_by/seen_serial/seen_pos`、`pending_pos`、`source_dead/observer_dead` 等约 8 个 `Int32` 与 8 个邻接数组对象；无全局边表或哈希表。
+- 临时内存：通知显式栈最多 2×受影响的依赖深度 `Int32`；`ensure_computed` 的帧栈保存上游源快照，活跃路径上总量不超过相关源度数；`effect_should_run` 复制本节点存活源列表；压缩原地进行，不分配第二份整数组；pending 在 flush 波开始时清空，批内已 dispose 的墓碑在波结束时释放。
 
-### 语义约定
+## 边界、反例与错误语义
 
-- `Signal`：`get` 在 computed/effect 执行期间读取会被记录为依赖；`set` 通过 `Eq` 比较，值相等时不递增版本、不通知、不调度。`is_disposed` 后 `set` 忽略，`get` 返回最后值且不再建立订阅。
-- `Computed`：惰性求值（首次 `get` 前不调用计算闭包），缓存结果；上游 signal/computed 变化只做脏标记，真正 `get` 时先刷新上游 computed，再比较记录的源版本号；只有源版本实际变化才重算。重算结果与旧值 `Eq` 相等时不递增版本、不通知下游。支持动态依赖清理（重算前解除旧依赖）。
-- `Effect`：创建时立即执行一次并建立依赖；之后只在刷新时其当前依赖版本确有变化才重新执行；执行前解除旧依赖并重新追踪，支持分支切换清理。`Runtime::batch` 内多次写同一依赖只将 effect 排队一次；最外层 batch 退出统一 flush（显式 `Runtime::flush` 在 batch 内被推迟）。
-- 批量/波次：flush 按波次处理待执行 effect；批内由 effect 写入引起的新变化在后续波次收敛。同一 effect 在待执行队列中只出现一次（`queued` 去重）；在普通“批内多次写多个依赖”场景下只运行一次。若 effect 运行后其依赖又被本次批内后续写入改变，则会在下一波次再运行以收敛（这是支持批内级联收敛的必要行为）；flush 最多 256 波，超出记录 `ReactiveError::EffectLoop(node)` 并清空剩余队列，不会无限递归。
-- 循环检测（二选一中选择“明确错误”+“检测后不无限递归”）：
-  - computed 重入：节点 `evaluating` 标志检测到自身/互相依赖循环时，记录 `ReactiveError::Cycle(node)` 到 `Runtime::last_error` 并抛出 `ReactiveError::Cycle(node)`；清理本次尝试建立的半成品依赖并置为 stale，不会无限递归。`Computed::get` 因此声明 `raise ReactiveError`；调用方需传播或 `try/catch`。Effect/batch 内部已捕获并记录到 `take_error()/last_error()`。
-  - effect 自写循环：不当作立即错误，允许在波次内收敛；超过 256 波上限后记录 `EffectLoop(node)` 并停止，保证有限步结束。
-- 错误处理：`Effect` 回调抛 `ReactiveError` 时捕获并记录到 runtime，清理其依赖（不会崩溃）；`Runtime::batch` 回调抛 `ReactiveError` 时同样记录（仍执行 flush）。批内/effect 回调如需调用可能抛出其他错误（如测试断言）的函数，需要自行在回调内处理，因为回调签名声明的是 `raise ReactiveError`。
+- 哨兵：`TOMBSTONE = -1` 仅用于邻接/pending 槽位（合法 id >= 0）；`NO_PREV_STAMP = -2` 仅用于 `source_prev_by`（合法 `seen_by` 为 -1 或 >= 0）。
+- `eval_serial` 为 `Int32`，理论上单节点求值超过 2^31 次会回绕；实际 UI scope 不可达，报告为边界。节点 id 数量受 `Int32`/内存限制，未引入新的分配上限检查（沿用原运行时约束）。
+- 惰性：未 `get` 的 computed 不求值；刷新只在 stale 且源版本变化时重算；动态依赖切换重算前 detach，旧依赖不泄漏、不触发。
+- 错误语义保持：computed 重入记录并抛出 `Cycle(node)`、清理半成品依赖；`Effect` 回调抛 `ReactiveError` 记录并清理依赖；`EffectLoop` 仍按 256 波上限记录并清空剩余队列；`Disposed` 读取语义不变。
+- 反例覆盖：
+  - **通知顺序**：`audit notification DFS order matches recursive semantics` 构造 S->C1、S->C2、C1->C2，以及 E1(C1)、E2(C2)、E3(S)，原递归先序入队为 `[E2, E1, E3]`；朴素“全部预标记 + 逆序压栈”会得到 `[E1, E2, E3]`，当前断言为 `["E2","E1","E3"]`。
+  - **墓碑保序**：`audit observer order survives tombstones and compaction` 删除中间 E2 后追加 E4，期望执行 `["E1","E3","E4"]`。
+  - **嵌套版本戳恢复**：`audit nested reads restore version-stamp dedup` 外层 effect 读 s -> 内层 computed 读 s -> 外层再读 s，订阅边仍为 3 而非 4。
+  - **反馈环**：原自写 effect 测试继续验证有限波次并报 `EffectLoop`；新增 `audit computed effect feedback loop converges without error` 验证 computed/effect 反馈在 4 次执行后收敛到 raw=7、doubled=14，无错误且 pending=0；原 computed 自引用/互引用 `Cycle` 测试保留通过。
+  - **长链**：8000 节点链及 1200 节点 `dispose_all` 测试通过，验证通知/刷新迭代栈与释放。
+  - **未测/边界**：首次从未初始化的长链叶子直接 `get` 时，求值仍沿用户回调（`prev.get()`）递归，调用栈深度由用户闭包调用决定；本次显式栈解决的是初始化后失效通知与上游刷新，以及长链传播不因内部递归爆栈。用户回调内部任意耗时/递归、反复写入次数不承诺线性。多线程/并发访问不在本模块范围（UI 单线程图，无锁）。
 
-## 资源释放与生命周期
+## 命令与实测结果
 
-- `Effect::dispose`：幂等。从所有当前依赖的 `observers` 中移除自己、清空 `sources/source_versions`、清空回调引用、从待执行队列移除并标记 disposed。之后：源更新不再调度；已排队但未运行的 effect 被取消；`is_disposed() == true`；`stats().subscriptions` 减少对应边。
-- `Computed::dispose`：幂等。解除与所有源的订阅（从源 `observers` 移除）、清空源与缓存计算闭包，并从自身 observers 的 `sources` 中移除自己。之后：不再随源更新重算；`get` 返回最后缓存值且不再建立订阅；若从未计算过则抛出 `ReactiveError::Disposed(node)`。
-- `Signal::dispose`：幂等。清空 observers 并把自身从各 observer 的 sources 中移除；之后 `set` 为 no-op，`get` 返回最后值且不被追踪。
-- `Runtime::dispose_all`：对所有节点执行释放、清空待执行队列并重置当前追踪状态。节点槽位保留在 `Runtime.nodes` 数组中（id 稳定，避免悬空下标），但订阅边、观察者、回调闭包均已清空；整个 UI scope 结束时丢弃 `Runtime` 即可回收槽位与值。释放后 `stats().live_nodes` 只统计未 disposed 节点、`subscriptions` 为 0（对应测试断言）。
-- 无泄漏订阅：dispose 时双向移除 source↔observer 边；测试通过 `stats().subscriptions`、分支切换后旧依赖写入不触发、以及 dispose 后写入不触发验证。
+在 worktree `C:\workspace\Projects\cairnui\.r311-workers\reactive` 实际执行：
 
-## 命令与真实结果
+- `moon test --target native modules/reactive`：exit 0，`Total tests: 26, passed: 26, failed: 0.`
+- `moon test --target native --release modules/reactive`：exit 0，`Total tests: 26, passed: 26, failed: 0.`
+- `moon check --target native modules/reactive`：exit 0，无本包 error/warning（输出 `Finished. moon: no work to do` 或 clean）。
+- 旧 12 条测试的名称与断言未删除、未弱化；新增 10 条黑盒测试 + 4 条白盒规模测试，共 26 条。
 
-在 `C:\workspace\Projects\cairnui\cairn-ui-tasks\B01`（分支 `task/b01`，基线 `27fb2de956103fc324a2572f29ad4dbb710750cd`）实际执行：
+白盒计数规模测试（`runtime_wbtest.mbt`）使用私有 `probe` 计数：
 
-- `moon fmt`：exit 0，输出 `Finished. moon: ran 5 tasks, now up to date`。
-- `moon check --target native`：exit 0，输出 `Finished. moon: ran 1 task, now up to date`（0 errors，0 warnings）。
-- `moon test --target native modules/b01`：exit 0，真实结果：
-  `Total tests: 12, passed: 12, failed: 0.`
+- fan-in 建边/刷新：n=256/512/1024；首次读 `reads == edge_adds == n` 且 `duplicate_reads == 0`，刷新 `edge_removals == reverse_removals == n`，压缩槽数 ≤ `4n+8`。
+- 重复读：n=512/1024/2048，重复读 `reads=n`、`duplicate_reads=n-1`、`edge_adds=1`。
+- 长链失效：n=256/512/1024，`ensure_frames=n`，通知节点/槽位、上游槽与版本比较均 ≤ 常数×n，压缩槽 ≤ `4n+16`。
+- 换边 churn：n=64/128/256，32 次切换；`edge_adds == edge_removals == reverse_removals == 32*(n+1)`，压缩调用/槽位均摊销线性。
 
-（`moon check --target native modules/b01` 亦通过，0 errors 0 warnings；完整项目检查同样通过。）
+## R4 接入点
 
-## 已验证行为与测试覆盖（12 个测试全部通过）
-
-`modules/b01/reactive_test.mbt`：
-
-1. `signal read write and equal no-op`：基础读写、effect 初始执行、写入触发、相同值写入不触发。
-2. `computed lazy cache and unchanged suppression`：Computed 首次 get 前不计算（惰性）、第二次 get 命中缓存、源相同值写入不重算、源变化但 computed 结果相同不触发下游 effect（计数断言）、结果变化后下游执行一次。
-3. `effect dynamic dependency cleanup on branch switch`：effect 条件分支读取 a/b；切换后旧依赖 a 更新不再触发，新依赖 b 更新触发；依赖边数量与 dispose 后清零。
-4. `batch dedup nested and convergence`：批内对多信号多次写只运行一次 effect、一次 computed 重算；无变化 batch 不运行；嵌套 batch 扁平化；batch 内显式 `flush` 被推迟；自写 effect 在批内收敛到稳定值且有限次结束。
-5. `diamond dependency is glitch free`：A→B,C→D→effect 菱形，更新后 B/C/D/effect 各只计算/执行一次，下游只观察一致值（13→16→19），无 glitch；diamond 订阅边计数正确，释放后清零。
-6. `computed dynamic dependency cleanup on branch switch`：computed 分支切换后旧 signal 更新不再重算，新依赖更新重算并触发下游；释放后计数清零。
-7. `computed cycle detection reports error without recursion`：自引用 computed 与互引用 computed 均抛出 `Cycle`、记录 `last_error`、清理依赖（subscriptions 0），可重复检测不无限递归；`take_error` 清空。
-8. `effect loop is bounded and reported`：自增写自身依赖的 effect 运行有限次后停止，记录 `EffectLoop`，待执行队列清空，不无限递归。
-9. `dispose effect cancels subscriptions and pending runs`：effect dispose 幂等、退订、后续更新不触发；batch 内 set 后 dispose 取消已排队运行，pending 0。
-10. `dispose computed releases subscriptions and stays cached`：computed dispose 后源更新不重算、`get` 返回缓存值、订阅清零；依赖该 computed 的 effect 失去源不再触发；未初始化即 dispose 的 computed `get` 抛 `Disposed`。
-11. `dispose signal and runtime dispose all`：signal dispose 后 set 忽略、返回最后值、不再触发 effect；`Runtime::dispose_all` 后 live_nodes/subscriptions/pending 均为 0 且节点标记 disposed。
-12. `effect records cycle error from computed`：effect 读取循环 computed 时错误被捕获记录为 `Cycle`，effect 不崩溃且不留下订阅。
-
-## 未测项
-
-- 多线程/并发访问：按 `CONTRACTS.md` UI 树只在主线程修改，本模块为单线程图，不含锁；未做跨线程测试。
-- 大规模图性能/复杂度：依赖与观察者列表使用线性扫描数组（适合单 scope 小图）；未做十万级节点压力与性能基准。
-- 在 computed 求值过程中写 signal、在 effect 回调中 dispose 自身或其它节点等重入析构边界未单独测试（代码有 disposed/running 保护，但未作为验收项）。
-- 非 `Eq` 值类型的 Signal/Computed：接口要求 `A : Eq` 以实现“无变化不重算”；未提供自定义比较器入口。
-- 细粒度“批内 effect 严格最多一次”与“任意级联依赖顺序都一次收敛”不可同时无条件保证：当前策略是普通批量写去重为一次，批内级联在后续波次收敛（见上文批量/波次说明）。若后续需要严格的每批至多一次，需要在集成层按拓扑顺序调度或拆分批量事务，属于待接线决策。
-- 真实 UI 集成后的重绘/布局触发效果未测试（本模块不接线）。
-
-## 接线要求 / 待接线接口
-
-- 本模块不依赖 `contracts`，无需在 `moon.pkg` 增加导入；后续集成模块（B02+）可按 `yyd-C-2009/cairn-ui/modules/b01` 引入，使用 `@b01.Runtime` 等公开接口。
-- 建议每个 UI scope/组件树持有一个 `Runtime`（隔离图与批量调度）；所有 Signal/Computed/Effect 必须来自同一 `Runtime` 才会互相追踪。
-- 状态变更入口：`rt.batch(() => { ... })` 包住同一事件的多次写入；非 batch 的 `Signal::set` 会在当前调用栈自动同步 flush effect（`Runtime::flush` 可在 batch 外手动触发）。
-- 读取 computed 的代码需处理 `raise ReactiveError`（`Cycle`/`Disposed`），或在 effect/batch 回调内由 runtime 捕获并可通过 `take_error()/last_error()` 查询。接线层可据此记录诊断或重建失效组件。
-- 生命周期：组件卸载时 dispose 自己创建的 Effect/Computed/Signal；整个 scope 结束时 `rt.dispose_all()` 并丢弃 `Runtime`。不要跨 `Runtime` 混用节点。
-- 单线程使用：请在 UI 主线程创建/读取/修改/释放节点；不要把 MoonBit GC 指针跨线程传递（与 `CONTRACTS.md` 一致）。
-
-## 契约阻塞
-
-无。B01 未使用 `contracts/types.mbt` 中的类型或 trait，未修改公共契约；不存在契约阻塞项。
+- 公共接口与 `pkg.generated.mbti` 未变：`Runtime`、`Signal[A]`、`Computed[A]`、`Effect`、`ReactiveStats`、`ReactiveError` 及所有公开方法签名保持原样，R4 场景层可按既有方式接入。
+- 建议每个 UI scope/组件树持有一个 `Runtime`；同一事件内多次写入用 `Runtime::batch`，退出时统一 flush；节点释放用 `Effect/Computed/Signal::dispose` 或 `Runtime::dispose_all`。
+- 错误诊断继续通过 `last_error()/take_error()` 读取 `Cycle / Disposed / EffectLoop`；私有 `probe` 不对外暴露，可在后续性能脚本中继续作为计数器基础。
+- 若 R4 引入跨模块响应式适配，只需依赖现有 `Runtime::signal/computed/effect/batch/flush`；本模块不依赖 `contracts`、`mocks` 或其他模块，也不改变图形/字符串/流算法的适用边界。

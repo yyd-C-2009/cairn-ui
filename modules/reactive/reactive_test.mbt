@@ -465,3 +465,369 @@ test "effect records cycle error from computed" {
   assert_eq(rt.stats().subscriptions, 0)
   e.dispose()
 }
+
+///|
+fn r3_chain_next(
+  rt : @reactive.Runtime,
+  prev : @reactive.Computed[Int32],
+  counter : Array[Int32],
+) -> @reactive.Computed[Int32] {
+  rt.computed(() => {
+    counter[0] += 1
+    prev.get() + 1
+  })
+}
+
+///|
+fn r3_sum_signals(
+  signals : Array[@reactive.Signal[Int32]],
+  reads : Array[Int32],
+) -> Int32 {
+  let mut sum = 0
+  let mut i = 0
+  while i < signals.length() {
+    reads[0] += 1
+    sum += signals[i].get()
+    i += 1
+  }
+  sum
+}
+
+///|
+test "audit long chain invalidation is stack safe and linear" {
+  let n = 8000
+  let rt = @reactive.Runtime::new()
+  let s = rt.signal(0)
+  let computes = [0]
+  let c0 = rt.computed(() => {
+    computes[0] += 1
+    s.get()
+  })
+  ignore(c0.get())
+  let mut prev = c0
+  let mut i = 1
+  while i < n {
+    let next = r3_chain_next(rt, prev, computes)
+    ignore(next.get())
+    prev = next
+    i += 1
+  }
+  assert_eq(computes[0], n)
+  let mut effect_runs = 0
+  let observed = [0]
+  let e = rt.effect(() => {
+    effect_runs += 1
+    observed[0] = prev.get()
+  })
+  assert_eq(effect_runs, 1)
+  assert_eq(observed[0], n - 1)
+  computes[0] = 0
+  s.set(1)
+  assert_eq(effect_runs, 2)
+  assert_eq(observed[0], n)
+  assert_eq(computes[0], n)
+  assert_eq(rt.stats().subscriptions, n + 1)
+  e.dispose()
+  assert_eq(rt.stats().subscriptions, n)
+  rt.dispose_all()
+  assert_eq(rt.stats().subscriptions, 0)
+  assert_eq(rt.stats().live_nodes, 0)
+}
+
+///|
+test "audit notification DFS order matches recursive semantics" {
+  let rt = @reactive.Runtime::new()
+  let s = rt.signal(0)
+  let c1 = rt.computed(() => s.get() * 2)
+  ignore(c1.get())
+  let c2 = rt.computed(() => {
+    let a = s.get()
+    let b = c1.get()
+    a + b
+  })
+  ignore(c2.get())
+  let order : Array[String] = []
+  let e1 = rt.effect(() => {
+    ignore(c1.get())
+    order.push("E1")
+  })
+  let e2 = rt.effect(() => {
+    ignore(c2.get())
+    order.push("E2")
+  })
+  let e3 = rt.effect(() => {
+    ignore(s.get())
+    order.push("E3")
+  })
+  order.clear()
+  s.set(1)
+  assert_eq(order, ["E2", "E1", "E3"])
+  assert_eq(c2.get(), 3)
+  e1.dispose()
+  e2.dispose()
+  e3.dispose()
+  c1.dispose()
+  c2.dispose()
+}
+
+///|
+test "audit star fan-in build and update" {
+  let n = 1500
+  let rt = @reactive.Runtime::new()
+  let signals : Array[@reactive.Signal[Int32]] = []
+  for i in 0..<n {
+    signals.push(rt.signal(i))
+  }
+  let reads = [0]
+  let total = rt.computed(() => r3_sum_signals(signals, reads))
+  assert_eq(reads[0], 0)
+  let mut expected = 0
+  let mut i = 0
+  while i < n {
+    expected += i
+    i += 1
+  }
+  assert_eq(total.get(), expected)
+  assert_eq(reads[0], n)
+  assert_eq(rt.stats().subscriptions, n)
+  let mut runs = 0
+  let e = rt.effect(() => {
+    runs += 1
+    ignore(total.get())
+  })
+  assert_eq(runs, 1)
+  signals[n - 1].set(n * 2)
+  assert_eq(runs, 2)
+  assert_eq(reads[0], 2 * n)
+  let updated = total.get()
+  assert_eq(updated, expected - (n - 1) + n * 2)
+  e.dispose()
+  total.dispose()
+  assert_eq(rt.stats().subscriptions, 0)
+}
+
+///|
+test "audit star effect fan-in and signal dispose" {
+  let n = 1200
+  let rt = @reactive.Runtime::new()
+  let s = rt.signal(0)
+  let mut runs = 0
+  let effects : Array[@reactive.Effect] = []
+  let mut i = 0
+  while i < n {
+    effects.push(
+      rt.effect(() => {
+        runs += 1
+        ignore(s.get())
+      }),
+    )
+    i += 1
+  }
+  assert_eq(runs, n)
+  assert_eq(rt.stats().subscriptions, n)
+  s.set(1)
+  assert_eq(runs, 2 * n)
+  s.dispose()
+  assert_eq(rt.stats().subscriptions, 0)
+  s.set(2)
+  assert_eq(runs, 2 * n)
+  for e in effects {
+    e.dispose()
+  }
+  assert_eq(rt.stats().live_nodes, 0)
+}
+
+///|
+test "audit observer order survives tombstones and compaction" {
+  let rt = @reactive.Runtime::new()
+  let s = rt.signal(0)
+  let log : Array[String] = []
+  let e1 = rt.effect(() => {
+    ignore(s.get())
+    log.push("E1")
+  })
+  let e2 = rt.effect(() => {
+    ignore(s.get())
+    log.push("E2")
+  })
+  let e3 = rt.effect(() => {
+    ignore(s.get())
+    log.push("E3")
+  })
+  log.clear()
+  s.set(1)
+  assert_eq(log, ["E1", "E2", "E3"])
+  log.clear()
+  e2.dispose()
+  let e4 = rt.effect(() => {
+    ignore(s.get())
+    log.push("E4")
+  })
+  log.clear()
+  s.set(2)
+  assert_eq(log, ["E1", "E3", "E4"])
+  e1.dispose()
+  e3.dispose()
+  e4.dispose()
+  assert_eq(rt.stats().subscriptions, 0)
+}
+
+///|
+test "audit dynamic dependency switching many toggles" {
+  let rt = @reactive.Runtime::new()
+  let flag = rt.signal(true)
+  let left : Array[@reactive.Signal[Int32]] = []
+  let right : Array[@reactive.Signal[Int32]] = []
+  for i in 0..<200 {
+    left.push(rt.signal(i))
+    right.push(rt.signal(1000 + i))
+  }
+  let mut computed_runs = 0
+  let c = rt.computed(() => {
+    computed_runs += 1
+    let arr = if flag.get() { left } else { right }
+    let mut sum = 0
+    let mut i = 0
+    while i < arr.length() {
+      sum += arr[i].get()
+      i += 1
+    }
+    sum
+  })
+  let mut effect_runs = 0
+  let e = rt.effect(() => {
+    effect_runs += 1
+    ignore(c.get())
+  })
+  assert_eq(computed_runs, 1)
+  assert_eq(effect_runs, 1)
+  assert_eq(rt.stats().subscriptions, 202)
+  let mut state = true
+  let mut round = 0
+  while round < 60 {
+    state = !state
+    flag.set(state)
+    assert_eq(computed_runs, round + 2)
+    assert_eq(effect_runs, round + 2)
+    assert_eq(rt.stats().subscriptions, 202)
+    round += 1
+  }
+  // Even number of toggles: `left` is active again.
+  let before = effect_runs
+  right[0].set(9999)
+  assert_eq(effect_runs, before)
+  left[0].set(77)
+  assert_eq(effect_runs, before + 1)
+  e.dispose()
+  c.dispose()
+  assert_eq(rt.stats().subscriptions, 0)
+}
+
+///|
+test "audit nested reads restore version-stamp dedup" {
+  let rt = @reactive.Runtime::new()
+  let s = rt.signal(1)
+  let inner = rt.computed(() => s.get() * 10)
+  let mut effect_runs = 0
+  let seen = [0]
+  let e = rt.effect(() => {
+    effect_runs += 1
+    let before = s.get()
+    let mid = inner.get()
+    let after = s.get()
+    seen[0] = before + mid + after
+  })
+  assert_eq(effect_runs, 1)
+  assert_eq(seen[0], 12)
+  assert_eq(rt.stats().subscriptions, 3)
+  s.set(2)
+  assert_eq(effect_runs, 2)
+  assert_eq(seen[0], 24)
+  assert_eq(rt.stats().subscriptions, 3)
+  e.dispose()
+  inner.dispose()
+  assert_eq(rt.stats().subscriptions, 0)
+}
+
+///|
+test "audit computed effect feedback loop converges without error" {
+  let rt = @reactive.Runtime::new()
+  let raw = rt.signal(0)
+  let doubled = rt.computed(() => raw.get() * 2)
+  let mut effect_runs = 0
+  let e = rt.effect(() => {
+    effect_runs += 1
+    let v = doubled.get()
+    if v < 8 {
+      raw.set(v + 1)
+    }
+  })
+  assert_eq(effect_runs, 4)
+  assert_eq(raw.get(), 7)
+  assert_eq(doubled.get(), 14)
+  assert_eq(rt.stats().pending_effects, 0)
+  assert_true(rt.last_error() is None)
+  e.dispose()
+  doubled.dispose()
+  raw.dispose()
+}
+
+///|
+test "audit dispose_all on long chain releases all edges" {
+  let n = 1200
+  let rt = @reactive.Runtime::new()
+  let s = rt.signal(1)
+  let counts = [0]
+  let c0 = rt.computed(() => {
+    counts[0] += 1
+    s.get()
+  })
+  ignore(c0.get())
+  let mut prev = c0
+  let mut i = 1
+  while i < n {
+    let next = r3_chain_next(rt, prev, counts)
+    ignore(next.get())
+    prev = next
+    i += 1
+  }
+  let e = rt.effect(() => ignore(prev.get()))
+  let e2 = rt.effect(() => ignore(prev.get()))
+  assert_eq(rt.stats().subscriptions, n + 2)
+  rt.dispose_all()
+  assert_eq(rt.stats().live_nodes, 0)
+  assert_eq(rt.stats().subscriptions, 0)
+  assert_eq(rt.stats().pending_effects, 0)
+  e.dispose()
+  e.dispose()
+  let _ = e2
+}
+
+///|
+test "audit batch dispose queued effect preserves wave order" {
+  let rt = @reactive.Runtime::new()
+  let s = rt.signal(0)
+  let log : Array[String] = []
+  let e1 = rt.effect(() => {
+    ignore(s.get())
+    log.push("E1")
+  })
+  let e2 = rt.effect(() => {
+    ignore(s.get())
+    log.push("E2")
+  })
+  let e3 = rt.effect(() => {
+    ignore(s.get())
+    log.push("E3")
+  })
+  log.clear()
+  rt.batch(() => {
+    s.set(1)
+    e2.dispose()
+  })
+  assert_eq(log, ["E1", "E3"])
+  assert_eq(rt.stats().pending_effects, 0)
+  e1.dispose()
+  e3.dispose()
+  assert_eq(rt.stats().subscriptions, 0)
+}
