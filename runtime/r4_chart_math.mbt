@@ -235,10 +235,16 @@ pub fn R4ChartModel::build(
     Ok(r) => r
   }
   let ops : Array[@c.DrawOp] = []
+  let label_ops : Array[@c.DrawOp] = []
   let vp = self.viewport
   let axis_color = 0xFF556070U
   let grid_color = 0xFF2A3340U
   let line_color = 0xFF5BD6A6U
+  let plot_rect : @c.Rect = { x: vp.x, y: vp.y, w: vp.w, h: vp.h }
+  // Grid, axes and data geometry are clipped to the plot rect. Labels are
+  // emitted after PopClip so they may live inside the chart outer rect while
+  // still never drawing outside the component boundary.
+  ops.push(@c.DrawOp::PushClip(plot_rect))
   ops.push(@c.DrawOp::Line(vp.x, vp.y, vp.x, vp.y + vp.h, 1.0, axis_color))
   ops.push(@c.DrawOp::Line(vp.x, vp.y + vp.h, vp.x + vp.w, vp.y + vp.h, 1.0, axis_color))
   for tick in @charts.compute_ticks(self.transform, true, 6, measure, font_size) {
@@ -251,7 +257,7 @@ pub fn R4ChartModel::build(
         w: 60.0,
         h: font_size + 2.0,
       }
-      ops.push(@c.DrawOp::Text(tick.label, label_rect, font_size, 0xFF9AA7B8U))
+      label_ops.push(@c.DrawOp::Text(tick.label, label_rect, font_size, 0xFF9AA7B8U))
     }
   }
   for tick in @charts.compute_ticks(self.transform, false, 8, measure, font_size) {
@@ -264,7 +270,7 @@ pub fn R4ChartModel::build(
         w: 64.0,
         h: font_size + 2.0,
       }
-      ops.push(@c.DrawOp::Text(tick.label, label_rect, font_size, 0xFF9AA7B8U))
+      label_ops.push(@c.DrawOp::Text(tick.label, label_rect, font_size, 0xFF9AA7B8U))
     }
   }
   let mut sampled = 0
@@ -325,16 +331,27 @@ pub fn R4ChartModel::build(
             max_y = p.y
           }
           if have_prev {
-            ops.push(@c.DrawOp::Line(prev_x, prev_y, mx, my, 1.0, line_color))
-            canvas_lines.push({
-              x1: prev_x,
-              y1: prev_y,
-              x2: mx,
-              y2: my,
-              width: 1.0,
-              color: line_color,
-              group: si,
-            })
+            match
+              r4_clip_line(
+                prev_x, prev_y, mx, my, plot_rect.x, plot_rect.y, plot_rect.w,
+                plot_rect.h,
+              ) {
+              Some((cx1, cy1, cx2, cy2)) => {
+                ops.push(
+                  @c.DrawOp::Line(cx1, cy1, cx2, cy2, 1.0, line_color),
+                )
+                canvas_lines.push({
+                  x1: cx1,
+                  y1: cy1,
+                  x2: cx2,
+                  y2: cy2,
+                  width: 1.0,
+                  color: line_color,
+                  group: si,
+                })
+              }
+              None => ()
+            }
             drawn = drawn + 1
           }
           prev_x = mx
@@ -343,6 +360,10 @@ pub fn R4ChartModel::build(
         }
       }
     }
+  }
+  ops.push(@c.DrawOp::PopClip)
+  for op in label_ops {
+    ops.push(op)
   }
   ignore(self.canvas.set_clip(Some({ x: vp.x, y: vp.y, w: vp.w, h: vp.h })))
   let (canvas_commands, canvas_stats) = match
@@ -453,4 +474,64 @@ pub fn R4ChartModel::set_viewport(self : R4ChartModel, viewport : @charts.ChartV
     // Viewport change invalidates the cached command stream/GPU upload key.
     self.data_version = self.data_version + 1L
   }
+}
+///|
+/// Liang–Barsky segment clipping against an axis-aligned rectangle. Returns
+/// the clipped endpoints when the segment intersects the rectangle (including
+/// segments that cross it with both endpoints outside), None when entirely
+/// outside. Never clamps endpoints independently.
+fn r4_clip_line(
+  x1 : Double,
+  y1 : Double,
+  x2 : Double,
+  y2 : Double,
+  rx : Double,
+  ry : Double,
+  rw : Double,
+  rh : Double,
+) -> (Double, Double, Double, Double)? {
+  let xmin = rx
+  let xmax = rx + rw
+  let ymin = ry
+  let ymax = ry + rh
+  let dx = x2 - x1
+  let dy = y2 - y1
+  let p = [-dx, dx, -dy, dy]
+  let q = [x1 - xmin, xmax - x1, y1 - ymin, ymax - y1]
+  let mut t0 = 0.0
+  let mut t1 = 1.0
+  for i in 0..<4 {
+    let pi = p[i]
+    let qi = q[i]
+    if pi == 0.0 {
+      if qi < 0.0 {
+        return None
+      }
+    } else {
+      let r = qi / pi
+      if pi < 0.0 {
+        if r > t1 {
+          return None
+        }
+        if r > t0 {
+          t0 = r
+        }
+      } else {
+        if r < t0 {
+          return None
+        }
+        if r < t1 {
+          t1 = r
+        }
+      }
+    }
+  }
+  if t0 > t1 {
+    return None
+  }
+  let cx1 = x1 + t0 * dx
+  let cy1 = y1 + t0 * dy
+  let cx2 = x1 + t1 * dx
+  let cy2 = y1 + t1 * dy
+  Some((cx1, cy1, cx2, cy2))
 }
