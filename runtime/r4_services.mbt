@@ -24,6 +24,14 @@ pub fn R4SystemBridge::new(owner_hwnd : UInt64) -> Result[R4SystemBridge, String
 }
 
 ///|
+pub fn R4SystemBridge::as_provider(
+  self : R4SystemBridge,
+) -> &@system_services.SystemProvider {
+  let p : &@system_services.SystemProvider = self.provider
+  p
+}
+
+///|
 pub fn R4SystemBridge::clipboard_get(self : R4SystemBridge) -> Result[String, String] {
   let p : &@system_services.SystemProvider = self.provider
   p.clipboard_get()

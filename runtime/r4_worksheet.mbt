@@ -52,6 +52,225 @@ fn r4_write_text_file(path : String, text : String) -> Result[Unit, String] {
 }
 
 ///|
+#borrow(title, text)
+extern "C" fn r4_confirm_discard_ffi(
+  hwnd : UInt64,
+  title : Bytes,
+  title_len : Int32,
+  text : Bytes,
+  text_len : Int32,
+) -> Int32 = "cairn_r4_confirm_discard"
+
+///|
+const R4_MAX_DOCUMENT_BYTES : Int32 = 8 * 1024 * 1024
+
+///|
+#borrow(path, out_meta)
+extern "C" fn r4_read_file_ex_ffi(
+  path : Bytes,
+  path_len : Int32,
+  max_bytes : Int32,
+  out_meta : FixedArray[Int32],
+) -> Bytes = "cairn_r4_read_file_utf8_ex"
+
+///|
+#borrow(path, data, out_meta)
+extern "C" fn r4_write_file_atomic_ffi(
+  path : Bytes,
+  path_len : Int32,
+  data : Bytes,
+  data_len : Int32,
+  out_meta : FixedArray[Int32],
+) -> Int32 = "cairn_r4_write_file_atomic_utf8"
+
+///|
+pub(all) struct R4DocumentFile {
+  text : String
+  has_bom : Bool
+  crlf : Bool
+}
+
+///|
+fn r4_utf8_is_valid(data : Bytes) -> Bool {
+  let n = data.length()
+  let mut i = 0
+  while i < n {
+    let b0 = data[i].to_int() & 0xFF
+    if b0 < 0x80 {
+      i = i + 1
+    } else if b0 >= 0xC2 && b0 <= 0xDF {
+      if i + 1 >= n {
+        return false
+      }
+      let b1 = data[i + 1].to_int() & 0xFF
+      if (b1 & 0xC0) != 0x80 {
+        return false
+      }
+      i = i + 2
+    } else if b0 >= 0xE0 && b0 <= 0xEF {
+      if i + 2 >= n {
+        return false
+      }
+      let b1 = data[i + 1].to_int() & 0xFF
+      let b2 = data[i + 2].to_int() & 0xFF
+      if (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 {
+        return false
+      }
+      if b0 == 0xE0 && b1 < 0xA0 {
+        return false
+      }
+      if b0 == 0xED && b1 >= 0xA0 {
+        return false
+      }
+      i = i + 3
+    } else if b0 >= 0xF0 && b0 <= 0xF4 {
+      if i + 3 >= n {
+        return false
+      }
+      let b1 = data[i + 1].to_int() & 0xFF
+      let b2 = data[i + 2].to_int() & 0xFF
+      let b3 = data[i + 3].to_int() & 0xFF
+      if (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80 {
+        return false
+      }
+      if b0 == 0xF0 && b1 < 0x90 {
+        return false
+      }
+      if b0 == 0xF4 && b1 > 0x8F {
+        return false
+      }
+      i = i + 4
+    } else {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn r4_normalize_newlines(text : String) -> String {
+  let sb = StringBuilder::new()
+  let mut pending_cr = false
+  for c in text {
+    let cp = c.to_int()
+    if cp == 13 {
+      if pending_cr {
+        sb.write_char('\n')
+      }
+      pending_cr = true
+    } else if cp == 10 {
+      sb.write_char('\n')
+      pending_cr = false
+    } else {
+      if pending_cr {
+        sb.write_char('\n')
+        pending_cr = false
+      }
+      sb.write_char(c)
+    }
+  }
+  if pending_cr {
+    sb.write_char('\n')
+  }
+  sb.to_string()
+}
+
+///|
+fn r4_apply_crlf(text : String) -> String {
+  let sb = StringBuilder::new()
+  for c in text {
+    let cp = c.to_int()
+    if cp == 13 {
+      continue
+    } else if cp == 10 {
+      sb.write_char('\r')
+      sb.write_char('\n')
+    } else {
+      sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Strict UTF-8 document read with explicit BOM/line-ending detection and
+/// explicit error messages (missing/permission/size limit/invalid encoding).
+pub fn r4_read_document_file(path : String) -> Result[R4DocumentFile, String] {
+  if path.length() == 0 {
+    return Err("read failed: empty path")
+  }
+  let p = @utf8.encode(path)
+  let meta : FixedArray[Int32] = FixedArray::make(4, 0)
+  let data = r4_read_file_ex_ffi(p, p.length(), R4_MAX_DOCUMENT_BYTES, meta)
+  if meta[0] == -2 {
+    return Err(
+      "file too large: limit=\{R4_MAX_DOCUMENT_BYTES} bytes, file=\{meta[1]} bytes: " +
+      path,
+    )
+  }
+  if meta[0] != 1 {
+    return Err(
+      "read failed (win32=\{meta[2]}): " + path,
+    )
+  }
+  if !r4_utf8_is_valid(data) {
+    return Err("invalid UTF-8 encoding: " + path)
+  }
+  let decoded = @utf8.decode_lossy(data)
+  let has_bom = decoded.length() > 0 && decoded[0].to_int() == 0xFEFF
+  let without_bom = if has_bom { decoded[1:].to_string() } else { decoded }
+  let mut crlf = false
+  let mut i = 0
+  let bytes = @utf8.encode(without_bom)
+  while i + 1 < bytes.length() {
+    if (bytes[i].to_int() & 0xFF) == 13 &&
+      (bytes[i + 1].to_int() & 0xFF) == 10 {
+      crlf = true
+      break
+    }
+    i = i + 1
+  }
+  let text = r4_normalize_newlines(without_bom)
+  Ok({ text, has_bom, crlf })
+}
+
+///|
+/// Atomic UTF-8 document write: temp file in the same directory, write all
+/// bytes, flush, close, then MoveFileExW replace. On any failure the original
+/// file is left untouched and the temp file is removed.
+pub fn r4_write_document_file(
+  path : String,
+  text : String,
+  has_bom : Bool,
+  crlf : Bool,
+) -> Result[Unit, String] {
+  if path.length() == 0 {
+    return Err("write failed: empty path")
+  }
+  let normalized = r4_normalize_newlines(text)
+  let body_text = if crlf {
+    r4_apply_crlf(normalized)
+  } else {
+    normalized
+  }
+  let payload_text = if has_bom { "\u{FEFF}" + body_text } else { body_text }
+  let data = @utf8.encode(payload_text)
+  let p = @utf8.encode(path)
+  let meta : FixedArray[Int32] = FixedArray::make(4, 0)
+  let ok = r4_write_file_atomic_ffi(
+    p, p.length(), data, data.length(), meta,
+  )
+  if ok == 1 && meta[0] == 1 {
+    Ok(())
+  } else {
+    Err(
+      "write failed (win32=\{meta[2]}, written=\{meta[1]}/\{data.length()}): " +
+      path,
+    )
+  }
+}
+
+///|
 pub(all) enum R4BlockKind {
   TextBlock
   FormulaBlock
@@ -89,8 +308,9 @@ pub struct R4Worksheet {
   priv chart : R4ChartModel
   priv math : R4MathBlock
   priv editors : Map[Int32, R4EditorSession]
-  priv clipboard_mock : @system_services.MockSystemProvider
+  priv clipboard_mock : @system_services.MockSystemProvider?
   priv clipboard : R4ClipboardAdapter
+  priv clipboard_is_native : Bool
   priv engine : @directwrite.TextEngine
   priv mut dark : Bool
   priv mut width : Double
@@ -120,6 +340,13 @@ pub struct R4Worksheet {
   priv mut requested_save : Bool
   priv mut last_status : String
   priv mut ime_backend_label : String
+  priv mut active_editor : Int32?
+  priv doc_paths : Map[Int32, String]
+  priv doc_versions : Map[Int32, Int64]
+  priv doc_dirty : Map[Int32, Bool]
+  priv doc_bom : Map[Int32, Bool]
+  priv doc_crlf : Map[Int32, Bool]
+  priv mut doc_version_counter : Int64
 }
 
 ///|
@@ -133,13 +360,129 @@ fn r4_worksheet_kind(index : Int32) -> R4BlockKind {
 }
 
 ///|
+/// Fixed heights for non-content-driven blocks. Text/Formula blocks derive
+/// their height from actual DirectWrite/layout_math metrics below.
 fn r4_worksheet_height(kind : R4BlockKind) -> Double {
   match kind {
     TextBlock => 58.0
     FormulaBlock => 76.0
-    ChartBlock => 214.0
-    EditorBlock => 132.0
+    ChartBlock => 232.0
+    EditorBlock => 156.0
   }
+}
+
+///|
+const R4_BLOCK_MARGIN_V : Double = 8.0
+
+///|
+const R4_TEXT_PADDING_TOP : Double = 6.0
+
+///|
+const R4_TEXT_PADDING_BOTTOM : Double = 6.0
+
+///|
+const R4_TEXT_PARAGRAPH_GAP : Double = 4.0
+
+///|
+const R4_EDITOR_PADDING_TOP : Double = 6.0
+
+///|
+const R4_EDITOR_PADDING_BOTTOM : Double = 4.0
+
+///|
+const R4_EDITOR_FOOTER_H : Double = 18.0
+
+///|
+const R4_EDITOR_BORDER_H : Double = 1.0
+
+///|
+const R4_EDITOR_BLOCK_ROW_H : Double = 156.0
+
+///|
+pub fn r4_text_block_paragraph(idx : Int32, line : Int32) -> String {
+  "Paragraph \{idx} line \{line}: Cairn R4 mixed worksheet content block \{idx * 3 + line} scrolling with virtual reuse and theme tokens."
+}
+
+///|
+fn R4Worksheet::text_block_width(self : R4Worksheet) -> Double {
+  (self.width - 44.0).max(20.0)
+}
+
+///|
+fn R4Worksheet::measured_text_height(
+  self : R4Worksheet,
+  text : String,
+  font_size : Double,
+  max_width : Double,
+) -> Double {
+  match self.engine.try_measure(text, font_size, max_width) {
+    Ok(m) => if m.height > 0.0 { m.height } else { font_size * 1.25 }
+    Err(_) => font_size * 1.25
+  }
+}
+
+///|
+fn R4Worksheet::compute_block_height(
+  self : R4Worksheet,
+  idx : Int32,
+  kind : R4BlockKind,
+) -> Double {
+  match kind {
+    TextBlock => {
+      let w = self.text_block_width()
+      let mut sum = 0.0
+      for l in 0..<3 {
+        sum = sum + self.measured_text_height(r4_text_block_paragraph(idx, l), 14.0, w)
+        if l < 2 {
+          sum = sum + R4_TEXT_PARAGRAPH_GAP
+        }
+      }
+      R4_BLOCK_MARGIN_V + R4_TEXT_PADDING_TOP + sum + R4_TEXT_PADDING_BOTTOM
+    }
+    FormulaBlock => {
+      let w = self.text_block_width()
+      let measure : &@c.Measure = self.engine
+      match self.math.layout_with(18.0, w, measure) {
+        Ok(box) => R4_BLOCK_MARGIN_V + 12.0 + box.height + 6.0 + R4_EDITOR_FOOTER_H
+        Err(_) => 76.0
+      }
+    }
+    ChartBlock => 232.0
+    EditorBlock => R4_EDITOR_BLOCK_ROW_H
+  }
+}
+
+///|
+/// Recomputes all content-driven block heights from actual layout metrics and
+/// updates the virtual list height index. With `preserve_anchor` the first
+/// visible anchored row keeps its pixel position.
+fn R4Worksheet::recompute_block_heights(
+  self : R4Worksheet,
+  preserve_anchor : Bool,
+) -> Result[Unit, String] {
+  let mut changed = false
+  for i in 0..<self.blocks.length() {
+    let h = self.compute_block_height(i, self.blocks[i])
+    if (h - self.heights[i]).abs() > 0.01 {
+      self.heights[i] = h
+      if preserve_anchor {
+        match self.view.correct_row_height(i, h) {
+          Err(e) => return Err("worksheet row height: " + e)
+          Ok(_) => ()
+        }
+      } else {
+        match self.view.set_row_height_raw(i, h) {
+          Err(e) => return Err("worksheet row height: " + e)
+          Ok(_) => ()
+        }
+      }
+      changed = true
+    }
+  }
+  if changed {
+    self.dirty = true
+  }
+  Ok(())
 }
 
 ///|
@@ -188,12 +531,62 @@ fn r4_ops_signature(ops : Array[@c.DrawOp]) -> Int64 {
 }
 
 ///|
+/// Isolated construction for unit tests only: uses an in-memory mock system
+/// provider (never the OS clipboard). Production uses `new_with_provider`.
 pub fn R4Worksheet::new(
   engine : @directwrite.TextEngine,
   width : Double,
   height : Double,
   block_count : Int32,
   chart_points : Int32,
+) -> Result[R4Worksheet, String] {
+  let mock = @system_services.MockSystemProvider::new()
+  R4Worksheet::new_with_mock(engine, width, height, block_count, chart_points, mock)
+}
+
+///|
+/// Explicit isolated construction (tests / mock environments only).
+pub fn R4Worksheet::new_with_mock(
+  engine : @directwrite.TextEngine,
+  width : Double,
+  height : Double,
+  block_count : Int32,
+  chart_points : Int32,
+  mock : @system_services.MockSystemProvider,
+) -> Result[R4Worksheet, String] {
+  let adapter = R4ClipboardAdapter::new(mock)
+  R4Worksheet::new_core(
+    engine, width, height, block_count, chart_points, adapter, Some(mock), false,
+  )
+}
+
+///|
+/// Production construction: every editor block shares the real native Windows
+/// clipboard provider passed by the runtime system bridge.
+pub fn R4Worksheet::new_with_provider(
+  engine : @directwrite.TextEngine,
+  width : Double,
+  height : Double,
+  block_count : Int32,
+  chart_points : Int32,
+  provider : &@system_services.SystemProvider,
+) -> Result[R4Worksheet, String] {
+  let adapter = R4ClipboardAdapter::new(provider)
+  R4Worksheet::new_core(
+    engine, width, height, block_count, chart_points, adapter, None, true,
+  )
+}
+
+///|
+fn R4Worksheet::new_core(
+  engine : @directwrite.TextEngine,
+  width : Double,
+  height : Double,
+  block_count : Int32,
+  chart_points : Int32,
+  clipboard : R4ClipboardAdapter,
+  clipboard_mock : @system_services.MockSystemProvider?,
+  clipboard_is_native : Bool,
 ) -> Result[R4Worksheet, String] {
   if block_count <= 0 || chart_points <= 1 {
     return Err("worksheet requires positive block and chart point counts")
@@ -227,18 +620,16 @@ pub fn R4Worksheet::new(
     Ok(c) => c
   }
   let math = R4MathBlock::new(r4_sample_formula())
-  let mock = @system_services.MockSystemProvider::new()
-  let adapter = R4ClipboardAdapter::new(mock)
-  ignore(adapter)
-  Ok({
+  let ws : R4Worksheet = {
     view,
     blocks,
     heights,
     chart,
     math,
     editors: {},
-    clipboard_mock: mock,
-    clipboard: adapter,
+    clipboard_mock,
+    clipboard,
+    clipboard_is_native,
     engine,
     dark: false,
     width,
@@ -268,7 +659,19 @@ pub fn R4Worksheet::new(
     requested_save: false,
     last_status: "",
     ime_backend_label: "none",
-  })
+    active_editor: None,
+    doc_paths: {},
+    doc_versions: {},
+    doc_dirty: {},
+    doc_bom: {},
+    doc_crlf: {},
+    doc_version_counter: 0L,
+  }
+  match ws.recompute_block_heights(false) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  Ok(ws)
 }
 
 ///|
@@ -283,7 +686,8 @@ fn R4Worksheet::editor_viewport_w(self : R4Worksheet) -> Double {
 
 ///|
 fn R4Worksheet::editor_viewport_h(self : R4Worksheet) -> Double {
-  96.0
+  let inner_h = (R4_EDITOR_BLOCK_ROW_H - R4_BLOCK_MARGIN_V).max(10.0)
+  (inner_h - R4_EDITOR_PADDING_TOP - R4_EDITOR_PADDING_BOTTOM - R4_EDITOR_FOOTER_H - R4_EDITOR_BORDER_H).max(8.0)
 }
 
 ///|
@@ -340,6 +744,7 @@ fn R4Worksheet::focus_editor(self : R4Worksheet, idx : Int32) -> Unit {
       None => ()
     }
     self.focused_editor = Some(idx)
+    self.active_editor = Some(idx)
     self.editor_focused = true
     self.dirty = true
   }
@@ -545,6 +950,10 @@ pub fn R4Worksheet::key_event_mods(
   }
   if edited {
     self.content_updates = self.content_updates + 1
+    match self.focused_editor {
+      Some(idx) => self.mark_document_dirty(idx)
+      None => ()
+    }
   }
   self.dirty = true
 }
@@ -557,6 +966,7 @@ pub fn R4Worksheet::text_input(self : R4Worksheet, text : String, now_us : Int64
         let out = ed.text_input(text, now_us)
         if out.changed {
           self.content_updates = self.content_updates + 1
+          self.mark_document_dirty(idx)
         }
         self.editors.set(idx, ed)
       }
@@ -652,6 +1062,18 @@ pub fn R4Worksheet::focused_editor_preedit(self : R4Worksheet) -> String {
 }
 
 ///|
+pub fn R4Worksheet::focused_editor_composing(self : R4Worksheet) -> Bool {
+  match self.focused_editor {
+    Some(idx) =>
+      match self.editors.get(idx) {
+        Some(ed) => ed.is_composing()
+        None => false
+      }
+    None => false
+  }
+}
+
+///|
 pub fn R4Worksheet::editor_text_for_block(self : R4Worksheet, idx : Int32) -> String {
   match self.editors.get(idx) {
     Some(ed) => ed.text()
@@ -673,12 +1095,17 @@ pub fn R4Worksheet::set_editor_text_for_block(
       // Select all through the editor so caret/anchor/undo state stay in sync,
       // then replace the selection with the requested text.
       ignore(ed.key(65, true, false, 0L))
-      let out = ed.text_input(text, 0L)
+      let out = if text.length() == 0 {
+        ed.key(46, false, false, 0L)
+      } else {
+        ed.text_input(text, 0L)
+      }
       self.editors.set(idx, ed)
       match out.error {
         Some(e) => Err(e)
         None => {
           self.content_updates = self.content_updates + 1
+          self.mark_document_dirty(idx)
           self.dirty = true
           Ok(())
         }
@@ -863,6 +1290,10 @@ pub fn R4Worksheet::set_viewport(
     w: (width - 32.0).max(80.0),
     h: 190.0,
   })
+  match self.recompute_block_heights(true) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
   self.dirty = true
   Ok(())
 }
@@ -961,18 +1392,25 @@ pub fn R4Worksheet::build_snapshot(
           ops.push(@c.DrawOp::Fill(inner, panel))
           ops.push(@c.DrawOp::Line(bx, by + bh, bx + bw, by + bh, 1.0, muted))
           let kind = self.blocks[i]
+          // Every block's content is clipped to its own inner rect; no child
+          // can draw into neighbouring blocks.
+          ops.push(@c.DrawOp::PushClip(inner))
           match kind {
             TextBlock => {
-              let base_line = i * 3
+              let text_w = (bw - 20.0).max(20.0)
+              let mut y = by + R4_TEXT_PADDING_TOP
               for l in 0..<3 {
-                let text = "Paragraph \{i} line \{l}: Cairn R4 mixed worksheet content block \{base_line + l} scrolling with virtual reuse and theme tokens."
-                let tr : @c.Rect = {
-                  x: bx + 10.0,
-                  y: by + 6.0 + l.to_double() * 18.0,
-                  w: bw - 20.0,
-                  h: 18.0,
-                }
-                ops.push(@c.DrawOp::Text(text, tr, 14.0, text_color))
+                let text = r4_text_block_paragraph(i, l)
+                let h = self.measured_text_height(text, 14.0, text_w)
+                ops.push(
+                  @c.DrawOp::Text(
+                    text,
+                    { x: bx + 10.0, y, w: text_w, h },
+                    14.0,
+                    text_color,
+                  ),
+                )
+                y = y + h + R4_TEXT_PARAGRAPH_GAP
               }
             }
             FormulaBlock => {
@@ -986,7 +1424,12 @@ pub fn R4Worksheet::build_snapshot(
                 ops.push(op)
               }
               ops.push(@c.DrawOp::PopOffset)
-              let label : @c.Rect = { x: bx + 10.0, y: by + bh - 18.0, w: 120.0, h: 16.0 }
+              let label : @c.Rect = {
+                x: bx + 10.0,
+                y: by + bh - R4_EDITOR_FOOTER_H - 2.0,
+                w: 160.0,
+                h: 16.0,
+              }
               ops.push(@c.DrawOp::Text("formula block \{i}", label, 12.0, muted))
             }
             ChartBlock => {
@@ -994,79 +1437,96 @@ pub fn R4Worksheet::build_snapshot(
                 Err(e) => return Err("worksheet chart: " + e)
                 Ok(o) => o
               }
-              ops.push(@c.DrawOp::PushOffset(bx + 8.0, by + 8.0))
+              let label : @c.Rect = {
+                x: bx + 10.0,
+                y: by + 4.0,
+                w: (bw - 20.0).max(20.0),
+                h: 16.0,
+              }
+              ops.push(
+                @c.DrawOp::Text("chart block \{i} zoom=\{self.zoom_level}", label, 12.0, accent),
+              )
+              ops.push(@c.DrawOp::PushOffset(bx + 8.0, by + 22.0))
               for op in chart_ops {
                 ops.push(op)
               }
               ops.push(@c.DrawOp::PopOffset)
-              let label : @c.Rect = { x: bx + 10.0, y: by + 4.0, w: 200.0, h: 14.0 }
-              ops.push(@c.DrawOp::Text("chart block \{i} zoom=\{self.zoom_level}", label, 12.0, accent))
             }
             EditorBlock => {
               ignore(self.ensure_editor(i))
               match self.editors.get(i) {
                 None => ()
                 Some(ed) => {
-                  let line_h = ed.line_height().max(1.0)
+                  let text_x = bx + 10.0
+                  let text_w = (bw - 20.0).max(20.0)
+                  let text_y0 = by + R4_EDITOR_PADDING_TOP
+                  let footer_h = R4_EDITOR_FOOTER_H
+                  let border_h = R4_EDITOR_BORDER_H
+                  let text_vp_h = (bh -
+                  R4_EDITOR_PADDING_TOP -
+                  R4_EDITOR_PADDING_BOTTOM -
+                  footer_h -
+                  border_h).max(8.0)
+                  match ed.set_viewport(text_w, self.dpi, text_vp_h) {
+                    Err(e) => return Err("worksheet editor viewport: " + e)
+                    Ok(_) => ()
+                  }
+                  let text_vp : @c.Rect = {
+                    x: text_x,
+                    y: text_y0,
+                    w: text_w,
+                    h: text_vp_h,
+                  }
+                  ops.push(@c.DrawOp::PushClip(text_vp))
                   let line_count = ed.line_count()
                   let scroll = ed.scroll_offset()
-                  let first_line = (scroll / line_h).floor().to_int().max(0)
-                  let visible_lines = (((bh - 12.0) / line_h).ceil().to_int()).max(1) + 1
-                  let sel = ed.selection()
-                  let text_x = bx + 10.0
-                  let text_y0 = by + 6.0
-                  for l in 0..<visible_lines {
-                    let line = first_line + l
-                    if line >= 0 && line < line_count {
+                  let mut line = ed.line_at_y(scroll).max(0)
+                  let mut drawn = 0
+                  while line < line_count && drawn < 200 {
+                    let y_local = ed.line_y(line) - scroll
+                    let lh = ed.line_height_for(line).max(1.0)
+                    if y_local >= text_vp_h {
+                      break
+                    }
+                    if y_local + lh > 0.0 {
                       let text = match ed.read_line(line) {
                         Ok(t) => t
                         Err(_) => ""
                       }
-                      let y = text_y0 + line.to_double() * line_h - scroll
-                      if y + line_h > by && y < by + bh {
-                        let ls = ed.line_start(line)
-                        let le = ed.line_end(line)
-                        if ls >= 0 && le >= 0 && sel.end_utf16 > sel.start_utf16 &&
-                          sel.end_utf16 > ls && sel.start_utf16 < le {
-                          let s = (sel.start_utf16.max(ls) - ls).max(0)
-                          let e = (sel.end_utf16.min(le) - ls).max(s)
-                          let pre0 = match @c.r3_slice_utf16(text, 0, s) {
-                            Some(x) => x
-                            None => ""
-                          }
-                          let pre1 = match @c.r3_slice_utf16(text, 0, e) {
-                            Some(x) => x
-                            None => pre0
-                          }
-                          let x0 = measure.measure(pre0, 15.0, 0.0).width
-                          let x1 = measure.measure(pre1, 15.0, 0.0).width
-                          ops.push(
-                            @c.DrawOp::Fill(
-                              { x: text_x + x0, y, w: (x1 - x0).max(1.0), h: line_h },
-                              0x332563EBU,
-                            ),
-                          )
-                        }
+                      for r in ed.selection_rects_line(line) {
                         ops.push(
-                          @c.DrawOp::Text(
-                            text,
-                            { x: text_x, y, w: (bw - 20.0).max(20.0), h: line_h },
-                            15.0,
-                            text_color,
+                          @c.DrawOp::Fill(
+                            {
+                              x: text_x + r.x,
+                              y: text_y0 + r.y,
+                              w: r.w,
+                              h: r.h,
+                            },
+                            0x332563EBU,
                           ),
                         )
                       }
+                      ops.push(
+                        @c.DrawOp::Text(
+                          text,
+                          { x: text_x, y: text_y0 + y_local, w: text_w, h: lh },
+                          15.0,
+                          text_color,
+                        ),
+                      )
                     }
+                    line = line + 1
+                    drawn = drawn + 1
                   }
                   let cur = ed.cursor_rect()
                   let preedit = ed.preedit()
                   if preedit.length() > 0 {
-                    let pw = measure.measure(preedit, 15.0, 0.0).width.max(2.0)
+                    let (pw, ph) = ed.preedit_layout_metrics()
                     let pr : @c.Rect = {
                       x: text_x + cur.x,
                       y: text_y0 + cur.y,
-                      w: pw,
-                      h: cur.h.max(12.0),
+                      w: pw.max(2.0),
+                      h: ph.max(cur.h).max(12.0),
                     }
                     ops.push(@c.DrawOp::Fill(pr, 0x335B9DFFU))
                     ops.push(@c.DrawOp::Text(preedit, pr, 15.0, accent))
@@ -1083,17 +1543,37 @@ pub fn R4Worksheet::build_snapshot(
                     }
                     ops.push(@c.DrawOp::Fill(caret, accent))
                   }
-                  let label : @c.Rect = { x: bx + 10.0, y: by + bh - 16.0, w: 240.0, h: 14.0 }
+                  ops.push(@c.DrawOp::PopClip)
+                  let status_y = by + bh - footer_h - border_h
+                  let status : @c.Rect = {
+                    x: text_x,
+                    y: status_y,
+                    w: text_w,
+                    h: footer_h,
+                  }
+                  ops.push(
+                    @c.DrawOp::Fill(
+                      status,
+                      if self.dark { 0xFF141A22U } else { 0xFFF0F3F7U },
+                    ),
+                  )
                   let label_text = if self.focused_editor is Some(fi) && fi == i {
                     "editor block \{i} (focused)"
                   } else {
                     "editor block \{i} (Tab/click to edit)"
+                  }
+                  let label : @c.Rect = {
+                    x: text_x + 2.0,
+                    y: status_y + 2.0,
+                    w: (text_w - 4.0).max(20.0),
+                    h: footer_h - 4.0,
                   }
                   ops.push(@c.DrawOp::Text(label_text, label, 12.0, muted))
                 }
               }
             }
           }
+          ops.push(@c.DrawOp::PopClip)
         }
     }
     i = i + 1
@@ -1571,6 +2051,7 @@ pub fn R4Worksheet::apply_ime_event(
       self.editors.set(idx, ed)
       if changed {
         self.content_updates = self.content_updates + 1
+        self.mark_document_dirty(idx)
         self.dirty = true
       }
     }
@@ -1578,16 +2059,226 @@ pub fn R4Worksheet::apply_ime_event(
 }
 
 ///|
-pub fn R4Worksheet::open_document(self : R4Worksheet, text : String) -> Result[Unit, String] {
+fn R4Worksheet::mark_document_dirty(self : R4Worksheet, idx : Int32) -> Unit {
+  self.doc_version_counter = self.doc_version_counter + 1L
+  self.doc_versions.set(idx, self.doc_version_counter)
+  self.doc_dirty.set(idx, true)
+}
+
+///|
+/// Selects the document target for Open/HDROP before any dialog runs:
+/// focused editor, then last active editor, then a visible editor, then the
+/// first editor. Creates the editor session only when needed.
+fn R4Worksheet::prepare_open_target(self : R4Worksheet) -> Result[Int32, String] {
+  let candidate = match self.focused_editor {
+    Some(i) => Some(i)
+    None => self.active_editor
+  }
+  match candidate {
+    Some(i) =>
+      if i >= 0 && i < self.blocks.length() && self.blocks[i] is EditorBlock {
+        match self.ensure_editor(i) {
+          Ok(_) => return Ok(i)
+          Err(e) => return Err(e)
+        }
+      }
+    None => ()
+  }
+  let mut i = self.last_first.max(0)
+  while i < self.last_last && i < self.blocks.length() {
+    if self.blocks[i] is EditorBlock {
+      match self.ensure_editor(i) {
+        Ok(_) => return Ok(i)
+        Err(e) => return Err(e)
+      }
+    }
+    i = i + 1
+  }
   let indices = self.editor_indices()
   if indices.length() == 0 {
     return Err("no editor block")
   }
   let idx = indices[0]
-  self.focus_editor(idx)
+  match self.ensure_editor(idx) {
+    Ok(_) => Ok(idx)
+    Err(e) => Err(e)
+  }
+}
+
+///|
+pub fn R4Worksheet::editor_document_dirty(
+  self : R4Worksheet,
+  idx : Int32,
+) -> Bool {
+  match self.doc_dirty.get(idx) {
+    Some(v) => v
+    None => false
+  }
+}
+
+///|
+pub fn R4Worksheet::editor_document_path(
+  self : R4Worksheet,
+  idx : Int32,
+) -> String {
+  match self.doc_paths.get(idx) {
+    Some(p) => p
+    None => ""
+  }
+}
+
+///|
+pub fn R4Worksheet::reveal_block(self : R4Worksheet, idx : Int32) -> Unit {
+  if idx < 0 || idx >= self.heights.length() {
+    return
+  }
+  let mut top = 0.0
+  for i in 0..<idx {
+    top = top + self.heights[i]
+  }
+  let bottom = top + self.heights[idx]
+  let offset = self.view.scroll_offset()
+  let view_h = self.height
+  if top < offset || bottom > offset + view_h {
+    let target = (top - 8.0).max(0.0)
+    ignore(self.jump_to_offset(target))
+  }
+}
+
+///|
+/// Applies a validated file to a specific editor block, reveals it, restores
+/// editing focus, and resets the document dirty/version/path metadata.
+pub fn R4Worksheet::apply_open_document(
+  self : R4Worksheet,
+  idx : Int32,
+  file : R4DocumentFile,
+  path : String,
+) -> Result[Unit, String] {
+  if idx < 0 || idx >= self.blocks.length() || !(self.blocks[idx] is EditorBlock) {
+    return Err("open target is not an editor block")
+  }
+  match self.set_editor_text_for_block(idx, file.text) {
+    Err(e) => Err(e)
+    Ok(_) => {
+      self.active_editor = Some(idx)
+      self.focus_editor(idx)
+      self.doc_paths.set(idx, path)
+      self.doc_dirty.set(idx, false)
+      self.doc_bom.set(idx, file.has_bom)
+      self.doc_crlf.set(idx, file.crlf)
+      self.doc_version_counter = self.doc_version_counter + 1L
+      self.doc_versions.set(idx, self.doc_version_counter)
+      self.reveal_block(idx)
+      self.last_status = "opened: " + path
+      self.dirty = true
+      Ok(())
+    }
+  }
+}
+
+///|
+/// Explicit document snapshot: None when no active/focused editor exists (a
+/// legitimate empty document is Some("")). Never substitutes "" for missing.
+pub fn R4Worksheet::document_snapshot(
+  self : R4Worksheet,
+) -> Result[(Int32, String), String] {
+  let idx = match self.focused_editor {
+    Some(i) => Some(i)
+    None => self.active_editor
+  }
+  match idx {
+    None => Err("no active document")
+    Some(i) =>
+      if i < 0 || i >= self.blocks.length() || !(self.blocks[i] is EditorBlock) {
+        Err("no active document")
+      } else {
+        match self.editors.get(i) {
+          None => Err("active editor session unavailable")
+          Some(ed) => Ok((i, ed.text()))
+        }
+      }
+  }
+}
+
+///|
+pub fn R4Worksheet::mark_document_saved(
+  self : R4Worksheet,
+  idx : Int32,
+  path : String,
+) -> Unit {
+  self.doc_paths.set(idx, path)
+  self.doc_dirty.set(idx, false)
+  self.doc_version_counter = self.doc_version_counter + 1L
+  self.doc_versions.set(idx, self.doc_version_counter)
+  self.dirty = true
+}
+
+///|
+fn R4Worksheet::document_encoding(self : R4Worksheet, idx : Int32) -> (Bool, Bool) {
+  let bom = match self.doc_bom.get(idx) {
+    Some(v) => v
+    None => false
+  }
+  let crlf = match self.doc_crlf.get(idx) {
+    Some(v) => v
+    None => false
+  }
+  (bom, crlf)
+}
+
+///|
+pub fn R4Worksheet::active_editor_id(self : R4Worksheet) -> Int32? {
+  match self.focused_editor {
+    Some(i) => Some(i)
+    None => self.active_editor
+  }
+}
+
+///|
+pub fn R4Worksheet::active_document_path(self : R4Worksheet) -> String {
+  match self.active_editor_id() {
+    Some(i) => self.editor_document_path(i)
+    None => ""
+  }
+}
+
+///|
+pub fn R4Worksheet::active_document_dirty(self : R4Worksheet) -> Bool {
+  match self.active_editor_id() {
+    Some(i) => self.editor_document_dirty(i)
+    None => false
+  }
+}
+
+///|
+pub fn R4Worksheet::active_document_version(self : R4Worksheet) -> Int64 {
+  match self.active_editor_id() {
+    Some(i) =>
+      match self.doc_versions.get(i) {
+        Some(v) => v
+        None => 0L
+      }
+    None => 0L
+  }
+}
+
+///|
+pub fn R4Worksheet::clipboard_is_native(self : R4Worksheet) -> Bool {
+  self.clipboard_is_native
+}
+
+///|
+pub fn R4Worksheet::open_document(self : R4Worksheet, text : String) -> Result[Unit, String] {
+  let idx = match self.prepare_open_target() {
+    Err(e) => return Err(e)
+    Ok(i) => i
+  }
   match self.set_editor_text_for_block(idx, text) {
     Err(e) => Err(e)
     Ok(_) => {
+      self.active_editor = Some(idx)
+      self.focus_editor(idx)
+      self.doc_dirty.set(idx, true)
       self.last_status = "opened \{text.length()} chars"
       self.dirty = true
       Ok(())
@@ -1632,9 +2323,14 @@ pub struct R4WorksheetRuntime {
   priv mut gpu_device_ptr : UInt64
   priv mut gpu_wiring_error : String
   priv mut canvas_rebuilds : Int32
+  priv mut test_open_path : String?
+  priv mut test_save_path : String?
+  priv mut test_confirm_discard : Bool
 }
 
 ///|
+/// Production runtime: uses the real native Windows clipboard/system
+/// provider from `R4SystemBridge`; there is no silent mock fallback.
 pub fn R4WorksheetRuntime::create(
   visible : Bool,
   title : String,
@@ -1643,6 +2339,43 @@ pub fn R4WorksheetRuntime::create(
   force_warp : Bool,
   block_count : Int32,
   chart_points : Int32,
+) -> Result[R4WorksheetRuntime, String] {
+  R4WorksheetRuntime::create_core(
+    visible, title, width_dip, height_dip, force_warp, block_count, chart_points,
+    None,
+  )
+}
+
+///|
+/// Isolated test constructor: same real window/render/input/IME/services
+/// wiring, but editors use an in-memory clipboard provider so automated tests
+/// never read or overwrite the user's OS clipboard.
+pub fn R4WorksheetRuntime::create_isolated(
+  visible : Bool,
+  title : String,
+  width_dip : Double,
+  height_dip : Double,
+  force_warp : Bool,
+  block_count : Int32,
+  chart_points : Int32,
+) -> Result[R4WorksheetRuntime, String] {
+  let mock = @system_services.MockSystemProvider::new()
+  R4WorksheetRuntime::create_core(
+    visible, title, width_dip, height_dip, force_warp, block_count, chart_points,
+    Some(mock),
+  )
+}
+
+///|
+fn R4WorksheetRuntime::create_core(
+  visible : Bool,
+  title : String,
+  width_dip : Double,
+  height_dip : Double,
+  force_warp : Bool,
+  block_count : Int32,
+  chart_points : Int32,
+  test_mock : @system_services.MockSystemProvider?,
 ) -> Result[R4WorksheetRuntime, String] {
   ignore(@win32_window.init_dpi_awareness())
   let win = if visible {
@@ -1670,9 +2403,32 @@ pub fn R4WorksheetRuntime::create(
     Ok(g) => g
   }
   let engine = graphics.r4_text_engine()
-  let ws = match
-    R4Worksheet::new(engine, win.width_dip(), win.height_dip(), block_count, chart_points) {
+  let system_bridge = match R4SystemBridge::new(win.hwnd()) {
     Err(e) => {
+      graphics.close()
+      win.close()
+      return Err("worksheet system services: " + e)
+    }
+    Ok(b) => b
+  }
+  let ws = match test_mock {
+    Some(mock) =>
+      R4Worksheet::new_with_mock(
+        engine, win.width_dip(), win.height_dip(), block_count, chart_points, mock,
+      )
+    None =>
+      R4Worksheet::new_with_provider(
+        engine,
+        win.width_dip(),
+        win.height_dip(),
+        block_count,
+        chart_points,
+        system_bridge.as_provider(),
+      )
+  }
+  let ws = match ws {
+    Err(e) => {
+      system_bridge.release()
       graphics.close()
       win.close()
       return Err(e)
@@ -1680,6 +2436,7 @@ pub fn R4WorksheetRuntime::create(
     Ok(w) => w
   }
   if ws.set_viewport(win.width_dip(), win.height_dip(), win.dpi()) is Err(e) {
+    system_bridge.release()
     graphics.close()
     win.close()
     return Err(e)
@@ -1687,10 +2444,6 @@ pub fn R4WorksheetRuntime::create(
   let tracer = R4FrameTracer::new(true)
   // GPU timing must be on the real render device, never a separate device.
   ignore(tracer.enable_gpu_ring_attached(graphics.borrowed_id3d11_device_ptr()))
-  let system_bridge = match R4SystemBridge::new(win.hwnd()) {
-    Ok(b) => Some(b)
-    Err(_) => None
-  }
   let mut ime_error = ""
   let ime_host = match @ime.ImeWindowHost::open_attached(win.hwnd(), true, None) {
     Ok(h) => Some(h)
@@ -1791,7 +2544,7 @@ pub fn R4WorksheetRuntime::create(
     last_input_us: 0L,
     last_dpi: win.dpi(),
     ime_host,
-    system_bridge,
+    system_bridge: Some(system_bridge),
     last_wheel_target: "page",
     last_input_kind: "",
     last_input_route: "",
@@ -1816,6 +2569,9 @@ pub fn R4WorksheetRuntime::create(
     gpu_device_ptr: 0UL,
     gpu_wiring_error: "",
     canvas_rebuilds: 0,
+    test_open_path: None,
+    test_save_path: None,
+    test_confirm_discard: true,
   }
   rt.attach_gpu_wiring(graphics.borrowed_id3d11_device_ptr())
   Ok(rt)
@@ -2082,7 +2838,13 @@ fn R4WorksheetRuntime::sync_ime_focus(self : R4WorksheetRuntime) -> Unit {
   match self.ime_host {
     Some(host) =>
       match cur {
-        Some(_) => host.notify_focus()
+        Some(_) => {
+          // Make sure the OS focus is really on our window, then notify the
+          // host's bridge (still needed for hidden/test windows where the
+          // native SetFocus cannot take effect).
+          ignore(self.win.focus())
+          host.notify_focus()
+        }
         None => host.notify_blur()
       }
     None => ()
@@ -2108,6 +2870,14 @@ fn R4WorksheetRuntime::pump_ime(self : R4WorksheetRuntime, now_us : Int64) -> In
 fn R4WorksheetRuntime::refresh_ime_candidate(self : R4WorksheetRuntime) -> Unit {
   match (self.ime_host, self.ws.focused_candidate_dip()) {
     (Some(host), Some(rect)) => {
+      // Position the composition/candidate windows only while an IME
+      // composition is active. Calling ImmSetCompositionWindow /
+      // ImmSetCandidateWindow while idle is unnecessary and some IMEs reject
+      // it, which previously surfaced as a misleading ime_error=present on
+      // every editor click while no composition existed.
+      if !self.ws.focused_editor_composing() && !host.is_composing() {
+        return
+      }
       // Re-apply every refresh: the host converts the client point with the
       // current window origin and DPI, so window moves and DPI changes update
       // the candidate even when the local rectangle is unchanged.
@@ -2127,79 +2897,159 @@ fn R4WorksheetRuntime::refresh_ime_candidate(self : R4WorksheetRuntime) -> Unit 
 }
 
 ///|
+fn R4WorksheetRuntime::confirm_discard(self : R4WorksheetRuntime) -> Bool {
+  if self.suppress_dialogs {
+    return self.test_confirm_discard
+  }
+  let title = @utf8.encode("Cairn UI")
+  let text = @utf8.encode(
+    "The active document has unsaved changes. Discard them and open another file?",
+  )
+  r4_confirm_discard_ffi(
+    self.win.hwnd(), title, title.length(), text, text.length(),
+  ) == 1
+}
+
+///|
+/// Shared reliable open path for Open dialog and Explorer HDROP: strict read
+/// with encoding validation, unsaved-change protection, apply to the captured
+/// target editor, reveal block and restore focus. Errors never overwrite the
+/// existing document.
+fn R4WorksheetRuntime::open_path_into(
+  self : R4WorksheetRuntime,
+  target : Int32,
+  path : String,
+) -> Result[Unit, String] {
+  let file = match r4_read_document_file(path) {
+    Err(e) => return Err("open failed: " + e)
+    Ok(f) => f
+  }
+  if self.ws.editor_document_dirty(target) && !self.confirm_discard() {
+    return Err("open cancelled: unsaved changes kept")
+  }
+  match self.ws.apply_open_document(target, file, path) {
+    Err(e) => Err("open failed: " + e)
+    Ok(_) => {
+      self.ws.set_status("opened: " + path)
+      self.last_focused_editor = None
+      Ok(())
+    }
+  }
+}
+
+///|
 fn R4WorksheetRuntime::handle_file_requests(
   self : R4WorksheetRuntime,
 ) -> Result[Unit, String] {
   if self.ws.take_requested_open() {
+    let target = match self.ws.prepare_open_target() {
+      Err(e) => {
+        self.ws.set_status("open failed: " + e)
+        return Ok(())
+      }
+      Ok(i) => i
+    }
     if self.suppress_dialogs {
-      self.ws.set_status("open dialog requested")
+      match self.test_open_path {
+        Some(path) =>
+          match self.open_path_into(target, path) {
+            Err(e) => self.ws.set_status(e)
+            Ok(_) => ()
+          }
+        None => self.ws.set_status("open dialog requested")
+      }
     } else {
-    match self.system_bridge {
-      None => self.ws.set_status("open failed: system services unavailable")
-      Some(bridge) => {
-        let req : @system_services.FileDialogRequest = {
-          title: "Open file",
-          filters: ["*.txt", "*.md", "*.mbt", "*.*"],
-          multiple: false,
-        }
-        match bridge.open_files(req) {
-          Ok(res) =>
-            if res.cancelled || res.paths.length() == 0 {
-              self.ws.set_status("open cancelled")
-            } else {
-              let path = res.paths[0]
-              match r4_read_text_file(path) {
-                Ok(text) => {
-                  ignore(self.ws.open_document(text))
-                  self.ws.set_status("opened: " + path)
+      match self.system_bridge {
+        None => self.ws.set_status("open failed: system services unavailable")
+        Some(bridge) => {
+          let req : @system_services.FileDialogRequest = {
+            title: "Open file",
+            filters: ["*.txt", "*.md", "*.mbt", "*.*"],
+            multiple: false,
+          }
+          match bridge.open_files(req) {
+            Ok(res) =>
+              if res.cancelled || res.paths.length() == 0 {
+                self.ws.set_status("open cancelled")
+              } else {
+                match self.open_path_into(target, res.paths[0]) {
+                  Err(e) => self.ws.set_status(e)
+                  Ok(_) => ()
                 }
-                Err(e) => self.ws.set_status(e)
               }
-            }
-          Err(e) => self.ws.set_status("open failed: " + e)
+            Err(e) => self.ws.set_status("open failed: " + e)
+          }
         }
       }
-    }
     }
   }
   if self.ws.take_requested_save() {
+    let (target, text) = match self.ws.document_snapshot() {
+      Err(e) => {
+        self.ws.set_status("save failed: " + e)
+        return Ok(())
+      }
+      Ok(v) => v
+    }
     if self.suppress_dialogs {
-      self.ws.set_status("save dialog requested")
-    } else {
-    match self.system_bridge {
-      None => self.ws.set_status("save failed: system services unavailable")
-      Some(bridge) => {
-        let text = self.ws.focused_editor_text()
-        match bridge.save_file("Save file") {
-          Ok(res) =>
-            if res.cancelled || res.paths.length() == 0 {
-              self.ws.set_status("save cancelled")
-            } else {
-              let path = res.paths[0]
-              match r4_write_text_file(path, text) {
-                Ok(_) => self.ws.set_status("saved: " + path)
-                Err(e) => self.ws.set_status(e)
-              }
+      match self.test_save_path {
+        Some(path) => {
+          let (bom, crlf) = self.ws.document_encoding(target)
+          match r4_write_document_file(path, text, bom, crlf) {
+            Err(e) => self.ws.set_status("save failed: " + e)
+            Ok(_) => {
+              self.ws.mark_document_saved(target, path)
+              self.ws.focus_editor(target)
+              self.ws.set_status("saved: " + path)
             }
-          Err(e) => self.ws.set_status("save failed: " + e)
+          }
+        }
+        None => self.ws.set_status("save dialog requested")
+      }
+    } else {
+      match self.system_bridge {
+        None => self.ws.set_status("save failed: system services unavailable")
+        Some(bridge) => {
+          match bridge.save_file("Save file") {
+            Ok(res) =>
+              if res.cancelled || res.paths.length() == 0 {
+                self.ws.set_status("save cancelled")
+              } else {
+                let path = res.paths[0]
+                let (bom, crlf) = self.ws.document_encoding(target)
+                match r4_write_document_file(path, text, bom, crlf) {
+                  Err(e) => self.ws.set_status("save failed: " + e)
+                  Ok(_) => {
+                    self.ws.mark_document_saved(target, path)
+                    self.ws.focus_editor(target)
+                    self.ws.set_status("saved: " + path)
+                  }
+                }
+              }
+            Err(e) => self.ws.set_status("save failed: " + e)
+          }
         }
       }
-    }
     }
   }
   let mut hdrop = self.win.take_drop_hdrop()
   while hdrop != 0UL {
+    let target = match self.ws.prepare_open_target() {
+      Err(e) => {
+        self.ws.set_status("drop failed: " + e)
+        hdrop = self.win.take_drop_hdrop()
+        continue
+      }
+      Ok(i) => i
+    }
     match self.system_bridge {
       Some(bridge) =>
         match bridge.handle_drop(hdrop) {
           Ok(ev) =>
             if ev.paths.length() > 0 {
-              match r4_read_text_file(ev.paths[0]) {
-                Ok(text) => {
-                  ignore(self.ws.open_document(text))
-                  self.ws.set_status("dropped: " + ev.paths[0])
-                }
+              match self.open_path_into(target, ev.paths[0]) {
                 Err(e) => self.ws.set_status(e)
+                Ok(_) => self.ws.set_status("dropped: " + ev.paths[0])
               }
             } else {
               self.ws.set_status("drop cancelled")
@@ -2771,7 +3621,31 @@ pub fn R4WorksheetRuntime::diagnostics_line(self : R4WorksheetRuntime) -> String
   } else {
     "none"
   }
-  "R4_DIAG focus=\{focus} dpi=\{self.win.dpi()} input=\{self.last_input_kind} route=\{self.last_input_route} ime_backend=\{self.ws.ime_backend()} ime_error=\{ime_error_state} composing=\{composing} preedit_len=\{preedit_len} cursor_utf16=\{cursor} candidate=\{cand} wheel_target=\{self.last_wheel_target} frame_us=\{self.last_frame_us} gpu_status=\{gpu_status} gpu_valid=\{gpu_valid} display_source=\{display_source} diagnostics=\{self.diagnostics_enabled}"
+  let ime_detail = match self.ime_host {
+    None => " ime_stage=0 ime_code=0"
+    Some(host) => {
+      let (stage_code, err_code) = host.last_error_codes()
+      let head = " ime_stage=\{stage_code} ime_code=\{err_code}"
+      match host.stats() {
+        Err(_) => head + " ime_stats=unavailable"
+        Ok(st) => {
+          let (layout, is_ime, tsf_tried, fallback) = match host.diagnostics() {
+            Ok(d) =>
+              (
+                d.keyboard_layout,
+                d.imm_is_ime,
+                d.tsf_attempted,
+                d.imm32_fallback_used,
+              )
+            Err(_) => (0, false, false, false)
+          }
+          head +
+          " ime_win_focus=\{st.focused} ime_himc=\{st.imm_himc_held} ime_setcontext=\{st.wm_ime_setcontext_count} ime_start=\{st.wm_ime_start_count} ime_comp=\{st.wm_ime_composition_count} ime_end=\{st.wm_ime_end_count} ime_notify=\{st.wm_ime_notify_count} ime_imchars=\{st.wm_ime_char_count} ime_layout=\{layout} ime_isime=\{is_ime} ime_tsf_tried=\{tsf_tried} ime_fallback=\{fallback} ime_cand_ok=\{st.imm_set_candidate_ok} ime_cand_fail=\{st.imm_set_candidate_fail} ime_comp_ok=\{st.imm_set_composition_ok} ime_comp_fail=\{st.imm_set_composition_fail}"
+        }
+      }
+    }
+  }
+  "R4_DIAG focus=\{focus} dpi=\{self.win.dpi()} input=\{self.last_input_kind} route=\{self.last_input_route} ime_backend=\{self.ws.ime_backend()} ime_error=\{ime_error_state} composing=\{composing} preedit_len=\{preedit_len} cursor_utf16=\{cursor} candidate=\{cand} wheel_target=\{self.last_wheel_target} frame_us=\{self.last_frame_us} gpu_status=\{gpu_status} gpu_valid=\{gpu_valid} display_source=\{display_source} diagnostics=\{self.diagnostics_enabled}\{ime_detail}"
 }
 
 ///|
@@ -2944,6 +3818,19 @@ pub fn R4WorksheetRuntime::toolbar_checked(self : R4WorksheetRuntime) -> Bool {
 ///|
 pub fn R4WorksheetRuntime::toolbar_slider(self : R4WorksheetRuntime) -> Double {
   self.ws.toolbar_slider
+}
+
+///|
+/// Scrolls so the block with the given index is fully visible when possible.
+pub fn R4WorksheetRuntime::reveal_block(
+  self : R4WorksheetRuntime,
+  idx : Int32,
+) -> Result[Unit, String] {
+  if idx < 0 || idx >= self.ws.blocks.length() {
+    return Err("reveal block index out of range")
+  }
+  self.ws.reveal_block(idx)
+  Ok(())
 }
 
 ///|
@@ -3855,5 +4742,126 @@ pub fn R4WorksheetRuntime::test_rebuild_gpu_canvas(
   match self.gpu_canvas {
     Some(c) => c.rebuild()
     None => Err("gpu canvas host unavailable: " + self.gpu_wiring_error)
+  }
+}
+///|
+pub fn R4WorksheetRuntime::test_set_open_path(
+  self : R4WorksheetRuntime,
+  path : String?,
+) -> Unit {
+  self.test_open_path = path
+}
+
+///|
+pub fn R4WorksheetRuntime::test_set_save_path(
+  self : R4WorksheetRuntime,
+  path : String?,
+) -> Unit {
+  self.test_save_path = path
+}
+
+///|
+pub fn R4WorksheetRuntime::test_set_confirm_discard(
+  self : R4WorksheetRuntime,
+  allow : Bool,
+) -> Unit {
+  self.test_confirm_discard = allow
+}
+
+///|
+pub fn R4WorksheetRuntime::document_path(self : R4WorksheetRuntime) -> String {
+  self.ws.active_document_path()
+}
+
+///|
+pub fn R4WorksheetRuntime::document_dirty(self : R4WorksheetRuntime) -> Bool {
+  self.ws.active_document_dirty()
+}
+
+///|
+pub fn R4WorksheetRuntime::document_version(
+  self : R4WorksheetRuntime,
+) -> Int64 {
+  self.ws.active_document_version()
+}
+
+///|
+pub fn R4WorksheetRuntime::active_editor_index(
+  self : R4WorksheetRuntime,
+) -> Int32? {
+  self.ws.active_editor_id()
+}
+
+///|
+pub fn R4WorksheetRuntime::clipboard_is_native(
+  self : R4WorksheetRuntime,
+) -> Bool {
+  self.ws.clipboard_is_native()
+}
+
+///|
+#borrow(path, data)
+extern "C" fn r4_test_write_raw_ffi(
+  path : Bytes,
+  path_len : Int32,
+  data : Bytes,
+  data_len : Int32,
+) -> Int32 = "cairn_r4_test_write_raw"
+
+///|
+#borrow(path)
+extern "C" fn r4_test_delete_ffi(
+  path : Bytes,
+  path_len : Int32,
+) -> Int32 = "cairn_r4_test_delete"
+
+///|
+/// Test-only helper: writes raw file bytes (used to create invalid-UTF-8
+/// fixtures). Never used by production document paths.
+pub fn r4_test_write_raw_file(path : String, data : Bytes) -> Bool {
+  let p = @utf8.encode(path)
+  r4_test_write_raw_ffi(p, p.length(), data, data.length()) == 1
+}
+
+///|
+/// Test-only helper: removes a test fixture file.
+pub fn r4_test_delete_file(path : String) -> Bool {
+  let p = @utf8.encode(path)
+  r4_test_delete_ffi(p, p.length()) == 1
+}
+
+///|
+/// Top pixel offset of a block in worksheet content coordinates, or None for
+/// an out-of-range index.
+pub fn R4Worksheet::block_top(self : R4Worksheet, idx : Int32) -> Double? {
+  if idx < 0 || idx >= self.heights.length() {
+    return None
+  }
+  let mut top = 0.0
+  let mut i = 0
+  while i < idx {
+    top = top + self.heights[i]
+    i = i + 1
+  }
+  Some(top)
+}
+
+///|
+/// Current height of a block in worksheet content coordinates.
+pub fn R4Worksheet::block_height(self : R4Worksheet, idx : Int32) -> Double? {
+  if idx < 0 || idx >= self.heights.length() {
+    None
+  } else {
+    Some(self.heights[idx])
+  }
+}
+
+///|
+/// Current kind of a block, or None for an out-of-range index.
+pub fn R4Worksheet::block_kind(self : R4Worksheet, idx : Int32) -> R4BlockKind? {
+  if idx < 0 || idx >= self.blocks.length() {
+    None
+  } else {
+    Some(self.blocks[idx])
   }
 }

@@ -9,6 +9,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <wchar.h>
 #include <dwmapi.h>
 #include <dxgi.h>
 #pragma comment(lib, "dwmapi.lib")
@@ -239,7 +240,301 @@ int32_t cairn_r4_write_file_utf8(
   return written == (size_t)data_len ? 1 : 0;
 }
 
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_confirm_discard(
+    uint64_t hwnd_u64,
+    moonbit_bytes_t title,
+    int32_t title_len,
+    moonbit_bytes_t text,
+    int32_t text_len) {
+  HWND owner = (HWND)(uintptr_t)hwnd_u64;
+  wchar_t *wtitle = cairn_r4_utf8_path_wide((const uint8_t *)title, title_len);
+  wchar_t *wtext = cairn_r4_utf8_path_wide((const uint8_t *)text, text_len);
+  int result = 0;
+  if (wtitle && wtext) {
+    int box = MessageBoxW(owner, wtext, wtitle,
+                          MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+    result = box == IDYES ? 1 : 0;
+  }
+  free(wtitle);
+  free(wtext);
+  return result;
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t cairn_r4_read_file_utf8_ex(
+    moonbit_bytes_t path,
+    int32_t path_len,
+    int32_t max_bytes,
+    int32_t *out_meta) {
+  wchar_t *wide;
+  HANDLE h;
+  LARGE_INTEGER size;
+  int32_t total;
+  uint8_t *buf;
+  int32_t got = 0;
+  moonbit_bytes_t out;
+  DWORD err = 0;
+  if (out_meta) {
+    out_meta[0] = 0;
+    out_meta[1] = 0;
+    out_meta[2] = 0;
+  }
+  if (!out_meta || max_bytes <= 0) {
+    if (out_meta) {
+      out_meta[2] = ERROR_INVALID_PARAMETER;
+    }
+    return moonbit_make_bytes(0, 0);
+  }
+  wide = cairn_r4_utf8_path_wide(path, path_len);
+  if (!wide) {
+    out_meta[2] = ERROR_INVALID_PARAMETER;
+    return moonbit_make_bytes(0, 0);
+  }
+  h = CreateFileW(wide, GENERIC_READ,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  free(wide);
+  if (h == INVALID_HANDLE_VALUE) {
+    out_meta[2] = (int32_t)GetLastError();
+    return moonbit_make_bytes(0, 0);
+  }
+  size.QuadPart = 0;
+  if (!GetFileSizeEx(h, &size) || size.QuadPart < 0) {
+    err = GetLastError();
+    CloseHandle(h);
+    out_meta[2] = (int32_t)(err ? err : ERROR_READ_FAULT);
+    return moonbit_make_bytes(0, 0);
+  }
+  if (size.QuadPart > (LONGLONG)max_bytes) {
+    CloseHandle(h);
+    out_meta[0] = -2; /* file too large; limit is explicit */
+    out_meta[1] = size.QuadPart > 2147483647LL ? 2147483647
+                                               : (int32_t)size.QuadPart;
+    return moonbit_make_bytes(0, 0);
+  }
+  total = (int32_t)size.QuadPart;
+  buf = (uint8_t *)malloc((size_t)(total > 0 ? total : 1));
+  if (!buf) {
+    CloseHandle(h);
+    out_meta[2] = ERROR_NOT_ENOUGH_MEMORY;
+    return moonbit_make_bytes(0, 0);
+  }
+  while (got < total) {
+    DWORD want = (DWORD)(total - got);
+    DWORD read_now = 0;
+    if (!ReadFile(h, buf + got, want, &read_now, NULL)) {
+      err = GetLastError();
+      break;
+    }
+    if (read_now == 0) {
+      err = ERROR_HANDLE_EOF;
+      break;
+    }
+    got += (int32_t)read_now;
+  }
+  CloseHandle(h);
+  if (got != total) {
+    free(buf);
+    out_meta[2] = (int32_t)(err ? err : ERROR_READ_FAULT);
+    return moonbit_make_bytes(0, 0);
+  }
+  out = moonbit_make_bytes(total, 0);
+  if (total > 0 && out) {
+    memcpy(out, buf, (size_t)total);
+  }
+  free(buf);
+  out_meta[0] = 1;
+  out_meta[1] = total;
+  return out;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_write_file_atomic_utf8(
+    moonbit_bytes_t path,
+    int32_t path_len,
+    moonbit_bytes_t data,
+    int32_t data_len,
+    int32_t *out_meta) {
+  wchar_t *wide = NULL;
+  wchar_t *temp = NULL;
+  HANDLE h = INVALID_HANDLE_VALUE;
+  static volatile LONG counter = 0;
+  size_t wide_len;
+  int32_t total_written = 0;
+  DWORD err = 0;
+  int created = 0;
+  int attempt;
+  if (out_meta) {
+    out_meta[0] = 0;
+    out_meta[1] = 0;
+    out_meta[2] = 0;
+  }
+  if (!out_meta || data_len < 0 || (data_len > 0 && !data)) {
+    if (out_meta) {
+      out_meta[2] = ERROR_INVALID_PARAMETER;
+    }
+    return 0;
+  }
+  wide = cairn_r4_utf8_path_wide(path, path_len);
+  if (!wide) {
+    out_meta[2] = ERROR_INVALID_PARAMETER;
+    return 0;
+  }
+  wide_len = wcslen(wide);
+  temp = (wchar_t *)malloc((wide_len + 64) * sizeof(wchar_t));
+  if (!temp) {
+    free(wide);
+    out_meta[2] = ERROR_NOT_ENOUGH_MEMORY;
+    return 0;
+  }
+  for (attempt = 0; attempt < 100; ++attempt) {
+    LONG seq = InterlockedIncrement(&counter);
+    swprintf(temp, wide_len + 64, L"%ls.cairn_tmp_%lu_%ld", wide,
+             (unsigned long)GetCurrentProcessId(), (long)seq);
+    h = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+      created = 1;
+      break;
+    }
+    err = GetLastError();
+    if (err != ERROR_FILE_EXISTS && err != ERROR_ALREADY_EXISTS) {
+      break;
+    }
+  }
+  if (!created || h == INVALID_HANDLE_VALUE) {
+    free(temp);
+    free(wide);
+    out_meta[2] = (int32_t)(err ? err : ERROR_CANNOT_MAKE);
+    return 0;
+  }
+  while (total_written < data_len) {
+    DWORD remain = (DWORD)(data_len - total_written);
+    DWORD chunk = remain > 1048576u ? 1048576u : remain;
+    DWORD wrote = 0;
+    if (!WriteFile(h, data + total_written, chunk, &wrote, NULL) ||
+        wrote == 0) {
+      err = GetLastError();
+      break;
+    }
+    total_written += (int32_t)wrote;
+  }
+  if (total_written == data_len && !FlushFileBuffers(h)) {
+    err = GetLastError();
+    total_written = -1;
+  }
+  if (h != INVALID_HANDLE_VALUE) {
+    if (!CloseHandle(h) && total_written == data_len) {
+      err = GetLastError();
+      total_written = -1;
+    }
+    h = INVALID_HANDLE_VALUE;
+  }
+  if (total_written != data_len) {
+    DeleteFileW(temp);
+    free(temp);
+    free(wide);
+    out_meta[2] = (int32_t)(err ? err : ERROR_WRITE_FAULT);
+    return 0;
+  }
+  if (!MoveFileExW(temp, wide,
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    err = GetLastError();
+    DeleteFileW(temp);
+    free(temp);
+    free(wide);
+    out_meta[2] = (int32_t)(err ? err : ERROR_WRITE_FAULT);
+    return 0;
+  }
+  free(temp);
+  free(wide);
+  out_meta[0] = 1;
+  out_meta[1] = total_written;
+  return 1;
+}
+
+/* Test-only helpers: write raw bytes (including invalid UTF-8) and delete a file. */
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_test_write_raw(
+    moonbit_bytes_t path,
+    int32_t path_len,
+    moonbit_bytes_t data,
+    int32_t data_len) {
+  wchar_t *wide = cairn_r4_utf8_path_wide(path, path_len);
+  HANDLE h;
+  DWORD wrote = 0;
+  if (!wide) {
+    return 0;
+  }
+  h = CreateFileW(wide, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                  FILE_ATTRIBUTE_NORMAL, NULL);
+  free(wide);
+  if (h == INVALID_HANDLE_VALUE) {
+    return 0;
+  }
+  if (data_len > 0 &&
+      (!WriteFile(h, data, (DWORD)data_len, &wrote, NULL) ||
+       (int32_t)wrote != data_len)) {
+    CloseHandle(h);
+    return 0;
+  }
+  CloseHandle(h);
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_test_delete(moonbit_bytes_t path, int32_t path_len) {
+  wchar_t *wide = cairn_r4_utf8_path_wide(path, path_len);
+  BOOL ok;
+  if (!wide) {
+    return 0;
+  }
+  ok = DeleteFileW(wide);
+  free(wide);
+  return ok ? 1 : 0;
+}
+
 #else
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_test_write_raw(
+    moonbit_bytes_t path, int32_t path_len, moonbit_bytes_t data,
+    int32_t data_len) {
+  (void)path; (void)path_len; (void)data; (void)data_len;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_test_delete(moonbit_bytes_t path, int32_t path_len) {
+  (void)path; (void)path_len;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_confirm_discard(
+    uint64_t hwnd_u64, moonbit_bytes_t title, int32_t title_len,
+    moonbit_bytes_t text, int32_t text_len) {
+  (void)hwnd_u64; (void)title; (void)title_len; (void)text; (void)text_len;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t cairn_r4_read_file_utf8_ex(
+    moonbit_bytes_t path, int32_t path_len, int32_t max_bytes,
+    int32_t *out_meta) {
+  (void)path; (void)path_len; (void)max_bytes;
+  if (out_meta) { out_meta[0] = 0; out_meta[1] = 0; out_meta[2] = 95; }
+  return moonbit_make_bytes(0, 0);
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_write_file_atomic_utf8(
+    moonbit_bytes_t path, int32_t path_len, moonbit_bytes_t data,
+    int32_t data_len, int32_t *out_meta) {
+  (void)path; (void)path_len; (void)data; (void)data_len;
+  if (out_meta) { out_meta[0] = 0; out_meta[1] = 0; out_meta[2] = 95; }
+  return 0;
+}
 
 MOONBIT_FFI_EXPORT
 moonbit_bytes_t cairn_r4_read_file_utf8(
