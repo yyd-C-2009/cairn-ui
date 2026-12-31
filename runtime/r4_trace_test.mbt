@@ -95,7 +95,7 @@ test "r4 tracing correlates ids, polls async gpu timestamps and exports jsonl" {
     "\"presented_seq\":42",
     "\"display_state\":\"",
     "\"display_event_valid\":false",
-    "\"queue_mode\":\"unknown\"",
+    "\"queue_mode\":\"task_queue\"",
     "\"phase_layout_us\":500",
     "\"gpu_status\":\"",
     "\"gpu_attached\":false",

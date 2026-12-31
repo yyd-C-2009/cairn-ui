@@ -388,6 +388,10 @@ if (-not $functionalOk -or $rows.Count -eq 0) {
   $acceptance = 'FAIL'; $exitCode = 3
 } elseif (-not $gpuMeasurementValid -or -not $productionIntegrationOk) {
   $acceptance = 'BLOCKED'; $exitCode = 4
+} elseif (-not $displayEvidenceAvailable -or -not $inputEvidenceAvailable) {
+  # Missing display/input correlation evidence is insufficient evidence, never
+  # a pass and never merely "pending approval".
+  $acceptance = 'BLOCKED'; $exitCode = 4
 } elseif (-not $displayCandidateOk -or -not $inputCandidateOk) {
   if (-not $candidateApproved) {
     $acceptance = 'PENDING_APPROVAL'; $exitCode = 5

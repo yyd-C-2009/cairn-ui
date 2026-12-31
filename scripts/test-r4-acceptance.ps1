@@ -183,7 +183,7 @@ Assert-True ($r.Json.frame_gate_ok -eq $true) 'wall fail fixture frame gate expe
 # 4. Exact boundary 16667 passes, 16668 fails.
 $boundRows = @()
 for ($i = 1; $i -le 20; $i++) {
-  $boundRows += New-R4Row -Seq $i -InUs 100 -State 0 -Layout 0 -Draw 0 -Present 16567 -Wall 16667
+  $boundRows += New-R4Row -Seq $i -InUs 100 -State 0 -Layout 0 -Draw 0 -Present 16567 -Wall 16667 -DisplayValid $true
 }
 $bound = Write-Fixture 'boundary_16667.jsonl' $boundRows
 $r = Invoke-Summary $bound -Enforce
@@ -261,6 +261,15 @@ $r = Invoke-Summary $partial -Enforce
 Assert-True ($r.Code -eq 4) "partial corrupt expected 4 got $($r.Code)"
 Assert-True ($r.Json.skipped_lines -ge 1) 'partial corrupt skipped count missing'
 Assert-True ($r.Json.trace_valid -eq $false) 'partial corrupt trace_valid expected false'
+
+# 12b. Missing display evidence is BLOCKED (insufficient measurement evidence).
+$noDispRows = @()
+for ($i = 1; $i -le 20; $i++) { $noDispRows += New-R4Row -Seq $i -DisplayValid $false }
+$noDisp = Write-Fixture 'missing_display_evidence.jsonl' $noDispRows
+$r = Invoke-Summary $noDisp -Enforce
+Assert-True ($r.Code -eq 4) "missing display evidence expected 4 got $($r.Code)"
+Assert-True ($r.Json.acceptance_status -eq 'BLOCKED') "missing display evidence status expected BLOCKED got $($r.Json.acceptance_status)"
+Assert-True ($r.Json.display_samples -eq 0) 'missing display evidence samples expected 0'
 
 # 13. NaN / Infinity / out-of-range.
 $badNum = Write-Fixture 'nan_inf.jsonl' @((New-R4Row -Seq 1), (New-R4Row -Seq 2 -BadNumber $true))
