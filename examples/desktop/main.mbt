@@ -146,6 +146,14 @@ fn run_smoke(force_warp : Bool) -> Unit {
     }
     Err(e) => sm_expect(false, "r4 ui smoke failed: " + e)
   }
+  match rt.r4_virtual_smoke_line() {
+    Ok(line) => {
+      println(line)
+      sm_expect(line.contains("parity=identical"), "r4 virtual parity mismatch")
+      sm_expect(!line.contains("reason=initial"), "r4 virtual did not scroll incrementally")
+    }
+    Err(e) => sm_expect(false, "r4 virtual smoke failed: " + e)
+  }
   sm_expect(rt.window_hwnd() != 0UL, "window HWND is null")
   sm_expect(rt.window_width_px() > 0, "window width is zero")
   let mut now = @task_queue.monotonic_time_us()

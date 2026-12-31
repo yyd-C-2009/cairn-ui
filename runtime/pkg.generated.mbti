@@ -82,6 +82,7 @@ pub fn DesktopRuntime::r4_trace_jsonl(Self) -> String
 pub fn DesktopRuntime::r4_trace_records(Self) -> Array[R4FrameRecord]
 pub fn DesktopRuntime::r4_trace_summary_line(Self) -> String
 pub fn DesktopRuntime::r4_ui_smoke_line(Self) -> Result[String, String]
+pub fn DesktopRuntime::r4_virtual_smoke_line(Self) -> Result[String, String]
 pub fn DesktopRuntime::read_offscreen_pixel_at_dip(Self, Double, Double) -> Result[UInt32, String]
 pub fn DesktopRuntime::recovery_count(Self) -> Int32
 pub fn DesktopRuntime::removable_bounds(Self) -> @contracts.Rect?
@@ -234,6 +235,31 @@ pub(all) struct R4LayoutReport {
   height : Double
 }
 
+pub(all) struct R4ReuseReport {
+  first : Int32
+  last_exclusive : Int32
+  active_nodes : Int32
+  created : Int32
+  reused : Int32
+  released : Int32
+  top_spacer : Double
+  bottom_spacer : Double
+  redraw_full : Bool
+  redraw_reason : String
+  repaint_area : Double
+  damage_rects : Int32
+  prefix_queries : Int32
+  anchor_key : Int64
+  scroll_offset : Double
+}
+
+pub(all) struct R4ScrollReport {
+  offset : Double
+  consumed_dip : Double
+  residual_dip : Double
+  needs_next_frame : Bool
+}
+
 pub(all) struct R4ThemeReport {
   invalidation : String
   relayout_required : Bool
@@ -281,6 +307,50 @@ pub fn R4UiSurface::set_theme_token(Self, String, @theme.TokenValue) -> Unit
 pub fn R4UiSurface::slider_value(Self) -> Int32
 pub fn R4UiSurface::theme_mode_name(Self) -> String
 pub fn R4UiSurface::widget_bounds(Self, Int32) -> @contracts.Rect?
+
+pub struct R4VirtualView {
+  // private fields
+}
+pub fn R4VirtualView::active_node_count(Self) -> Int32
+pub fn R4VirtualView::append_row(Self, Int64, Double?) -> Result[Int32, String]
+pub fn R4VirtualView::correct_row_height(Self, Int32, Double) -> Result[Double, String]
+pub fn R4VirtualView::created_total(Self) -> Int32
+pub fn R4VirtualView::enable_pixel_parity(Self, Bool) -> Unit
+pub fn R4VirtualView::full_redraws(Self) -> Int32
+pub fn R4VirtualView::incremental_redraws(Self) -> Int32
+pub fn R4VirtualView::inject_extra_damage_for_test(Self, Int32) -> Unit
+pub fn R4VirtualView::jump_to_end(Self) -> Result[Unit, String]
+pub fn R4VirtualView::jump_to_key(Self, Int64, Bool) -> Result[Unit, String]
+pub fn R4VirtualView::jump_to_offset(Self, Double) -> Result[Unit, String]
+pub fn R4VirtualView::last_pixel_diff(Self) -> (Bool, Int32)
+pub fn R4VirtualView::max_scroll_offset(Self) -> Double
+pub fn R4VirtualView::new(Double, Int32, Double, Double, Double) -> Result[Self, String]
+pub fn R4VirtualView::note_device_generation(Self, Int32) -> Unit
+pub fn R4VirtualView::prefix_query_count(Self) -> Int32
+pub fn R4VirtualView::redraw_full(Self) -> Bool
+pub fn R4VirtualView::redraw_reason(Self) -> String
+pub fn R4VirtualView::released_total(Self) -> Int32
+pub fn R4VirtualView::repaint_area(Self) -> Double
+pub fn R4VirtualView::reused_total(Self) -> Int32
+pub fn R4VirtualView::row_node_id(Self, Int64) -> Int32?
+pub fn R4VirtualView::row_rect(Self, Int64) -> @contracts.Rect?
+pub fn R4VirtualView::row_texture_of(Self, Int64) -> (Int32, Int32, Bool)?
+pub fn R4VirtualView::scroll_offset(Self) -> Double
+pub fn R4VirtualView::set_count(Self, Int32) -> Unit
+pub fn R4VirtualView::set_dpi(Self, Int32) -> Result[Unit, String]
+pub fn R4VirtualView::set_smooth_inertia(Self, Bool, Bool, Double) -> Result[Unit, String]
+pub fn R4VirtualView::set_viewport(Self, Double, Double) -> Result[Unit, String]
+pub fn R4VirtualView::spatial_len(Self) -> Int32
+pub fn R4VirtualView::stop_animation(Self) -> Unit
+pub fn R4VirtualView::sync(Self) -> Result[R4ReuseReport, String]
+pub fn R4VirtualView::texture_allocations(Self) -> Int32
+pub fn R4VirtualView::texture_invalidations(Self) -> Int32
+pub fn R4VirtualView::texture_live(Self) -> Int32
+pub fn R4VirtualView::tick(Self, Int64) -> Result[Bool, String]
+pub fn R4VirtualView::total_height(Self) -> Double
+pub fn R4VirtualView::tree_live_nodes(Self) -> Int32
+pub fn R4VirtualView::wheel(Self, Double, Int64) -> Result[R4ScrollReport, String]
+pub fn R4VirtualView::wheel_step_dip(Self) -> Double
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RecoveryCategory {

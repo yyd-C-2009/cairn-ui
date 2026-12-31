@@ -1385,3 +1385,52 @@ pub fn DesktopRuntime::r4_ui_smoke_line(self : DesktopRuntime) -> Result[String,
     "R4_UI controls=3 clicks=\{clicks} ops=\{ops} layout_nodes=\{stats.total_nodes} recomputed=\{stats.recomputed_nodes}",
   )
 }
+
+///|
+/// Production R4.3 check: variable-height virtual list over the runtime node
+/// pool with wheel scrolling, reuse plan, incremental redraw parity against a
+/// full reference frame and bounded texture/node resources.
+pub fn DesktopRuntime::r4_virtual_smoke_line(self : DesktopRuntime) -> Result[String, String] {
+  if self.closed {
+    return Err("runtime is closed")
+  }
+  let view = match R4VirtualView::new(28.0, 4, 320.0, 160.0, @c.R3_DEFAULT_WHEEL_STEP_DIP) {
+    Err(e) => return Err(e)
+    Ok(v) => v
+  }
+  view.set_count(400)
+  for i in 0..<400 {
+    ignore(view.correct_row_height(i, 20.0 + (i % 5).to_double() * 4.0))
+  }
+  view.enable_pixel_parity(true)
+  ignore(view.sync())
+  ignore(view.jump_to_offset(300.0))
+  ignore(view.sync())
+  let tex_before = view.texture_allocations()
+  let r0 = match view.wheel(-0.5, 10_000L) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  let rep = match view.sync() {
+    Err(e) => return Err(e)
+    Ok(r) => r
+  }
+  let (identical, mismatches) = view.last_pixel_diff()
+  let created = view.created_total()
+  let released = view.released_total()
+  let active = view.active_node_count()
+  let reason = rep.redraw_reason
+  let full = rep.redraw_full
+  let area = rep.repaint_area
+  let live = view.texture_live()
+  if full || !identical || mismatches != 0 || active <= 0 ||
+    live != active || created - released != active {
+    return Err(
+      "r4 virtual self-check failed: full=\{full} reason=\{reason} identical=\{identical} mismatches=\{mismatches} active=\{active} live=\{live} created=\{created} released=\{released}",
+    )
+  }
+  let _ = tex_before
+  Ok(
+    "R4_VIRTUAL active=\{active} created=\{created} released=\{released} reason=\{reason} parity=identical area=\{area} textures_live=\{live}",
+  )
+}
