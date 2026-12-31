@@ -171,6 +171,10 @@ pub struct LayoutEngine {
   priv mut stat_recomputed : Int32
   priv mut stat_reused : Int32
   priv mut stat_hits : Int32
+  priv mut set_children_ancestor_visits : Int32
+  priv mut set_children_child_visits : Int32
+  priv mut set_children_dedup_checks : Int32
+  priv mut set_children_detach_visits : Int32
   priv mut last_stats : LayoutStats
   priv mut last_bounds : Array[@c.LayoutResult]
 }
@@ -209,6 +213,10 @@ pub fn LayoutEngine::new() -> LayoutEngine {
     stat_recomputed: 0,
     stat_reused: 0,
     stat_hits: 0,
+    set_children_ancestor_visits: 0,
+    set_children_child_visits: 0,
+    set_children_dedup_checks: 0,
+    set_children_detach_visits: 0,
     last_stats: empty_stats,
     last_bounds: [],
   }
@@ -392,7 +400,25 @@ pub fn LayoutEngine::set_children(
       return Err("cannot add children to a Leaf node")
     }
   }
+  // Build the parent's ancestor set once: O(h) expected hash work. A child in
+  // this set (parent itself or any ancestor) would close a cycle.
+  let ancestors : Set[Int32] = Set([])
+  let mut cur = parent.value
+  while cur != 0 {
+    self.set_children_ancestor_visits = self.set_children_ancestor_visits + 1
+    ancestors.insert(cur)
+    let next_parent = self.nodes[cur].parent
+    if next_parent == cur {
+      break
+    }
+    cur = next_parent
+  }
+  // Validate every child before mutating the tree. The hash set makes dedup
+  // O(k) expected, and ancestor membership is O(1) expected per child, giving
+  // O(k + h) validation plus O(old children) commit.
+  let seen : Set[Int32] = Set([])
   for i in 0..<children.length() {
+    self.set_children_child_visits = self.set_children_child_visits + 1
     let child = children[i]
     if !self.contains(child) {
       return Err("invalid child NodeId: \{child.value}")
@@ -404,17 +430,17 @@ pub fn LayoutEngine::set_children(
     if existing_parent != 0 && existing_parent != parent.value {
       return Err("child already has a different parent")
     }
-    if self.is_ancestor(child.value, parent.value) {
+    if ancestors.contains(child.value) {
       return Err("adding child would create a cycle")
     }
-    for j in 0..<i {
-      if children[j].value == child.value {
-        return Err("duplicate child NodeId: \{child.value}")
-      }
+    self.set_children_dedup_checks = self.set_children_dedup_checks + 1
+    if !seen.insert_and_check(child.value) {
+      return Err("duplicate child NodeId: \{child.value}")
     }
   }
   // Validation passed; detach old children and attach the new list.
   for old in self.nodes[parent.value].children {
+    self.set_children_detach_visits = self.set_children_detach_visits + 1
     if old.value != parent.value {
       self.nodes[old.value].parent = 0
     }

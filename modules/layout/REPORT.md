@@ -137,3 +137,62 @@ Total tests: 18, passed: 18, failed: 0.
 - B03 组件树需与布局节点共享/映射正整数 `NodeId`（0 保留为无目标）：可用 `add_node`/`add_leaf`/`add_row`/`add_column` 创建节点，用 `set_children`/`add_child`/`remove_child` 同步子节点顺序，用 `set_style`/`invalidate` 同步脏状态；结构或样式变化会自动向祖先传播脏标记。
 - 每帧调用 `compute(root, constraints)` 获取所有节点绝对 bounds 与 `LayoutStats`；若只需根结果可直接调用 `@c.Layout::layout(engine, root, constraints)`；单节点查询可用 `last_bounds_of(node)`。B04 命中测试/B05 绘制可使用 `LayoutOutput.bounds`，B08 统计可使用 `LayoutStats` 的重算/复用计数。
 - 当前无契约阻塞；未修改任何公共契约文件。
+
+---
+
+## R3.1.1 整改（`set_children` 批量校验）
+
+### 输入规模、调用频率与边界
+
+- 输入：父节点 `parent` 与待挂载孩子数组 `children`，记孩子数 `k = children.length()`，父节点到根的链长 `h`（父节点自身计入祖先集合，故祖先集合大小 `h + 1`），原孩子数 `old = nodes[parent].children.length()`。
+- 调用频率：树结构编辑入口，由 B03 / R4 组件树在批量同步孩子列表时调用，不在每帧布局热路径上；布局热路径 `layout_node` 未改动。
+- 硬上限：受 arena 数组长度与 MoonBit 数组/`Int32` 索引上限约束；不新增尺寸算术，无浮点溢出路径。`k`、`h`、`old` 均为现有数组长度，复杂度线性。
+- 顺序与稳定性：孩子顺序严格保持输入数组顺序；先按输入顺序逐项校验，遇到第一个非法项即返回 `Err`；哈希集合只用于成员判断与去重，不迭代输出，结果与哈希遍历顺序无关。
+- 缓存失效：只有全部校验通过并实际提交新孩子列表后，才调用原有 `mark_dirty(parent)` 向祖先传播脏标记；任何 `Err` 路径不修改节点、不修改父指针、不调用 `mark_dirty`，因此原树几何与缓存状态保持不变。
+
+### 算法与数据结构
+
+`modules/layout/layout.mbt` 中 `LayoutEngine::set_children`：
+
+1. 校验 `parent` 存在；若 `parent` 为 `Leaf` 且 `k > 0`，按原错误返回。
+2. 一次生成父节点祖先集合：从 `parent` 沿 `parent` 指针迭代上行到 `0`，把每个节点 ID 插入 `Set[Int32]`（预置 `Set([])`，使用核心库哈希集合，期望 O(1) 成员检查）。同一节点不会重复处理；带 `next_parent == cur` 的防御性断链保护。
+3. 逐项校验孩子（只读）：检查 `contains(child)`、`child != parent`（保留原错误文本）、`child.parent` 为 `0` 或等于当前 `parent`、`ancestors.contains(child)` 判环、以及 `Set[Int32] seen` 的 `insert_and_check` 判重复。全部校验完成前不写任何节点字段。
+4. 校验通过后提交：遍历旧孩子清父指针（保留原有的自父防御判断），按输入顺序构造新孩子数组 `next` 并写回 `parent` 指针与 `children`，最后 `mark_dirty(parent)`。
+
+新旧差异：旧实现每项孩子调用 `is_ancestor(child, parent)` 重走父链 O(h)，并用 `for j in 0..<i` 逐对比较去重 O(k²)；新实现只走上行链一次 O(h)，去重与祖先判环均为哈希集合期望 O(1) 每次。
+
+### 复杂度与临时内存
+
+- 期望时间复杂度：祖先集合构建 O(h)，逐项校验 O(k)，旧孩子摘除与写回 O(old)，`mark_dirty(parent)` O(h)，合计 **O(k + h + old)**（哈希操作按期望 O(1) 计）；最坏情况（哈希碰撞）按库实现退化，但不再有嵌套 `k × h` 或 `k²` 循环。
+- 临时内存：期望额外 O(k + h) 个集合条目（`ancestors` 最多 `h + 1`，`seen` 最多 `k`），加新孩子数组 `next` 的 O(k)；均为 GC 管理的临时对象，不引入原生内存或显式释放责任。旧实现额外内存为 `next` 的 O(k)。
+- 对照反例规模：`k = 64, h = 24` 时，旧实现祖先检查约 `64 × 25 = 1600` 次，新实现固定 25 次；计数测试直接断言祖先访问 `== h + 1`，`k` 从 8 增到 64 时祖先访问不随 `k` 增长。
+
+### 反例与拒绝后不变性
+
+- 重复 ID：`[c, d, c]`、`[a, b, a]`（其中 `a/b` 已是同一父节点的孩子）；在批次末尾重复时仍返回 `Err("duplicate child NodeId")`，且 `c/d` 不得被部分挂载。
+- 祖先/后代冲突：`parent` 的父节点、祖父节点作为孩子（直接或更深祖先）命中祖先集合返回环错误；已有不同父节点的后代（`grand` 的父为 `old`）作为孩子返回不同父错误；外部其他父节点的 `foreign` 同样拒绝。
+- 环：自己作为自己孩子、父节点作为孩子、根作为孩子均拒绝；祖先集合一次生成后所有孩子共享，不存在校验过程中树变化导致的集合过期。
+- 拒绝后原树不变：每次非法调用后断言 `child_ids(parent)` 与原孩子顺序一致、旧子节点与后代父指针未变、合法前缀中的新节点仍为 `parent = 0`、原布局输出逐字段相同且缓存仍命中（`recomputed_nodes == 0`）；白盒测试进一步断言拒绝路径 `detach_visits == 0`。
+- 允许情形：同一父节点下重排已有孩子（如 `[b, a]`）仍成功；`k = 0` 清空孩子并触发脏标记的既有语义保持。
+
+### 验证结果
+
+在 worktree `C:/workspace/Projects/cairnui/.r311-workers/layout`（HEAD `311dbbe`，仅改动 `modules/layout/`）执行：
+
+- `moon check --target native`：exit 0，0 errors（重定向检查；私有字段对公开 mbti 无影响）。
+- `moon test --target native modules/layout`：exit 0，`Total tests: 23, passed: 23, failed: 0.`（基线 18 条全部保留，新增 2 条黑盒 + 3 条白盒，共 5 条）。
+- `moon test --target native --release modules/layout`：exit 0，`Total tests: 23, passed: 23, failed: 0.`。
+- `moon fmt modules/layout`：exit 0；`git status --short` 仅显示 `modules/layout/layout.mbt`、`modules/layout/layout_test.mbt`、`modules/layout/layout_wbtest.mbt`、`modules/layout/REPORT.md`；`pkg.generated.mbti` 未变，公开 API 兼容。
+
+新增测试：
+
+- 黑盒 `layout_test.mbt`：`set_children rejects duplicate ids and keeps the old tree intact`、`set_children rejects ancestor descendant conflicts and cycles without mutation`（重复 ID、祖先/后代冲突、环、拒绝后树与缓存不变、合法重排）。
+- 白盒 `layout_wbtest.mbt`：`R3.1.1 set_children visit counts stay linear in k and h`（`k = 8/16/32/64`、`h = 25`，逐项断言祖先/孩子/去重/摘除计数精确值）、`R3.1.1 ancestor set visits scale with depth only`（`h = 9/17/33`）、`R3.1.1 rejected set_children has zero detach visits and no mutation`（批次末尾重复、深层祖先、不同父后代拒绝时零摘除与父指针不变）。
+- 私有计数器 `set_children_ancestor_visits / child_visits / dedup_checks / detach_visits` 仅用于白盒测试，不进入公开结构 `LayoutStats` 与 `pkg.generated.mbti`。
+
+### R4 接入点与剩余边界
+
+- 接入点：直接调用现有公开 `LayoutEngine::set_children(parent, children)` 完成整批孩子替换，无需新接口；B03 组件树同步孩子列表、R4 编辑器重建子树时建议优先使用批量入口，避免多次 `add_child/remove_child` 触发重复校验与脏传播。
+- 公开 API 无差异：未删除/改名任何公开类型、函数或字段，未修改 `contracts` 公共契约；私有字段增加不影响外部消费者。
+- 边界说明：仍保持单父树约束（节点已有其他父节点时拒绝，不支持共享多父节点）；`set_children` 仍是全量替换语义，若 R4 出现高频小增量孩子变更，可在不改变本 API 语义的前提下另行设计增量补丁入口，并以本批的集合访问计数测试作为复杂度基线。
+- 未测项：未对哈希集合最坏碰撞情形做对抗性输入测试（核心库实现决定）；未统计堆字节数，仅给出静态 O(k + h) 条目上界；`remove_child` / `clear_children` 等既有路径未在本包整改范围内改动。

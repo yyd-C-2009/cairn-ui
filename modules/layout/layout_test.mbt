@@ -534,3 +534,97 @@ test "zero sized child keeps gap spacing and output queries work" {
   }
   assert_eq(eng.node_count(), 3)
 }
+
+///|
+fn assert_child_list(
+  eng : LayoutEngine,
+  parent : @c.NodeId,
+  expected : Array[Int32],
+) -> Unit raise {
+  let ids = eng.child_ids(parent)
+  assert_eq(ids.length(), expected.length())
+  for i in 0..<expected.length() {
+    assert_eq(ids[i].value, expected[i])
+  }
+}
+
+///|
+test "set_children rejects duplicate ids and keeps the old tree intact" {
+  let eng = LayoutEngine::new()
+  let row = eng.add_row()
+  let a = eng.add_leaf(10.0, 10.0)
+  let b = eng.add_leaf(20.0, 10.0)
+  let c = eng.add_leaf(30.0, 10.0)
+  let d = eng.add_leaf(40.0, 10.0)
+  eng.set_children(row, [a, b]).unwrap()
+  let constraints = exact(200.0, 20.0)
+  let before = eng.compute(row, constraints).unwrap()
+  assert_child_list(eng, row, [a.value, b.value])
+  // Duplicate among new nodes: c/d must not stay attached after rejection.
+  assert_true(is_err_unit(eng.set_children(row, [c, d, c])))
+  assert_child_list(eng, row, [a.value, b.value])
+  // Duplicate of an existing child of the same parent.
+  assert_true(is_err_unit(eng.set_children(row, [a, b, a])))
+  assert_child_list(eng, row, [a.value, b.value])
+  let after = eng.compute(row, constraints).unwrap()
+  assert_same_output(before, after)
+  // Rejected edits must not dirty the cache or partially attach nodes.
+  assert_eq(after.stats.recomputed_nodes, 0)
+  assert_eq(after.stats.reused_nodes, 3)
+  let row2 = eng.add_row()
+  eng.add_child(row2, c).unwrap()
+  eng.add_child(row2, d).unwrap()
+  // Reordering existing children of the same parent remains valid.
+  eng.set_children(row, [b, a]).unwrap()
+  assert_child_list(eng, row, [b.value, a.value])
+}
+
+///|
+test "set_children rejects ancestor descendant conflicts and cycles without mutation" {
+  let eng = LayoutEngine::new()
+  let root = eng.add_row()
+  let mid = eng.add_row()
+  let parent = eng.add_row()
+  let old = eng.add_row()
+  let grand = eng.add_leaf(5.0, 5.0)
+  let fresh = eng.add_leaf(12.0, 6.0)
+  let other = eng.add_row()
+  let foreign = eng.add_leaf(7.0, 7.0)
+  eng.set_children(root, [mid]).unwrap()
+  eng.set_children(mid, [parent]).unwrap()
+  eng.set_children(parent, [old]).unwrap()
+  eng.set_children(old, [grand]).unwrap()
+  eng.add_child(other, foreign).unwrap()
+  let constraints = exact(200.0, 100.0)
+  let before = eng.compute(root, constraints).unwrap()
+  // Self, ancestor at distance 1, and ancestor at distance >1 (cycles).
+  assert_true(is_err_unit(eng.set_children(parent, [parent])))
+  assert_child_list(eng, parent, [old.value])
+  assert_true(is_err_unit(eng.set_children(parent, [mid])))
+  assert_child_list(eng, parent, [old.value])
+  assert_true(is_err_unit(eng.set_children(parent, [root])))
+  assert_child_list(eng, parent, [old.value])
+  // Descendant that already has a parent, and node owned by another parent.
+  assert_true(is_err_unit(eng.set_children(parent, [grand])))
+  assert_child_list(eng, parent, [old.value])
+  assert_true(is_err_unit(eng.set_children(parent, [foreign])))
+  assert_child_list(eng, parent, [old.value])
+  // Valid prefix followed by a rejected item must not partially commit.
+  assert_true(is_err_unit(eng.set_children(parent, [fresh, mid])))
+  assert_child_list(eng, parent, [old.value])
+  assert_true(is_err_unit(eng.set_children(parent, [fresh, grand])))
+  assert_child_list(eng, parent, [old.value])
+  assert_true(is_err_unit(eng.set_children(parent, [fresh, fresh])))
+  assert_child_list(eng, parent, [old.value])
+  assert_true(is_err_unit(eng.set_children(parent, [fresh, { value: 999, }])))
+  assert_child_list(eng, parent, [old.value])
+  assert_child_list(eng, old, [grand.value])
+  assert_child_list(eng, mid, [parent.value])
+  assert_child_list(eng, root, [mid.value])
+  let after = eng.compute(root, constraints).unwrap()
+  assert_same_output(before, after)
+  assert_eq(after.stats.recomputed_nodes, 0)
+  // fresh was never attached despite appearing in rejected lists.
+  let sink = eng.add_row()
+  eng.add_child(sink, fresh).unwrap()
+}
