@@ -1,11 +1,23 @@
 # Cairn UI
 
-Windows / MoonBit native desktop UI stack. The `integration/desktop` branch
-wires all 14 module packages into the `runtime` composition package and an
-interactive `examples/desktop` program. See `docs/integration.md` for source
-lock audit, rename log, staged tests, hardware evidence and unresolved items.
-`TASKS.md`, `DSH.md`, `MOON365.md` and module `REPORT.md` files remain as
-historical R0/R1 records; `R2.lock` records the locked module commits.
+面向 Windows 的 MoonBit 原生桌面 UI 框架，包含窗口、布局、文本编辑、图表与渲染模块。[Cairn Measure R5](apps/cairn-measure) 是基于该框架的实验数据工作区。
+
+## 运行 Cairn Measure R5
+
+准备 Git、MoonBit 原生工具链、Windows SDK、C/C++ 编译环境和 Node.js 24。以下 PowerShell 命令从同一工作目录取得两个项目。请保留目录层级，应用通过 moon.work 引用本地计算内核。
+
+~~~powershell
+git clone https://github.com/yyd-C-2009/cairn-measure.git
+git clone https://github.com/yyd-C-2009/cairn-ui.git cairnui/cairn-ui
+cd cairnui/cairn-ui
+./scripts/setup-mathjax.ps1
+cd apps/cairn-measure
+moon run --target native --release . -- --open mathjax-demo.cmeasure
+~~~
+
+[单摆演示](apps/cairn-measure/mathjax-demo.cmeasure)包含公式和图表。打开「帮助 → 补全/帮助」浏览语言目录，输入函数名筛选，按 Esc 关闭。[基础使用指南](https://github.com/yyd-C-2009/cairn-measure/blob/main/docs/GETTING-STARTED.md)介绍测量量与计算公式。[MathJax 依赖说明](tools/mathjax/THIRD_PARTY_NOTICES.md)列出第三方组件。
+
+仅开发框架时，在仓库根目录运行 `moon check --target native` 和 `moon test --target native`。框架示例见 [examples/desktop](examples/desktop)。
 
 ## Module packages
 
