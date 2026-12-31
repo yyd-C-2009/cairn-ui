@@ -1,0 +1,98 @@
+﻿[
+    {
+        "scenario":  "open-edit-pendulum",
+        "doc":  "pendulum.cmeasure",
+        "repeats":  5,
+        "launch_to_result_p50_ms":  1095,
+        "launch_to_result_p95_ms":  1159,
+        "launch_to_result_p99_ms":  1159,
+        "total_process_p50_ms":  2361,
+        "peak_working_set_p50_mb":  106.01,
+        "peak_working_set_max_mb":  107.91,
+        "frames_p50":  1
+    },
+    {
+        "scenario":  "long-doc-webtour",
+        "doc":  "web-tour.cmeasure",
+        "repeats":  5,
+        "launch_to_result_p50_ms":  1269,
+        "launch_to_result_p95_ms":  1338,
+        "launch_to_result_p99_ms":  1338,
+        "total_process_p50_ms":  2488,
+        "peak_working_set_p50_mb":  125.72,
+        "peak_working_set_max_mb":  125.98,
+        "frames_p50":  1
+    },
+    {
+        "scenario":  "scroll-webtour",
+        "doc":  "web-tour.cmeasure",
+        "repeats":  5,
+        "launch_to_result_p50_ms":  2212,
+        "launch_to_result_p95_ms":  2288,
+        "launch_to_result_p99_ms":  2288,
+        "total_process_p50_ms":  2509,
+        "peak_working_set_p50_mb":  130.01,
+        "peak_working_set_max_mb":  131.2,
+        "frames_p50":  14
+    },
+    {
+        "scenario":  "chart-r31-data",
+        "doc":  "r31-data.cmeasure",
+        "repeats":  5,
+        "launch_to_result_p50_ms":  1159,
+        "launch_to_result_p95_ms":  1375,
+        "launch_to_result_p99_ms":  1375,
+        "total_process_p50_ms":  2382,
+        "peak_working_set_p50_mb":  111.66,
+        "peak_working_set_max_mb":  112.82,
+        "frames_p50":  1
+    },
+    {
+        "scenario":  "formula-batch-24",
+        "doc":  "formula-batch.cmeasure",
+        "repeats":  5,
+        "launch_to_result_p50_ms":  1078,
+        "launch_to_result_p95_ms":  1196,
+        "launch_to_result_p99_ms":  1196,
+        "total_process_p50_ms":  2336,
+        "peak_working_set_p50_mb":  111.28,
+        "peak_working_set_max_mb":  112.32,
+        "frames_p50":  25
+    },
+    {
+        "scenario":  "fit-nist-misra1a",
+        "doc":  "nist-misra1a.cmeasure",
+        "repeats":  5,
+        "launch_to_result_p50_ms":  1129,
+        "launch_to_result_p95_ms":  1192,
+        "launch_to_result_p99_ms":  1192,
+        "total_process_p50_ms":  2356,
+        "peak_working_set_p50_mb":  112.35,
+        "peak_working_set_max_mb":  112.75,
+        "frames_p50":  1
+    },
+    {
+        "scenario":  "fit-spectrum-r33",
+        "doc":  "r33-spectra.cmeasure",
+        "repeats":  5,
+        "launch_to_result_p50_ms":  1097,
+        "launch_to_result_p95_ms":  1143,
+        "launch_to_result_p99_ms":  1143,
+        "total_process_p50_ms":  2362,
+        "peak_working_set_p50_mb":  112.92,
+        "peak_working_set_max_mb":  113.62,
+        "frames_p50":  1
+    },
+    {
+        "scenario":  "open-pendulum-async",
+        "doc":  "pendulum.cmeasure",
+        "repeats":  5,
+        "launch_to_result_p50_ms":  1140,
+        "launch_to_result_p95_ms":  1170,
+        "launch_to_result_p99_ms":  1170,
+        "total_process_p50_ms":  2384,
+        "peak_working_set_p50_mb":  108.68,
+        "peak_working_set_max_mb":  109.93,
+        "frames_p50":  2
+    }
+]
