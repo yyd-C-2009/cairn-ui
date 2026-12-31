@@ -545,6 +545,47 @@ test "native line hit tester result snaps to legal grapheme stops" {
 }
 
 ///|
+test "pointer drag extends selection and capture cancel stops dragging" {
+  let (editor, _store, _clip, fm) = ed_editor("abcdef\nsecond line")
+  let mm : &@c.Measure = fm
+  let w = mm.measure("abcdef", 16.0, 0.0).width
+  ignore(editor.handle_event(PointerDown(0.0, 2.0), 0L))
+  if editor.caret() != 0 || editor.anchor() != 0 {
+    fail("pointer down did not place caret at start")
+  }
+  ignore(editor.handle_event(PointerMove(w * 0.5, 2.0), 0L))
+  if editor.selection().is_empty() {
+    fail("drag move did not extend selection")
+  }
+  let sel_mid = editor.selection_text()
+  ignore(editor.handle_event(PointerMove(w, 2.0), 0L))
+  let sel_end = editor.selection_text()
+  if sel_end.length() <= sel_mid.length() {
+    fail("drag farther did not grow selection: '\{sel_mid}' -> '\{sel_end}'")
+  }
+  editor.cancel_pointer_drag()
+  let before = editor.caret()
+  ignore(editor.handle_event(PointerMove(0.0, 2.0), 0L))
+  if editor.caret() != before {
+    fail("pointer move after cancel still changed caret")
+  }
+  ignore(editor.handle_event(PointerDown(w * 0.5, 2.0), 0L))
+  ignore(editor.handle_event(PointerMove(w, 2.0), 0L))
+  ignore(editor.handle_event(PointerUp(w, 2.0), 0L))
+  let after_up = editor.caret()
+  ignore(editor.handle_event(PointerMove(0.0, 2.0), 0L))
+  if editor.caret() != after_up {
+    fail("pointer move after pointer up changed caret")
+  }
+  if editor.selection().is_empty() {
+    fail("drag selection lost after pointer up")
+  }
+  if !(editor.line_height() > 0.0) {
+    fail("editor line height not positive")
+  }
+}
+
+///|
 test "hundred thousand line store: repeated clicks cache, no full text export" {
   let store = BigLineStore::new()
   let clip = @mocks.MockClipboard::new()

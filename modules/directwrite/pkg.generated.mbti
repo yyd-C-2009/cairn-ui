@@ -18,6 +18,32 @@ pub(all) struct EngineStats {
   measure_failures : Int32
 }
 
+pub(all) struct HitTestCaret {
+  point_x : Double
+  point_y : Double
+  rect : @contracts.Rect
+  text_position : Int32
+  length : Int32
+  bidi_level : Int32
+  is_text : Bool
+}
+
+pub(all) struct HitTestPoint {
+  text_position : Int32
+  length : Int32
+  is_trailing_hit : Bool
+  is_inside : Bool
+  rect : @contracts.Rect
+}
+
+pub(all) struct HitTestRangeResult {
+  rects : Array[@contracts.Rect]
+  text_positions : Array[Int32]
+  text_lengths : Array[Int32]
+  actual_count : Int32
+  needed_count : Int32
+}
+
 pub(all) struct LayoutHandle {
   slot : Int32
   generation : Int32
@@ -26,6 +52,9 @@ pub(all) struct LayoutHandle {
 type TextEngine
 pub fn TextEngine::close(Self) -> Unit
 pub fn TextEngine::create_layout(Self, String, Double, Double) -> Result[LayoutHandle, String]
+pub fn TextEngine::hit_test_point(Self, String, Double, Double, Double, Double) -> Result[HitTestPoint, String]
+pub fn TextEngine::hit_test_text_position(Self, String, Double, Double, Int32, Bool) -> Result[HitTestCaret, String]
+pub fn TextEngine::hit_test_text_range(Self, String, Double, Double, Int32, Int32, Double, Double) -> Result[HitTestRangeResult, String]
 pub fn TextEngine::is_closed(Self) -> Bool
 pub fn TextEngine::layout_metrics(Self, LayoutHandle) -> Result[@contracts.TextLayout, String]
 pub fn TextEngine::new() -> Result[Self, String]

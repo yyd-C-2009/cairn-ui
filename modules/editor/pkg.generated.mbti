@@ -14,12 +14,14 @@ pub struct Editor {
   // private fields
 }
 pub fn Editor::anchor(Self) -> Int32
+pub fn Editor::cancel_pointer_drag(Self) -> Unit
 pub fn Editor::candidate_rect(Self) -> @contracts.Rect?
 pub fn Editor::caret(Self) -> Int32
 pub fn Editor::cursor_rect(Self) -> @contracts.Rect
 pub fn Editor::handle_event(Self, EditorEvent, Int64) -> EditorOutcome
 pub fn Editor::history_tokens(Self) -> Int32
 pub fn Editor::is_composing(Self) -> Bool
+pub fn Editor::line_height(Self) -> Double
 pub fn Editor::new(&@contracts.TextStore, &@contracts.Clipboard, &@contracts.Measure, Double, Double) -> Result[Self, String]
 pub fn Editor::new_with_hit_tester(&@contracts.TextStore, &@contracts.Clipboard, &@contracts.Measure, &@contracts.LineHitTester, Double, Double) -> Result[Self, String]
 pub fn Editor::preedit(Self) -> String
@@ -36,6 +38,8 @@ pub(all) enum EditorEvent {
   TextInput(String)
   Ime(@contracts.ImeEvent)
   PointerDown(Double, Double)
+  PointerMove(Double, Double)
+  PointerUp(Double, Double)
   Focus(Bool)
   Blur
 }

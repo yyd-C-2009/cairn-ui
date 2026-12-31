@@ -30,6 +30,8 @@ pub(all) enum EditorEvent {
   TextInput(String)
   Ime(@c.ImeEvent)
   PointerDown(Double, Double)
+  PointerMove(Double, Double)
+  PointerUp(Double, Double)
   Focus(Bool)
   Blur
 }
@@ -73,6 +75,7 @@ pub struct Editor {
   priv mut cache_width : Double
   priv mut cache_dpi : Int32
   priv mut cached_line_height : Double
+  priv mut dragging : Bool
 }
 
 ///|
@@ -113,6 +116,7 @@ pub fn Editor::new_with_hit_tester(
     cache_width: 0.0,
     cache_dpi: 96,
     cached_line_height: 0.0,
+    dragging: false,
   })
 }
 
@@ -766,7 +770,7 @@ fn Editor::handle_ime(self : Editor, ev : @c.ImeEvent) -> Result[Bool, String] {
 }
 
 ///|
-fn Editor::handle_pointer(self : Editor, x : Double, y : Double) -> Unit {
+fn Editor::pointer_offset_at(self : Editor, x : Double, y : Double) -> Int32? {
   let count = self.store.line_count().max(1)
   let line_h = self.editor_line_height()
   let content_y = y + self.scroll_y
@@ -782,15 +786,61 @@ fn Editor::handle_pointer(self : Editor, x : Double, y : Double) -> Unit {
       } else {
         @c.r3_hit_line_geometry(geom, x)
       }
-      let caret = (geom.start_utf16 + rel)
+      Some(
+        (geom.start_utf16 + rel)
         .max(geom.start_utf16)
-        .min(geom.end_utf16)
+        .min(geom.end_utf16),
+      )
+    }
+    Err(_) => None
+  }
+}
+
+///|
+fn Editor::handle_pointer(self : Editor, x : Double, y : Double) -> Unit {
+  match self.pointer_offset_at(x, y) {
+    Some(caret) => {
       self.anchor = caret
+      self.focus = caret
+      self.dragging = true
+      self.ensure_cursor_visible()
+    }
+    None => ()
+  }
+}
+
+///|
+fn Editor::handle_pointer_move(self : Editor, x : Double, y : Double) -> Unit {
+  if !self.dragging {
+    return
+  }
+  match self.pointer_offset_at(x, y) {
+    Some(caret) => {
       self.focus = caret
       self.ensure_cursor_visible()
     }
-    Err(_) => ()
+    None => ()
   }
+}
+
+///|
+fn Editor::handle_pointer_up(self : Editor, x : Double, y : Double) -> Unit {
+  if self.dragging {
+    self.handle_pointer_move(x, y)
+    self.dragging = false
+  }
+}
+
+///|
+/// Current line height in DIP, shared with renderers that draw editor lines.
+pub fn Editor::line_height(self : Editor) -> Double {
+  self.editor_line_height()
+}
+
+///|
+/// Cancels an in-progress pointer drag (capture lost / window blur).
+pub fn Editor::cancel_pointer_drag(self : Editor) -> Unit {
+  self.dragging = false
 }
 
 ///|
@@ -856,15 +906,25 @@ pub fn Editor::handle_event(self : Editor, ev : EditorEvent, _now_us : Int64) ->
       self.handle_pointer(x, y)
       Ok(true)
     }
+    PointerMove(x, y) => {
+      self.handle_pointer_move(x, y)
+      Ok(true)
+    }
+    PointerUp(x, y) => {
+      self.handle_pointer_up(x, y)
+      Ok(true)
+    }
     Focus(v) => {
       if v {
         Ok(false)
       } else {
+        self.dragging = false
         self.cancel_composition()
         Ok(false)
       }
     }
     Blur => {
+      self.dragging = false
       self.cancel_composition()
       self.dedupe_commit = None
       Ok(false)

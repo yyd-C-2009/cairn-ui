@@ -75,6 +75,106 @@ fn measure_via_contract(
 }
 
 ///|
+test "native DirectWrite HitTestPoint, HitTestTextPosition and HitTestTextRange" {
+  let engine = new_engine()
+  // ASCII hit testing lands on the expected UTF-16 positions.
+  let ascii = expect_measure(engine, "abc", 16.0, 0.0)
+  let at_start = match engine.hit_test_point("abc", 16.0, 0.0, 0.0, 8.0) {
+    Ok(h) => h
+    Err(e) => fail("hit_test_point failed: " + e)
+  }
+  check(at_start.is_inside, "point at origin should be inside text")
+  check(
+    at_start.text_position == 0,
+    "point at origin should hit position 0, got \{at_start.text_position}",
+  )
+  let at_end = match engine.hit_test_point("abc", 16.0, 0.0, ascii.width + 20.0, 8.0) {
+    Ok(h) => h
+    Err(e) => fail("hit_test_point end failed: " + e)
+  }
+  check(!at_end.is_inside, "far right point should be outside text")
+  check(
+    at_end.text_position + at_end.length >= 3,
+    "far right point should clamp to end: pos=\{at_end.text_position} len=\{at_end.length}",
+  )
+  // Combining mark cluster e+◌́ must not be split by HitTestPoint.
+  let combining = "e\u{301}x"
+  let e_cluster = expect_measure(engine, "e\u{301}", 16.0, 0.0)
+  let mid = match
+    engine.hit_test_point(combining, 16.0, 0.0, e_cluster.width * 0.5, 8.0) {
+    Ok(h) => h
+    Err(e) => fail("hit_test_point combining failed: " + e)
+  }
+  check(
+    mid.text_position == 0 || (mid.text_position == 0 && mid.length == 2),
+    "combining cluster split: pos=\{mid.text_position} len=\{mid.length}",
+  )
+  // Emoji surrogate pair: position after the emoji must be UTF-16 offset 2.
+  let emoji = "a😀b"
+  let a_w = expect_measure(engine, "a", 16.0, 0.0).width
+  let emoji_w = expect_measure(engine, "😀", 16.0, 0.0).width
+  let after_emoji = match
+    engine.hit_test_point(emoji, 16.0, 0.0, a_w + emoji_w + 2.0, 8.0) {
+    Ok(h) => h
+    Err(e) => fail("hit_test_point emoji failed: " + e)
+  }
+  check(
+    after_emoji.text_position >= 3,
+    "emoji hit position should be after surrogate pair: \{after_emoji.text_position}",
+  )
+  // CJK hit lands inside the first or second glyph.
+  let cjk = expect_measure(engine, "中文", 16.0, 0.0)
+  let cjk_hit = match engine.hit_test_point("中文", 16.0, 0.0, cjk.width * 0.75, 8.0) {
+    Ok(h) => h
+    Err(e) => fail("hit_test_point cjk failed: " + e)
+  }
+  check(
+    cjk_hit.text_position == 1 || cjk_hit.text_position == 0,
+    "CJK hit position wrong: \{cjk_hit.text_position}",
+  )
+  // HitTestTextPosition returns caret coordinates consistent with metrics.
+  let caret0 = match engine.hit_test_text_position("abc", 16.0, 0.0, 0, false) {
+    Ok(h) => h
+    Err(e) => fail("hit_test_text_position failed: " + e)
+  }
+  let caret3 = match engine.hit_test_text_position("abc", 16.0, 0.0, 3, false) {
+    Ok(h) => h
+    Err(e) => fail("hit_test_text_position end failed: " + e)
+  }
+  check_close(caret0.point_x, 0.0, 0.5, "caret at 0 x")
+  check(
+    caret3.point_x > caret0.point_x,
+    "caret at end should be to the right of caret 0",
+  )
+  check(
+    caret0.point_y >= 0.0 && caret0.rect.h > 0.0,
+    "caret geometry missing",
+  )
+  // HitTestTextRange returns multiple line rectangles when wrapped.
+  let wrapped = "alpha beta gamma delta epsilon"
+  let range = match engine.hit_test_text_range(wrapped, 16.0, 70.0, 0, 30, 0.0, 0.0) {
+    Ok(r) => r
+    Err(e) => fail("hit_test_text_range failed: " + e)
+  }
+  check(range.rects.length() >= 2, "wrapped range should span at least two lines")
+  check(
+    range.actual_count == range.rects.length(),
+    "range count mismatch: actual=\{range.actual_count} rects=\{range.rects.length()}",
+  )
+  check(
+    range.text_lengths[0] > 0 && range.text_positions[0] == 0,
+    "range first segment metadata wrong",
+  )
+  // Empty text hit test is safe and returns zero.
+  let empty = match engine.hit_test_point("", 16.0, 0.0, 5.0, 5.0) {
+    Ok(h) => h
+    Err(e) => fail("empty hit test failed: " + e)
+  }
+  check(empty.text_position == 0 && empty.length == 0, "empty hit test not zero")
+  engine.close()
+}
+
+///|
 test "contract measure English and layout invariants" {
   let engine = new_engine()
   let hello = measure_via_contract(engine, "Hello", 16.0, 0.0)

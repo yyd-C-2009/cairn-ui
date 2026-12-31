@@ -26,20 +26,35 @@ pub impl @c.LineHitTester for R4DwriteHitTester with fn hit_line(
   font_size : Double,
   x : Double,
 ) -> Result[Int32, String] {
+  if text.length() == 0 {
+    return Ok(0)
+  }
+  // Native IDWriteTextLayout::HitTestPoint. The line is laid out with the
+  // same DirectWrite engine/format used for measurement; complex shaping,
+  // ligatures, fallback fonts and bidi runs therefore participate in the hit
+  // result instead of prefix-width summation.
+  let line_h = match self.engine.try_measure("Ag", font_size, 0.0) {
+    Ok(m) => if m.height > 0.0 { m.height } else { font_size * 1.25 }
+    Err(_) => font_size * 1.25
+  }
+  let hit = match
+    self.engine.hit_test_point(text, font_size, 0.0, x, line_h * 0.5) {
+    Err(e) => return Err(e)
+    Ok(h) => h
+  }
+  let raw = if hit.is_trailing_hit {
+    hit.text_position + hit.length
+  } else {
+    hit.text_position
+  }
+  // Convert the DirectWrite UTF-16 cluster position onto a legal grapheme
+  // boundary (combining marks, ZWJ, surrogate pairs stay intact).
   let bounds = @c.r3_grapheme_boundaries(text)
   let mut best = 0
-  let mut best_dist = -1.0
+  let mut best_dist = (raw - bounds[0]).abs()
   for b in bounds {
-    let prefix = match @c.r3_slice_utf16(text, 0, b) {
-      Some(s) => s
-      None => ""
-    }
-    let layout = match self.engine.try_measure(prefix, font_size, 0.0) {
-      Err(e) => return Err(e)
-      Ok(l) => l
-    }
-    let dist = (layout.width - x).abs()
-    if best_dist < 0.0 || dist < best_dist || (dist == best_dist && b < best) {
+    let dist = (raw - b).abs()
+    if dist < best_dist || (dist == best_dist && b < best) {
       best_dist = dist
       best = b
     }
@@ -108,6 +123,10 @@ pub struct R4EditorSession {
   priv mut last_width : Double
   priv mut last_dpi : Int32
   priv measure_calls : Ref[Int32]
+  priv mut candidate_offset_x : Double
+  priv mut candidate_offset_y : Double
+  priv mut last_candidate_px : Int32
+  priv mut last_candidate_result : String
 }
 
 ///|
@@ -151,6 +170,10 @@ pub fn R4EditorSession::new(
     last_width: width,
     last_dpi: dpi,
     measure_calls: calls,
+    candidate_offset_x: 0.0,
+    candidate_offset_y: 0.0,
+    last_candidate_px: dpi,
+    last_candidate_result: "",
   })
 }
 
@@ -172,8 +195,20 @@ pub fn R4EditorSession::key(
   shift : Bool,
   now_us : Int64,
 ) -> @ed.EditorOutcome {
+  self.key_with_mods(code, ctrl, shift, false, now_us)
+}
+
+///|
+pub fn R4EditorSession::key_with_mods(
+  self : R4EditorSession,
+  code : Int32,
+  ctrl : Bool,
+  shift : Bool,
+  alt : Bool,
+  now_us : Int64,
+) -> @ed.EditorOutcome {
   self.editor.handle_event(
-    @ed.EditorEvent::Key(code, @ed.KeyMods::{ ctrl, shift, alt: false }),
+    @ed.EditorEvent::Key(code, @ed.KeyMods::{ ctrl, shift, alt }),
     now_us,
   )
 }
@@ -190,6 +225,72 @@ pub fn R4EditorSession::text_input(
 ///|
 pub fn R4EditorSession::pointer_down(self : R4EditorSession, x : Double, y : Double) -> Unit {
   ignore(self.editor.handle_event(@ed.EditorEvent::PointerDown(x, y), 0L))
+}
+
+///|
+pub fn R4EditorSession::pointer_move(self : R4EditorSession, x : Double, y : Double) -> Unit {
+  ignore(self.editor.handle_event(@ed.EditorEvent::PointerMove(x, y), 0L))
+}
+
+///|
+pub fn R4EditorSession::pointer_up(self : R4EditorSession, x : Double, y : Double) -> Unit {
+  ignore(self.editor.handle_event(@ed.EditorEvent::PointerUp(x, y), 0L))
+}
+
+///|
+pub fn R4EditorSession::selection(self : R4EditorSession) -> @c.TextRange {
+  self.editor.selection()
+}
+
+///|
+pub fn R4EditorSession::line_height(self : R4EditorSession) -> Double {
+  self.editor.line_height()
+}
+
+///|
+pub fn R4EditorSession::line_of_offset(self : R4EditorSession, offset : Int32) -> Int32 {
+  self.buffer.line_of_offset(offset)
+}
+
+///|
+pub fn R4EditorSession::set_candidate_offset(
+  self : R4EditorSession,
+  x : Double,
+  y : Double,
+) -> Unit {
+  self.candidate_offset_x = x
+  self.candidate_offset_y = y
+}
+
+///|
+pub fn R4EditorSession::refresh_candidate(self : R4EditorSession) -> Unit {
+  match self.ime_host {
+    Some(host) => {
+      let cur = self.editor.cursor_rect()
+      let cand : @c.Rect = {
+        x: cur.x + self.candidate_offset_x,
+        y: cur.y + cur.h + self.candidate_offset_y,
+        w: 2.0,
+        h: cur.h,
+      }
+      match host.set_candidate(cand, @ime.ImeCoordSpace::Client, self.dpi) {
+        Ok(_) => {
+          self.candidate_updates = self.candidate_updates + 1
+          self.last_candidate_px = self.dpi
+          self.last_candidate_result = "ok"
+        }
+        Err(e) => {
+          self.last_candidate_result = e.message()
+        }
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+pub fn R4EditorSession::last_candidate_result(self : R4EditorSession) -> String {
+  self.last_candidate_result
 }
 
 ///|
@@ -233,6 +334,19 @@ pub fn R4EditorSession::selection_text(self : R4EditorSession) -> String {
 ///|
 pub fn R4EditorSession::cursor_rect(self : R4EditorSession) -> @c.Rect {
   self.editor.cursor_rect()
+}
+
+///|
+pub fn R4EditorSession::ime_event(
+  self : R4EditorSession,
+  ev : @c.ImeEvent,
+) -> @ed.EditorOutcome {
+  self.editor.handle_event(@ed.EditorEvent::Ime(ev), 0L)
+}
+
+///|
+pub fn R4EditorSession::cancel_pointer_drag(self : R4EditorSession) -> Unit {
+  self.editor.cancel_pointer_drag()
 }
 
 ///|
@@ -424,12 +538,7 @@ pub fn R4EditorSession::pump_ime(self : R4EditorSession) -> Result[Int32, String
       @ime.ImeWindowEventKind::Destroy | @ime.ImeWindowEventKind::Unknown => ()
     }
   }
-  let cur = self.editor.cursor_rect()
-  let cand : @c.Rect = { x: cur.x, y: cur.y + cur.h, w: 2.0, h: cur.h }
-  match host.set_candidate(cand, @ime.ImeCoordSpace::Client, self.dpi) {
-    Ok(_) => self.candidate_updates = self.candidate_updates + 1
-    Err(_) => ()
-  }
+  self.refresh_candidate()
   Ok(events.length())
 }
 
@@ -590,6 +699,7 @@ pub fn R4EditorSession::ime_test_dpi_change(
     Ok(_) => ()
   }
   self.dpi = dpi
+  self.last_dpi = dpi
   ignore(self.pump_ime())
   Ok(())
 }

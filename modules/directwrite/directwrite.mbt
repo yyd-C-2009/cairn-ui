@@ -263,6 +263,202 @@ pub fn TextEngine::stats(self : TextEngine) -> Result[EngineStats, String] {
 }
 
 ///|
+#borrow(text, out_d, out_i)
+extern "C" fn hit_test_point_ffi(
+  engine : Int64,
+  text : Bytes,
+  text_len : Int32,
+  font_size : Double,
+  max_width : Double,
+  point_x : Double,
+  point_y : Double,
+  out_d : FixedArray[Double],
+  out_i : FixedArray[Int32],
+) -> Int32 = "cairn_dwrite_hit_test_point"
+
+///|
+#borrow(text, out_d, out_i)
+extern "C" fn hit_test_text_position_ffi(
+  engine : Int64,
+  text : Bytes,
+  text_len : Int32,
+  font_size : Double,
+  max_width : Double,
+  text_position : Int32,
+  trailing_hit : Int32,
+  out_d : FixedArray[Double],
+  out_i : FixedArray[Int32],
+) -> Int32 = "cairn_dwrite_hit_test_text_position"
+
+///|
+#borrow(text, out_d, out_i)
+extern "C" fn hit_test_text_range_ffi(
+  engine : Int64,
+  text : Bytes,
+  text_len : Int32,
+  font_size : Double,
+  max_width : Double,
+  start : Int32,
+  length : Int32,
+  origin_x : Double,
+  origin_y : Double,
+  max_rects : Int32,
+  out_d : FixedArray[Double],
+  out_i : FixedArray[Int32],
+) -> Int32 = "cairn_dwrite_hit_test_text_range"
+
+///|
+pub(all) struct HitTestPoint {
+  text_position : Int32
+  length : Int32
+  is_trailing_hit : Bool
+  is_inside : Bool
+  rect : @c.Rect
+}
+
+///|
+pub(all) struct HitTestCaret {
+  point_x : Double
+  point_y : Double
+  rect : @c.Rect
+  text_position : Int32
+  length : Int32
+  bidi_level : Int32
+  is_text : Bool
+}
+
+///|
+pub(all) struct HitTestRangeResult {
+  rects : Array[@c.Rect]
+  text_positions : Array[Int32]
+  text_lengths : Array[Int32]
+  actual_count : Int32
+  needed_count : Int32
+}
+
+///|
+/// Native `IDWriteTextLayout::HitTestPoint` on an ephemeral layout of `text`.
+/// Coordinates and the returned rectangle are DIPs relative to the layout
+/// origin. Empty text yields position 0 with a zero rectangle.
+pub fn TextEngine::hit_test_point(
+  self : TextEngine,
+  text : String,
+  font_size : Double,
+  max_width : Double,
+  point_x : Double,
+  point_y : Double,
+) -> Result[HitTestPoint, String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("hit_test_point failed: TextEngine is closed")
+  }
+  let text_bytes = @utf8.encode(text)
+  let out_d : FixedArray[Double] = FixedArray::make(4, 0.0)
+  let out_i : FixedArray[Int32] = FixedArray::make(4, 0)
+  let hr = hit_test_point_ffi(
+    raw, text_bytes, text_bytes.length().to_int(), font_size, max_width, point_x,
+    point_y, out_d, out_i,
+  )
+  if hr != 0 {
+    return Err(hresult_error("hit_test_point", hr))
+  }
+  Ok({
+    text_position: out_i[0],
+    length: out_i[1],
+    is_trailing_hit: out_i[2] != 0,
+    is_inside: out_i[3] != 0,
+    rect: { x: out_d[0], y: out_d[1], w: out_d[2], h: out_d[3] },
+  })
+}
+
+///|
+/// Native `IDWriteTextLayout::HitTestTextPosition`: caret point and the
+/// enclosing cluster rectangle for a UTF-16 text position.
+pub fn TextEngine::hit_test_text_position(
+  self : TextEngine,
+  text : String,
+  font_size : Double,
+  max_width : Double,
+  text_position : Int32,
+  trailing_hit : Bool,
+) -> Result[HitTestCaret, String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("hit_test_text_position failed: TextEngine is closed")
+  }
+  let text_bytes = @utf8.encode(text)
+  let out_d : FixedArray[Double] = FixedArray::make(6, 0.0)
+  let out_i : FixedArray[Int32] = FixedArray::make(4, 0)
+  let hr = hit_test_text_position_ffi(
+    raw, text_bytes, text_bytes.length().to_int(), font_size, max_width,
+    text_position, if trailing_hit { 1 } else { 0 }, out_d, out_i,
+  )
+  if hr != 0 {
+    return Err(hresult_error("hit_test_text_position", hr))
+  }
+  Ok({
+    point_x: out_d[0],
+    point_y: out_d[1],
+    rect: { x: out_d[2], y: out_d[3], w: out_d[4], h: out_d[5] },
+    text_position: out_i[0],
+    length: out_i[1],
+    bidi_level: out_i[2],
+    is_text: out_i[3] != 0,
+  })
+}
+
+///|
+/// Native `IDWriteTextLayout::HitTestTextRange`: one rectangle per line /
+/// bidi run intersecting [start, start+length), with UTF-16 ranges.
+pub fn TextEngine::hit_test_text_range(
+  self : TextEngine,
+  text : String,
+  font_size : Double,
+  max_width : Double,
+  start : Int32,
+  length : Int32,
+  origin_x : Double,
+  origin_y : Double,
+) -> Result[HitTestRangeResult, String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("hit_test_text_range failed: TextEngine is closed")
+  }
+  let max_rects = 32
+  let text_bytes = @utf8.encode(text)
+  let out_d : FixedArray[Double] = FixedArray::make(max_rects * 4, 0.0)
+  let out_i : FixedArray[Int32] = FixedArray::make(2 + max_rects * 2, 0)
+  let hr = hit_test_text_range_ffi(
+    raw, text_bytes, text_bytes.length().to_int(), font_size, max_width, start,
+    length, origin_x, origin_y, max_rects, out_d, out_i,
+  )
+  if hr != 0 {
+    return Err(hresult_error("hit_test_text_range", hr))
+  }
+  let actual = out_i[0].max(0).min(max_rects)
+  let rects : Array[@c.Rect] = []
+  let positions : Array[Int32] = []
+  let lengths : Array[Int32] = []
+  for i in 0..<actual {
+    rects.push({
+      x: out_d[i * 4 + 0],
+      y: out_d[i * 4 + 1],
+      w: out_d[i * 4 + 2],
+      h: out_d[i * 4 + 3],
+    })
+    positions.push(out_i[2 + i * 2 + 0])
+    lengths.push(out_i[2 + i * 2 + 1])
+  }
+  Ok({
+    rects,
+    text_positions: positions,
+    text_lengths: lengths,
+    actual_count: out_i[0],
+    needed_count: out_i[1],
+  })
+}
+
+///|
 /// Implements the shared contract. Trait `measure` has no error channel, so
 /// closed-engine or invalid-input failures yield an all-zero `TextLayout`;
 /// callers needing diagnostics should use `try_measure`.

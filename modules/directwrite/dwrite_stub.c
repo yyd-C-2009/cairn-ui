@@ -55,6 +55,42 @@ typedef struct {
   uint32_t line_count;
 } cairn_text_metrics;
 
+typedef struct {
+  uint32_t text_position;
+  uint32_t length;
+  float left;
+  float top;
+  float width;
+  float height;
+  uint32_t bidi_level;
+  int32_t is_text;
+  int32_t is_trimmed;
+} cairn_hit_test_metrics;
+
+typedef HRESULT(STDMETHODCALLTYPE *cairn_hit_test_point_fn)(
+    void *self,
+    float point_x,
+    float point_y,
+    int32_t *is_trailing_hit,
+    int32_t *is_inside,
+    cairn_hit_test_metrics *metrics);
+typedef HRESULT(STDMETHODCALLTYPE *cairn_hit_test_text_position_fn)(
+    void *self,
+    uint32_t text_position,
+    int32_t is_trailing_hit,
+    float *point_x,
+    float *point_y,
+    cairn_hit_test_metrics *metrics);
+typedef HRESULT(STDMETHODCALLTYPE *cairn_hit_test_text_range_fn)(
+    void *self,
+    uint32_t text_position,
+    uint32_t text_length,
+    float origin_x,
+    float origin_y,
+    cairn_hit_test_metrics *metrics,
+    uint32_t max_metrics_count,
+    uint32_t *actual_metrics_count);
+
 /* DirectWrite interface vtable slot indices from dwrite.h. */
 #define SLOT_RELEASE 2u
 #define SLOT_FACTORY_CREATE_TEXT_FORMAT 15u
@@ -67,6 +103,9 @@ typedef struct {
  */
 #define SLOT_LAYOUT_GET_LINE_METRICS 59u
 #define SLOT_LAYOUT_GET_METRICS 60u
+#define SLOT_LAYOUT_HIT_TEST_POINT 64u
+#define SLOT_LAYOUT_HIT_TEST_TEXT_POSITION 65u
+#define SLOT_LAYOUT_HIT_TEST_TEXT_RANGE 66u
 
 #define DWRITE_FACTORY_TYPE_SHARED 0
 #define DWRITE_FONT_WEIGHT_NORMAL 400
@@ -775,6 +814,296 @@ int32_t cairn_dwrite_layout_release(
   (void)engine_handle;
   (void)slot;
   (void)generation;
+  return CAIRN_E_INVALIDARG;
+#endif
+}
+
+static HRESULT cairn_build_ephemeral_layout(
+    cairn_engine *engine,
+    moonbit_bytes_t text,
+    int32_t text_len,
+    double font_size,
+    double max_width,
+    void **out_layout,
+    int32_t *out_u16_len) {
+  int32_t u16_len = 0;
+  uint16_t *u16;
+  int32_t is_empty = 0;
+  HRESULT hr;
+  *out_layout = NULL;
+  *out_u16_len = 0;
+  if (text_len < 0 || engine == NULL) {
+    return CAIRN_E_INVALIDARG;
+  }
+  if (!cairn_validate_font_size(font_size)) {
+    return CAIRN_E_INVALIDARG;
+  }
+  u16 = cairn_utf8_to_utf16(text, text_len, &u16_len);
+  if (u16 == NULL) {
+    return CAIRN_E_OUTOFMEMORY;
+  }
+  hr = cairn_build_layout(
+      engine, u16, u16_len, font_size, max_width, out_layout, &is_empty);
+  free(u16);
+  *out_u16_len = u16_len;
+  if (FAILED(hr) || *out_layout == NULL) {
+    return FAILED(hr) ? hr : CAIRN_E_INVALIDARG;
+  }
+  return CAIRN_S_OK;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_hit_test_point(
+    int64_t engine_handle,
+    moonbit_bytes_t text,
+    int32_t text_len,
+    double font_size,
+    double max_width,
+    double point_x,
+    double point_y,
+    double *out_doubles,
+    int32_t *out_ints) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  void *layout = NULL;
+  int32_t u16_len = 0;
+  cairn_hit_test_metrics metrics;
+  int32_t trailing = 0;
+  int32_t inside = 0;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_doubles == NULL || out_ints == NULL) {
+    return CAIRN_E_INVALIDARG;
+  }
+  HRESULT hr = cairn_build_ephemeral_layout(
+      engine, text, text_len, font_size, max_width, &layout, &u16_len);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  memset(&metrics, 0, sizeof(metrics));
+  if (u16_len == 0) {
+    hr = CAIRN_S_OK;
+  } else {
+    void **vtbl = cairn_vtbl(layout);
+    cairn_hit_test_point_fn fn =
+        (cairn_hit_test_point_fn)vtbl[SLOT_LAYOUT_HIT_TEST_POINT];
+    hr = fn(
+        layout,
+        (float)point_x,
+        (float)point_y,
+        &trailing,
+        &inside,
+        &metrics);
+  }
+  cairn_com_release(layout);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  out_doubles[0] = (double)metrics.left;
+  out_doubles[1] = (double)metrics.top;
+  out_doubles[2] = (double)metrics.width;
+  out_doubles[3] = (double)metrics.height;
+  out_ints[0] = (int32_t)metrics.text_position;
+  out_ints[1] = (int32_t)metrics.length;
+  out_ints[2] = trailing ? 1 : 0;
+  out_ints[3] = inside ? 1 : 0;
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)text;
+  (void)text_len;
+  (void)font_size;
+  (void)max_width;
+  (void)point_x;
+  (void)point_y;
+  (void)out_doubles;
+  (void)out_ints;
+  return CAIRN_E_INVALIDARG;
+#endif
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_hit_test_text_position(
+    int64_t engine_handle,
+    moonbit_bytes_t text,
+    int32_t text_len,
+    double font_size,
+    double max_width,
+    int32_t text_position,
+    int32_t trailing_hit,
+    double *out_doubles,
+    int32_t *out_ints) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  void *layout = NULL;
+  int32_t u16_len = 0;
+  cairn_hit_test_metrics metrics;
+  float point_x = 0.0f;
+  float point_y = 0.0f;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_doubles == NULL || out_ints == NULL || text_position < 0) {
+    return CAIRN_E_INVALIDARG;
+  }
+  HRESULT hr = cairn_build_ephemeral_layout(
+      engine, text, text_len, font_size, max_width, &layout, &u16_len);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  memset(&metrics, 0, sizeof(metrics));
+  if (u16_len == 0) {
+    hr = CAIRN_S_OK;
+  } else {
+    uint32_t pos = (uint32_t)text_position;
+    if (pos > (uint32_t)u16_len) {
+      pos = (uint32_t)u16_len;
+    }
+    void **vtbl = cairn_vtbl(layout);
+    cairn_hit_test_text_position_fn fn =
+        (cairn_hit_test_text_position_fn)
+            vtbl[SLOT_LAYOUT_HIT_TEST_TEXT_POSITION];
+    hr = fn(
+        layout,
+        pos,
+        trailing_hit ? TRUE : FALSE,
+        &point_x,
+        &point_y,
+        &metrics);
+  }
+  cairn_com_release(layout);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  out_doubles[0] = (double)point_x;
+  out_doubles[1] = (double)point_y;
+  out_doubles[2] = (double)metrics.left;
+  out_doubles[3] = (double)metrics.top;
+  out_doubles[4] = (double)metrics.width;
+  out_doubles[5] = (double)metrics.height;
+  out_ints[0] = (int32_t)metrics.text_position;
+  out_ints[1] = (int32_t)metrics.length;
+  out_ints[2] = (int32_t)metrics.bidi_level;
+  out_ints[3] = metrics.is_text ? 1 : 0;
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)text;
+  (void)text_len;
+  (void)font_size;
+  (void)max_width;
+  (void)text_position;
+  (void)trailing_hit;
+  (void)out_doubles;
+  (void)out_ints;
+  return CAIRN_E_INVALIDARG;
+#endif
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_hit_test_text_range(
+    int64_t engine_handle,
+    moonbit_bytes_t text,
+    int32_t text_len,
+    double font_size,
+    double max_width,
+    int32_t start,
+    int32_t length,
+    double origin_x,
+    double origin_y,
+    int32_t max_rects,
+    double *out_doubles,
+    int32_t *out_ints) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  void *layout = NULL;
+  int32_t u16_len = 0;
+  cairn_hit_test_metrics *metrics = NULL;
+  uint32_t actual = 0;
+  int32_t i;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_doubles == NULL || out_ints == NULL || start < 0 || length < 0 ||
+      max_rects <= 0 || max_rects > 256) {
+    return CAIRN_E_INVALIDARG;
+  }
+  HRESULT hr = cairn_build_ephemeral_layout(
+      engine, text, text_len, font_size, max_width, &layout, &u16_len);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  out_ints[0] = 0;
+  out_ints[1] = 0;
+  if (u16_len == 0 || length == 0) {
+    cairn_com_release(layout);
+    return CAIRN_S_OK;
+  }
+  metrics = (cairn_hit_test_metrics *)calloc(
+      (size_t)max_rects, sizeof(cairn_hit_test_metrics));
+  if (metrics == NULL) {
+    cairn_com_release(layout);
+    return CAIRN_E_OUTOFMEMORY;
+  }
+  {
+    uint32_t pos = (uint32_t)start;
+    uint32_t len = (uint32_t)length;
+    if (pos > (uint32_t)u16_len) {
+      pos = (uint32_t)u16_len;
+    }
+    if (len > (uint32_t)u16_len - pos) {
+      len = (uint32_t)u16_len - pos;
+    }
+    void **vtbl = cairn_vtbl(layout);
+    cairn_hit_test_text_range_fn fn =
+        (cairn_hit_test_text_range_fn)vtbl[SLOT_LAYOUT_HIT_TEST_TEXT_RANGE];
+    hr = fn(
+        layout,
+        pos,
+        len,
+        (float)origin_x,
+        (float)origin_y,
+        metrics,
+        (uint32_t)max_rects,
+        &actual);
+  }
+  cairn_com_release(layout);
+  if (FAILED(hr) && actual == 0) {
+    free(metrics);
+    return hr;
+  }
+  out_ints[0] = (int32_t)actual;
+  out_ints[1] = (int32_t)actual;
+  {
+    uint32_t limit = actual;
+    if (limit > (uint32_t)max_rects) {
+      limit = (uint32_t)max_rects;
+    }
+    for (i = 0; i < (int32_t)limit; ++i) {
+      out_doubles[i * 4 + 0] = (double)metrics[i].left;
+      out_doubles[i * 4 + 1] = (double)metrics[i].top;
+      out_doubles[i * 4 + 2] = (double)metrics[i].width;
+      out_doubles[i * 4 + 3] = (double)metrics[i].height;
+      out_ints[2 + i * 2 + 0] = (int32_t)metrics[i].text_position;
+      out_ints[2 + i * 2 + 1] = (int32_t)metrics[i].length;
+    }
+  }
+  free(metrics);
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)text;
+  (void)text_len;
+  (void)font_size;
+  (void)max_width;
+  (void)start;
+  (void)length;
+  (void)origin_x;
+  (void)origin_y;
+  (void)max_rects;
+  (void)out_doubles;
+  (void)out_ints;
   return CAIRN_E_INVALIDARG;
 #endif
 }
