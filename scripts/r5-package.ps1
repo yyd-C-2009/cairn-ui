@@ -37,5 +37,10 @@ if (Test-Path $workerSrc) {
     Copy-Item -Recurse (Join-Path $workerSrc "node_modules") (Join-Path $workerDst "node_modules")
   }
 }
+$measure = Join-Path $root "..\..\cairn-measure"
+Copy-Item "$app\mathjax-demo.cmeasure","$app\Demo.cmd","$measure\examples\web-tour.cmeasure","$measure\LICENSE","$measure\SOURCES.md" $OutDir
+Copy-Item "$workerSrc\THIRD_PARTY_NOTICES.md" $workerDst
+New-Item "$OutDir\odr" -ItemType Directory -Force | Out-Null
+Copy-Item "$measure\src\core\odr\*LICENSE","$measure\src\core\odr\THIRD_PARTY_NOTICES.md" "$OutDir\odr"
 Write-Host "R5_PACKAGE_DIR=$OutDir"
 Write-Host "R5_PACKAGE_EXE=$(Join-Path $OutDir 'cairn-measure-app.exe')"

@@ -1,0 +1,16 @@
+{
+  "schema": 1, "language": "0.1", "id": "r5-mathjax-pendulum",
+  "title": "MathJax 演示 · 单摆测重力加速度",
+  "cells": [
+    {"id":"intro","kind":"text","source":"单摆实验  |  小角度近似下，周期的平方与摆长成正比。"},
+    {"id":"period","kind":"formula","source":"$$T=2\\pi\\sqrt{\\frac{L}{g}}\\qquad T^2=\\frac{4\\pi^2}{g}L$$"},
+    {"id":"gravity","kind":"formula","source":"$$g=\\frac{4\\pi^2 L}{T^2}\\approx 9.81\\,\\mathrm{m\\,s^{-2}}$$"},
+    {"id":"note","kind":"text","source":"若摆长和周期的测量误差互不相关，一阶相对标准不确定度为"},
+    {"id":"uncertainty","kind":"formula","source":"$$\\frac{u(g)}{g}=\\sqrt{\\left(\\frac{u(L)}{L}\\right)^2+4\\left(\\frac{u(T)}{T}\\right)^2}$$"},
+    {"id":"units","kind":"text","source":"下图横轴为摆长（每单位 20 cm），纵轴为周期平方（s²）。散点为示例测量值，直线为理论预测。"},
+    {"id":"lengths","source":"ix = i in 1..5"},
+    {"id":"times","source":"y = {0.81,1.60,2.43,3.21,4.03}"},
+    {"id":"points","source":"label[\"obs\",scatter[i,y[i],ix]]"},
+    {"id":"model","source":"curve[ref[\"obs\"],{4*3.14159265^2*i/(5*9.81)}]"}
+  ]
+}
