@@ -1,0 +1,31 @@
+pkgtype(kind: "executable")
+
+import {
+  "yyd-C-2009/cairn-ui/runtime" @runtime,
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/win32_window" @win32_window,
+  "yyd-C-2009/cairn-ui/modules/directwrite" @directwrite,
+  "yyd-C-2009/cairn-ui/modules/display_list" @display_list,
+  "yyd-C-2009/cairn-ui/modules/vector_graphics" @vg,
+  "yyd-C-2009/cairn-ui/modules/math_typeset" @math_typeset,
+  "yyd-C-2009/cairn-ui/modules/mathjax" @mathjax,
+  "yyd-C-2009/cairn-ui/modules/chart_adapter" @chart_adapter,
+  "yyd-C-2009/cairn-ui/modules/charts" @charts,
+  "yyd-C-2009/cairn-ui/modules/downsampling" @downsampling,
+  "yyd-C-2009/cairn-ui/modules/system_services" @system_services,
+  "yyd-C-2009/cairn-ui/modules/ime" @ime,
+  "yyd-C-2009/cairn-ui/modules/accessibility" @accessibility,
+  "yyd-C-2009/cairn-ui/modules/tracing" @tracing,
+  "yyd-C-2009/cairn-measure/src/core/protocol" @protocol,
+  "moonbitlang/core/json",
+  "moonbitlang/core/math",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "r5_stub.c" ],
+)

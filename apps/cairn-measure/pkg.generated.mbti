@@ -1,0 +1,501 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-measure-app"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "yyd-C-2009/cairn-ui/contracts",
+  "yyd-C-2009/cairn-ui/modules/chart_adapter",
+}
+
+// Values
+pub const CELL_STATUS_EMPTY : String = "empty"
+
+pub const CELL_STATUS_ERROR : String = "error"
+
+pub const CELL_STATUS_OK : String = "ok"
+
+pub const CELL_STATUS_PENDING : String = "pending"
+
+pub const CELL_STATUS_STALE : String = "stale"
+
+pub const DOC_LANGUAGE : String = "0.1"
+
+pub const DOC_SCHEMA : Int32 = 1
+
+pub const IMPORT_PREVIEW_MAX_ROWS : Int32 = 64
+
+pub const R5_BLOCK_HEADER_H : Double = 24.0
+
+pub const R5_BLOCK_MARGIN : Double = 4.0
+
+pub const R5_CHART_CTRL_H : Double = 22.0
+
+pub const R5_CHART_H : Double = 232.0
+
+pub const R5_EDITOR_PAD : Double = 6.0
+
+pub const R5_HINT_GAP : Double = 14.0
+
+pub const R5_MAX_DOCUMENT_BYTES : Int32 = 8388608
+
+pub const R5_MENU_H : Double = 22.0
+
+pub const R5_STATUS_H : Double = 22.0
+
+pub const R5_TOOLBAR_BTN_H : Double = 26.0
+
+pub fn abs_d(Double) -> Double
+
+pub fn build_dataset_spec(CsvPreview, String, Array[(String, String, String, String, Bool)], String) -> @json.Json
+
+pub fn build_dataset_spec_mapped(CsvPreview, String, Array[ImportColumnMapping], String, Array[String]) -> @json.Json
+
+pub fn build_import_preview_request(String, String) -> String
+
+pub fn build_import_preview_request_full(String, String, String, Bool, Array[String], Int32) -> String
+
+pub fn build_run_request(DocModel) -> String
+
+pub fn collect_user_symbols(Array[DocCell]) -> Array[(String, String)]
+
+pub fn completion_callee_at(String, Int32) -> String
+
+pub fn completion_candidates(Catalog, Array[DocCell], String, Int32, Array[String]) -> Array[CompletionCandidate]
+
+pub fn completion_prefix_at(String, Int32) -> (String, Int32, String)
+
+pub fn confirm_message(String, String) -> Bool
+
+pub fn fit_summary_lines(Map[String, @json.Json]) -> Array[String]
+
+pub fn fmt_fixed(Double, Int32) -> String
+
+pub fn fmt_measure(Double, Double, String, Int32, String) -> String
+
+pub fn fmt_real(Double, String) -> String
+
+pub fn fmt_sci_from(Double, Int32) -> String
+
+pub fn formula_source_mode(DocCell) -> (String, Bool)
+
+pub fn headless_replay_json(String) -> Result[String, String]
+
+pub fn import_build_preview(String, String, Bool) -> CsvPreview
+
+pub fn import_default_mapping(CsvPreview) -> Array[ImportColumnMapping]
+
+pub fn import_detect_delimiter(String) -> String
+
+pub fn import_invalid_cell_location(CsvPreview, Int32, Int32) -> String?
+
+pub fn import_parse_missing_tokens(String) -> Array[String]
+
+pub fn import_parse_records(String, String) -> Array[Array[String]]
+
+pub fn import_strip_bom(String) -> String
+
+pub fn import_validate_mapping(CsvPreview, Array[ImportColumnMapping], String) -> String
+
+pub fn json_bool_or(Map[String, @json.Json], String, Bool) -> Bool
+
+pub fn json_copy_map(Map[String, @json.Json]) -> Map[String, @json.Json]
+
+pub fn json_get_array(Map[String, @json.Json], String) -> Array[@json.Json]?
+
+pub fn json_get_bool(Map[String, @json.Json], String) -> Bool?
+
+pub fn json_get_number(Map[String, @json.Json], String) -> Double?
+
+pub fn json_get_object(Map[String, @json.Json], String) -> Map[String, @json.Json]?
+
+pub fn json_get_string(Map[String, @json.Json], String) -> String?
+
+pub fn json_num_or(Map[String, @json.Json], String, Double) -> Double
+
+pub fn json_scalar_text(Map[String, @json.Json], String, String) -> String
+
+pub fn json_str_or(Map[String, @json.Json], String, String) -> String
+
+pub fn kernel_request(String) -> String
+
+pub fn needs_sci(Double) -> Bool
+
+pub fn parse_kernel_import_preview(String) -> Result[CsvPreview, String]
+
+pub fn parse_kernel_response(String, Int32, String, String, Int64) -> Result[KernelOutcome, String]
+
+pub fn pow10i(Int32) -> Double
+
+pub fn r5_app_data_dir() -> String
+
+pub fn r5_close_worker(Int64) -> Unit
+
+pub fn r5_debug_log(String) -> Unit
+
+pub fn r5_exe_dir() -> String
+
+pub fn r5_find_resource(String) -> String
+
+pub fn r5_fit_initial_from_source(String) -> Array[Double]
+
+pub fn r5_is_maximized(UInt64) -> Bool
+
+pub fn r5_peakfit_initial_from_source(String) -> Array[Double]
+
+pub fn r5_poll_worker(Int64) -> Int32
+
+pub fn r5_remove_file(String) -> Int32
+
+pub fn r5_set_window_pos(UInt64, Int32, Int32, Int32, Int32, Bool) -> Unit
+
+pub fn r5_sleep_ms(Int32) -> Unit
+
+pub fn r5_spawn_worker(String, String) -> Int64
+
+pub fn r5_temp_dir() -> String
+
+pub fn r5_terminate_worker(Int64) -> Unit
+
+pub fn r5_window_rect(UInt64) -> (Int32, Int32, Int32, Int32)?
+
+pub fn round_to(Double, Int32) -> Double
+
+pub fn run_headless_replay(String, String) -> Result[Unit, String]
+
+pub fn run_kernel_direct(DocModel) -> Result[KernelOutcome, String]
+
+pub fn sig_round(Double, Int32) -> (Double, Int32, String)
+
+pub fn spectrum_summary_lines(Map[String, @json.Json]) -> Array[String]
+
+pub fn string_rfind(String, String) -> Int32?
+
+pub fn string_trim_left(String) -> String
+
+pub fn string_trim_right(String) -> String
+
+pub fn summarize_result(@json.Json, Int32, String) -> String
+
+pub fn truncate_text(String, Int32) -> String
+
+// Errors
+
+// Types and methods
+type AppColors
+
+pub struct AppLayout {
+  width : Double
+  height : Double
+  dpi : Int32
+  scale : Double
+  menu_h : Double
+  toolbar_h : Double
+  banner_h : Double
+  status_h : Double
+  content_x : Double
+  content_y : Double
+  content_w : Double
+  content_h : Double
+  sidebar : @contracts.Rect
+  sidebar_visible : Bool
+  sidebar_w : Double
+  toolbar_hits : Array[HitTarget]
+  menu_hits : Array[HitTarget]
+}
+
+pub struct AppModel {
+  mut doc : DocModel
+  mut cells : Map[String, CellRuntime]
+  mut focus_id : String?
+  mut selected_id : String?
+  mut status : String
+  mut banner : String
+  mut running : Bool
+  mut request_generation : Int64
+  mut applied_generation : Int64
+  mut last_run_ms : Int64
+  mut last_edit_ms : Int64
+  undo_stack : Array[String]
+  redo_stack : Array[String]
+  completion : CompletionState
+  mut recent_files : Array[String]
+  mut math_engine_line : String
+  mut math_engine_ok : Bool
+  mut math_fallback : Bool
+  settings : AppSettings
+  clipboard_status : String
+  mut import_open : Bool
+  mut import_text : String
+  mut import_preview : CsvPreview?
+  mut import_name : String
+  mut import_delimiter : String
+  mut import_has_header : Bool
+  mut import_mapping : Array[ImportColumnMapping]
+  mut import_missing_text : String
+  mut import_sel_row : Int32
+  mut import_sel_col : Int32
+  mut find_open : Bool
+  mut find_query : String
+  mut menu_open : String
+  mut help_open : Bool
+  mut help_selected : Int32
+  mut formula_service_ready : Bool
+}
+pub fn AppModel::add_block(Self, String, BlockKind, String) -> String
+pub fn AppModel::add_block_after_focused(Self, BlockKind, String) -> String
+pub fn AppModel::apply_kernel_outcome(Self, KernelOutcome, Int64) -> String
+pub fn AppModel::cell_ids(Self) -> Array[String]
+pub fn AppModel::delete_block(Self, String) -> Bool
+pub fn AppModel::duplicate_block(Self, String) -> Bool
+pub fn AppModel::focus_cell(Self, String) -> Unit
+pub fn AppModel::has_blocking_error(Self) -> Bool
+pub fn AppModel::load_document(Self, DocModel, String) -> Unit
+pub fn AppModel::mark_all_pending(Self) -> Unit
+pub fn AppModel::move_block(Self, String, Int32) -> Bool
+pub fn AppModel::new(AppSettings) -> Self
+pub fn AppModel::push_undo_snapshot(Self) -> Unit
+pub fn AppModel::redo(Self) -> Bool
+pub fn AppModel::run_sync(Self, Int64) -> Result[Unit, String]
+pub fn AppModel::set_cell_source(Self, String, String, Bool) -> Bool
+pub fn AppModel::sync_cells(Self) -> Unit
+pub fn AppModel::toggle_collapsed(Self, String) -> Unit
+pub fn AppModel::undo(Self) -> Bool
+
+pub struct AppRuntime {
+  // private fields
+}
+pub fn AppRuntime::command_available(Self, String) -> Bool
+pub fn AppRuntime::copy_cell_details(Self) -> Unit
+pub fn AppRuntime::document_snapshot_json(Self) -> String
+pub fn AppRuntime::export_chart_svg_to(Self, String, String) -> Result[String, String]
+pub fn AppRuntime::export_report_to(Self, String) -> Result[String, String]
+pub fn AppRuntime::export_tikz_to(Self, String, String) -> Result[String, String]
+pub fn AppRuntime::export_with_dialog(Self, String) -> Unit
+pub fn AppRuntime::focus_cell_for_test(Self, String) -> Unit
+pub fn AppRuntime::live_set_cell_source_for_test(Self, String, String) -> Bool
+pub fn AppRuntime::open_for_test(Self, String) -> Result[Unit, String]
+pub fn AppRuntime::primary_chart_cell(Self) -> String?
+pub fn AppRuntime::resize_for_test(Self, Double, Double) -> Result[Unit, String]
+pub fn AppRuntime::run_loop(Self, Int64, String, String) -> Result[Unit, String]
+pub fn AppRuntime::run_sync_for_test(Self) -> Unit
+pub fn AppRuntime::save_copy_for_test(Self, String) -> Result[Unit, String]
+pub fn AppRuntime::schedule_command_at(Self, Int64, String) -> Unit
+pub fn AppRuntime::schedule_edit_at(Self, Int64, String, String) -> Unit
+pub fn AppRuntime::set_async_compute(Self, Bool) -> Unit
+pub fn AppRuntime::set_cell_source_for_test(Self, String, String) -> Bool
+pub fn AppRuntime::set_suppress_dialogs(Self, Bool) -> Unit
+pub fn AppRuntime::test_set_open_path(Self, String?) -> Unit
+pub fn AppRuntime::test_set_save_path(Self, String?) -> Unit
+
+pub struct AppSettings {
+  mut dark : Bool
+  mut font_size : Double
+  mut editor_font_size : Double
+  mut sidebar_visible : Bool
+  mut diagnostics_enabled : Bool
+  mut show_line_hints : Bool
+  mut window_x : Int32
+  mut window_y : Int32
+  mut window_w : Double
+  mut window_h : Double
+  mut maximized : Bool
+  mut last_dpi : Int32
+  mut recent_files : Array[String]
+}
+pub fn AppSettings::default() -> Self
+pub fn AppSettings::note_recent(Self, String) -> Unit
+pub fn AppSettings::parse(String) -> Self
+pub fn AppSettings::to_json(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BlockKind {
+  CodeBlock
+  TextBlock
+  FormulaBlock
+}
+pub fn BlockKind::from_label(String) -> Self
+pub fn BlockKind::label(Self) -> String
+
+pub struct Catalog {
+  items : Array[CatalogItem]
+  categories : Array[(String, String)]
+  diagnostics : Array[String]
+  ok : Bool
+  version : Int32
+}
+pub fn Catalog::diagnostics_line(Self) -> String
+pub fn Catalog::empty_with_diagnostic(String) -> Self
+pub fn Catalog::find_unit_names(Self) -> Array[String]
+pub fn Catalog::item_count(Self) -> Int32
+pub fn Catalog::parse(String) -> Self
+pub fn Catalog::search(Self, String) -> Array[CatalogItem]
+
+pub struct CatalogItem {
+  id : String
+  category : String
+  kind : String
+  name : String
+  title : String
+  summary : String
+  insert : String
+  signatures : Array[String]
+  aliases : Array[String]
+  keywords : Array[String]
+  params : Array[String]
+  unit : String
+  examples : Array[(String, String)]
+}
+
+pub struct CellRuntime {
+  id : String
+  mut kind : BlockKind
+  mut result_text : String
+  mut result_kind : String
+  mut raw_result : @json.Json?
+  mut errors : Array[KernelCellError]
+  mut status : String
+  mut result_version : Int64
+  mut result_source : String
+  mut result_doc_id : String
+  mut collapsed : Bool
+  mut chart_doc : @chart_adapter.ChartDocument?
+  mut chart_domain : @chart_adapter.ChartDomain?
+  chart_hidden : Map[String, Bool]
+  mut chart_show_residual : Bool
+  mut chart_zoom_count : Int32
+  mut formula_ok : Bool
+  mut formula_error : String
+  mut formula_stale : Bool
+  mut formula_source_version : Int64
+  formula_preview_text : String
+  mut details_open : Bool
+}
+pub fn CellRuntime::error_at_line(Self, Int32) -> KernelCellError?
+pub fn CellRuntime::has_stale_result(Self) -> Bool
+pub fn CellRuntime::make(String, BlockKind) -> Self
+pub fn CellRuntime::result_hint(Self) -> String
+
+pub struct CompletionCandidate {
+  name : String
+  insert : String
+  kind : String
+  detail : String
+  from_user : Bool
+}
+
+pub struct CompletionState {
+  mut visible : Bool
+  mut items : Array[CompletionCandidate]
+  mut active : Int32
+  mut prefix : String
+  mut prefix_start : Int32
+  mut mode : String
+  mut context_cell : String
+}
+pub fn CompletionState::empty() -> Self
+
+pub struct CsvPreview {
+  format : String
+  delimiter : String
+  has_header : Bool
+  headers : Array[String]
+  header_names : Array[String]
+  header_units : Array[String]
+  rows : Array[Array[String]]
+  numeric : Array[Bool]
+  missing_counts : Array[Int32]
+  total_rows : Int32
+  body_offset : Int32
+  lines : Array[Int32]
+  warnings : Array[String]
+  kinds : Array[String]
+  samples : Array[Array[String]]
+  row_missing : Array[Array[Bool]]
+  row_numeric : Array[Array[Bool]]
+}
+
+pub struct DocCell {
+  id : String
+  mut source : String
+  mut kind : BlockKind
+  fields : Map[String, @json.Json]
+  mut collapsed : Bool
+}
+
+pub struct DocModel {
+  cells : Array[DocCell]
+  mut title : String
+  id : String
+  mut path : String
+  mut version : Int64
+  mut saved_version : Int64
+  mut last_saved_path : String
+  // private fields
+}
+pub fn DocModel::add_cell_after(Self, String, BlockKind, String) -> String
+pub fn DocModel::cells_fingerprint(Self) -> String
+pub fn DocModel::display_options(Self) -> (Int32, String)
+pub fn DocModel::duplicate_cell(Self, String) -> String?
+pub fn DocModel::find_cell(Self, String) -> DocCell?
+pub fn DocModel::find_index(Self, String) -> Int32
+pub fn DocModel::is_dirty(Self) -> Bool
+pub fn DocModel::mark_saved(Self, String, Int64) -> Unit
+pub fn DocModel::move_cell(Self, String, Int32) -> Bool
+pub fn DocModel::new_document() -> Self
+pub fn DocModel::new_with_cells(String, String, Array[DocCell]) -> Self
+pub fn DocModel::parse(String, String) -> Result[Self, String]
+pub fn DocModel::raw_get(Self, String) -> @json.Json?
+pub fn DocModel::remove_cell(Self, String) -> Bool
+pub fn DocModel::serialize(Self) -> String
+pub fn DocModel::set_kind(Self, String, BlockKind) -> Bool
+pub fn DocModel::set_setting(Self, String, @json.Json) -> Unit
+pub fn DocModel::set_source(Self, String, String) -> Bool
+pub fn DocModel::set_title(Self, String) -> Bool
+pub fn DocModel::settings_map(Self) -> Map[String, @json.Json]
+pub fn DocModel::toggle_collapsed(Self, String) -> Bool
+pub fn DocModel::touch(Self) -> Unit
+pub fn DocModel::unique_cell_id(Self, String) -> String
+
+pub struct HitTarget {
+  rect : @contracts.Rect
+  action : String
+  param : String
+}
+
+pub struct ImportColumnMapping {
+  mut include : Bool
+  mut name : String
+  mut unit : String
+  mut error_of : String
+  source : String
+  source_key : String
+}
+
+pub struct KernelCellError {
+  code : String
+  message : String
+  hint : String
+  line : Int32
+  col_start : Int32
+  col_end : Int32
+}
+pub fn KernelCellError::format(Self) -> String
+
+pub struct KernelOutcome {
+  ok : Bool
+  results : Map[String, String]
+  kinds : Map[String, String]
+  raw : Map[String, @json.Json]
+  errors : Map[String, Array[KernelCellError]]
+  file_errors : Array[KernelCellError]
+  raw_text : String
+  request_doc_id : String
+  request_version : Int64
+}
+
+type ToolbarSpec
+
+// Type aliases
+
+// Traits

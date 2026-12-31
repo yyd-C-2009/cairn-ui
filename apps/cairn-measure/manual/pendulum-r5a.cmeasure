@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "language": "0.1",
+  "id": "pendulum",
+  "title": "单摆测重力加速度 g · 模拟数据与不确定度",
+  "revision": 1,
+  "cells": [
+    { "id": "c_note", "source": "# 模拟单摆实验（非真实测量）：真实 g 取 9.81 m/s^2，叠加确定性小偏差生成计时数据；摆长 L 的 1σ 不确定度为 0.002 m，每个摆长的 20 个全周期计时重复 3 次，每次 1σ 不确定度为 0.10 s。假设：摆角小于 5°、细线轻且不可伸长、摆球视为质点、忽略空气阻力、T^2 与 L 过原点（T^2 = 4*pi^2*L/g）。" },
+    { "id": "c_L", "source": "L = {0.400 ± 0.002 m, 0.550 ± 0.002 m, 0.700 ± 0.002 m, 0.850 ± 0.002 m, 1.000 ± 0.002 m}" },
+    { "id": "c_t1a", "source": "t1a = 25.30 ± 0.10 s" },
+    { "id": "c_t1b", "source": "t1b = 25.40 ± 0.10 s" },
+    { "id": "c_t1c", "source": "t1c = 25.39 ± 0.10 s" },
+    { "id": "c_t2a", "source": "t2a = 29.80 ± 0.10 s" },
+    { "id": "c_t2b", "source": "t2b = 29.71 ± 0.10 s" },
+    { "id": "c_t2c", "source": "t2c = 29.81 ± 0.10 s" },
+    { "id": "c_t3a", "source": "t3a = 33.54 ± 0.10 s" },
+    { "id": "c_t3b", "source": "t3b = 33.64 ± 0.10 s" },
+    { "id": "c_t3c", "source": "t3c = 33.56 ± 0.10 s" },
+    { "id": "c_t4a", "source": "t4a = 37.05 ± 0.10 s" },
+    { "id": "c_t4b", "source": "t4b = 36.94 ± 0.10 s" },
+    { "id": "c_t4c", "source": "t4c = 37.01 ± 0.10 s" },
+    { "id": "c_t5a", "source": "t5a = 40.10 ± 0.10 s" },
+    { "id": "c_t5b", "source": "t5b = 40.16 ± 0.10 s" },
+    { "id": "c_t5c", "source": "t5c = 40.07 ± 0.10 s" },
+    { "id": "c_P1", "source": "P1 = (t1a + t1b + t1c) / 60" },
+    { "id": "c_P2", "source": "P2 = (t2a + t2b + t2c) / 60" },
+    { "id": "c_P3", "source": "P3 = (t3a + t3b + t3c) / 60" },
+    { "id": "c_P4", "source": "P4 = (t4a + t4b + t4c) / 60" },
+    { "id": "c_P5", "source": "P5 = (t5a + t5b + t5c) / 60" },
+    { "id": "c_P", "source": "P = {P1, P2, P3, P4, P5}" },
+    { "id": "c_P2arr", "source": "P2arr = {P1^2, P2^2, P3^2, P4^2, P5^2}" },
+    { "id": "c_table", "source": "label[\"summary\", table[\n  n in 1..5\n  L[n]\n  P[n]\n  P2arr[n]\n  4*pi^2*L[n]/P[n]^2\n]]" },
+    { "id": "c_model", "source": "period_sq[x] := a*x" },
+    { "id": "c_fit", "source": "fit = label[\"fit\", fitnl[period_sq, L, P2arr, {4.1 s^2/m}, \"params=a; errors=xy; sigma_x=0.002 m\"]]" },
+    { "id": "c_g1", "source": "g1 = 4*pi^2*L[1]/P1^2" },
+    { "id": "c_g2", "source": "g2 = 4*pi^2*L[2]/P2^2" },
+    { "id": "c_g3", "source": "g3 = 4*pi^2*L[3]/P3^2" },
+    { "id": "c_g4", "source": "g4 = 4*pi^2*L[4]/P4^2" },
+    { "id": "c_g5", "source": "g5 = 4*pi^2*L[5]/P5^2" },
+    { "id": "c_w1", "source": "w1 = 1 / unc[g1]^2" },
+    { "id": "c_w2", "source": "w2 = 1 / unc[g2]^2" },
+    { "id": "c_w3", "source": "w3 = 1 / unc[g3]^2" },
+    { "id": "c_w4", "source": "w4 = 1 / unc[g4]^2" },
+    { "id": "c_w5", "source": "w5 = 1 / unc[g5]^2" },
+    { "id": "c_g", "source": "g = (w1*g1 + w2*g2 + w3*g3 + w4*g4 + w5*g5) / (w1 + w2 + w3 + w4 + w5)" },
+    { "id": "c_gfit", "source": "g_fit = 4*pi^2 / fit.a" },
+    { "id": "c_gfitse", "source": "g_fit_se = 4*pi^2*(fit.se[1]*1 s^2/m) / fit.a^2" },
+    { "id": "c_chi", "source": "fit.chi2" },
+    { "id": "c_dof", "source": "fit.dof" },
+    { "id": "c_gref", "source": "g_ref = 9.80665 m/s^2" },
+    { "id": "c_dev", "source": "g_dev = g - g_ref" },
+    { "id": "c_note2", "source": "# 汇总表见 ref[\"summary\"]，T^2-L 拟合图见 ref[\"fit\"]。" }
+  ],
+  "settings": {
+    "uncertaintyDigits": 2,
+    "notation": "auto",
+    "docModelVersion": 2,
+    "tableUI": {
+      "c_table": {
+        "title": "单摆周期与重力加速度汇总（模拟数据）",
+        "columns": {
+          "n": { "hidden": true },
+          "c1": { "title": "摆长 L", "format": "fixed:3" },
+          "c2": { "title": "周期 T", "format": "auto" },
+          "c3": { "title": "T^2", "format": "auto" },
+          "c4": { "title": "g_i", "format": "auto" }
+        }
+      }
+    }
+  },
+  "labels": [
+    { "id": "lbl_summary", "name": "summary", "target": { "cellId": "c_table", "kind": "table" }, "origin": "expr" },
+    { "id": "lbl_fit", "name": "fit", "target": { "cellId": "c_fit", "kind": "chart" }, "origin": "expr" }
+  ],
+  "captions": {
+    "c_table": "表注：模拟单摆数据汇总；T 为 3 次 20 周期计时的平均值除以 20，g_i = 4π²L/T²。拟合结果见 ref[\"fit\"]。",
+    "c_fit": "图注：T²–L 过原点加权正交拟合（模拟数据），由斜率 a 得 g = 4π²/a；数据见 ref[\"summary\"]。"
+  },
+  "refBindings": {
+    "src:c_note2": [
+      { "name": "summary", "labelId": "lbl_summary" },
+      { "name": "fit", "labelId": "lbl_fit" }
+    ],
+    "caption:c_table": [
+      { "name": "fit", "labelId": "lbl_fit" }
+    ],
+    "caption:c_fit": [
+      { "name": "summary", "labelId": "lbl_summary" }
+    ]
+  },
+  "view": { "cell": null, "cursor": 0, "scroll": 0 }
+}
