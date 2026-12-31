@@ -158,7 +158,7 @@ fn AppRuntime::render_completion(
 }
 
 ///|
-fn AppRuntime::render_help(
+fn AppRuntime::render_help_legacy(
   self : AppRuntime,
   colors : AppColors,
   ops : Array[@c.DrawOp],
@@ -757,6 +757,7 @@ fn AppRuntime::build_frame_snapshot(
   self.render_find_bar(colors, ops, hits)
   self.render_completion(colors, dark, ops, hits)
   self.render_import_overlay(colors, ops, hits)
+  self.render_table_overlay(colors, ops, hits)
   self.render_help(colors, ops, hits)
   let dl : @c.DisplayList = { items: ops }
   match @display_list.validate(dl) {
@@ -766,4 +767,259 @@ fn AppRuntime::build_frame_snapshot(
   self.hits = hits
   let snapshot = @display_list.publish_snapshot(seq, scale, dl, { rects: [viewport] })
   Ok((snapshot, vectors))
+}
+
+///|
+fn AppRuntime::help_detail_text(self : AppRuntime, item : CatalogItem) -> String {
+  let sb = StringBuilder()
+  sb.write_string(item.name + " · " + item.kind + "\n")
+  if item.title != "" {
+    sb.write_string(item.title + "\n")
+  }
+  for sig in item.signatures {
+    sb.write_string(sig + "\n")
+  }
+  if item.summary != "" {
+    sb.write_string("\n" + item.summary + "\n")
+  }
+  if item.params.length() > 0 {
+    sb.write_string("\n参数: " + item.params.join(", ") + "\n")
+  }
+  let exs = self.catalog_examples_for(item.id)
+  if exs.length() > 0 {
+    sb.write_string("\n示例:\n")
+    for ex in exs {
+      sb.write_string(ex + "\n")
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn AppRuntime::render_help(
+  self : AppRuntime,
+  colors : AppColors,
+  ops : Array[@c.DrawOp],
+  hits : Array[HitTarget],
+) -> Unit {
+  if !self.model.help_open {
+    return
+  }
+  let viewport : @c.Rect = {
+    x: 0.0,
+    y: 0.0,
+    w: self.layout.width,
+    h: self.layout.height,
+  }
+  ops.push(@c.DrawOp::Fill(viewport, 0x99000000U))
+  hits.push({ rect: viewport, action: "help_noop", param: "" })
+  let w = (self.layout.width * 0.92).max(320.0).min(
+    (self.layout.width - 16.0).max(200.0),
+  )
+  let h = (self.layout.height * 0.90).max(260.0).min(
+    (self.layout.height - 16.0).max(180.0),
+  )
+  let x = ((self.layout.width - w) * 0.5).max(8.0)
+  let y = ((self.layout.height - h) * 0.5).max(8.0)
+  let panel : @c.Rect = { x, y, w, h }
+  ops.push(@c.DrawOp::Fill(panel, colors.panel))
+  ops.push(@c.DrawOp::Line(x, y, x + w, y, 1.0, colors.border))
+  ops.push(@c.DrawOp::Line(x, y + h, x + w, y + h, 1.0, colors.border))
+  ops.push(@c.DrawOp::Line(x, y, x, y + h, 1.0, colors.border))
+  ops.push(@c.DrawOp::Line(x + w, y, x + w, y + h, 1.0, colors.border))
+  ops.push(@c.DrawOp::PushClip(panel))
+  r5_append_text(
+    ops, "补全与帮助（外部语言目录）", x + 14.0, y + 10.0, w - 28.0, 22.0, 15.0,
+    colors.text,
+  )
+  r5_append_text(
+    ops,
+    r5_fit_text(self.catalog.diagnostics_line(), w - 28.0, 11.0),
+    x + 14.0,
+    y + 34.0,
+    w - 28.0,
+    16.0,
+    11.0,
+    if self.catalog.ok { colors.muted } else { colors.error },
+  )
+  r5_append_text(
+    ops,
+    r5_fit_text(
+      "搜索: " + self.help_query + "  (输入筛选，↑↓选择，Enter 插入，PgUp/PgDn 滚动详情)",
+      w - 28.0,
+      12.0,
+    ),
+    x + 14.0,
+    y + 54.0,
+    w - 28.0,
+    18.0,
+    12.0,
+    colors.text,
+  )
+  let results = self.catalog.search(self.help_query)
+  let selected = self.model.help_selected.max(0).min(
+    (results.length() - 1).max(0),
+  )
+  let header_bottom = y + 78.0
+  let list_bottom = y + h - 52.0
+  let list_x = x + 12.0
+  let list_w = (w * 0.32).max(160.0).min(360.0).min((w - 220.0).max(120.0))
+  let split_x = list_x + list_w + 10.0
+  let detail_x = split_x + 12.0
+  let detail_w = (x + w - 12.0 - detail_x).max(80.0)
+  // Candidate row height derives from real measured line height at the
+  // current font size + padding; visible count follows the actual container.
+  let engine = self.host.text_engine()
+  let help_font = (self.model.settings.editor_font_size * 0.8).max(10.0).min(22.0)
+  let line_h = match engine.try_measure("Ag", help_font, 0.0) {
+    Ok(l) => if l.height > 0.0 { l.height } else { help_font * 1.4 }
+    Err(_) => help_font * 1.4
+  }
+  let row_h = (line_h + 8.0).max(18.0)
+  let list_area_h = (list_bottom - header_bottom).max(row_h)
+  let visible_rows = (list_area_h / row_h).floor().to_int().max(1)
+  self.help_visible_rows = visible_rows
+  let mut first = self.help_scroll.max(0)
+  if results.length() > 0 {
+    if selected < first {
+      first = selected
+    }
+    if selected >= first + visible_rows {
+      first = selected - visible_rows + 1
+    }
+    let max_first = (results.length() - visible_rows).max(0)
+    first = first.max(0).min(max_first)
+  } else {
+    first = 0
+  }
+  self.help_scroll = first
+  let list_rect : @c.Rect = {
+    x: list_x,
+    y: header_bottom,
+    w: list_w,
+    h: list_area_h,
+  }
+  self.help_list_screen = list_rect
+  ops.push(@c.DrawOp::PushClip(list_rect))
+  let last = (first + visible_rows).min(results.length())
+  for i = first; i < last; i = i + 1 {
+    let item = results[i]
+    let ry = header_bottom + (i - first).to_double() * row_h
+    let row : @c.Rect = { x: list_x, y: ry, w: list_w, h: row_h }
+    if i == selected {
+      ops.push(@c.DrawOp::Fill(
+        row,
+        if self.model.settings.dark { 0xFF2B3644U } else { 0xFFE5E7EBU },
+      ))
+    }
+    let name_w = (list_w * 0.42).max(56.0).min(140.0)
+    let title_w = (list_w - name_w - 12.0).max(20.0)
+    r5_append_text(
+      ops, r5_fit_text(item.name, name_w, help_font), list_x + 6.0, ry + 3.0,
+      name_w, row_h - 4.0, help_font, colors.text,
+    )
+    r5_append_text(
+      ops, r5_fit_text(item.title, title_w, (help_font - 1.0).max(9.0)), list_x + name_w + 8.0,
+      ry + 4.0, title_w, row_h - 4.0, (help_font - 1.0).max(9.0), colors.muted,
+    )
+    hits.push({ rect: row, action: "help_item", param: i.to_string() })
+  }
+  ops.push(@c.DrawOp::PopClip)
+  if results.length() == 0 {
+    r5_append_text(
+      ops, "没有匹配项", x + 18.0, header_bottom + 4.0, list_w - 12.0, 18.0,
+      12.0, colors.muted,
+    )
+  }
+  // List scrollbar indicator when the candidate list overflows.
+  if results.length() > visible_rows {
+    let track : @c.Rect = {
+      x: list_x + list_w - 5.0,
+      y: header_bottom,
+      w: 4.0,
+      h: list_area_h,
+    }
+    ops.push(@c.DrawOp::Fill(
+      track,
+      if self.model.settings.dark { 0xFF222C38U } else { 0xFFE5E7EBU },
+    ))
+    let ratio = (visible_rows.to_double() / results.length().to_double())
+      .max(0.05)
+      .min(1.0)
+    let thumb_h = (track.h * ratio).max(18.0).min(track.h)
+    let max_first = (results.length() - visible_rows).max(1)
+    let thumb_y = track.y + (track.h - thumb_h) * (first.to_double() / max_first.to_double())
+    ops.push(@c.DrawOp::Fill(
+      { x: track.x, y: thumb_y, w: track.w, h: thumb_h }, colors.accent,
+    ))
+  }
+  ops.push(@c.DrawOp::Line(
+    split_x, header_bottom, split_x, list_bottom, 1.0, colors.border,
+  ))
+  if results.length() > 0 && selected >= 0 && selected < results.length() {
+    let item = results[selected]
+    let detail_rect : @c.Rect = {
+      x: detail_x,
+      y: header_bottom,
+      w: detail_w,
+      h: list_area_h,
+    }
+    self.help_detail_screen = detail_rect
+    let detail_text = self.help_detail_text(item)
+    match self.help_detail_box {
+      Some(_) => ()
+      None =>
+        match @adaptive_text.AdaptiveTextBox::new(engine, 48.0) {
+          Ok(box) => self.help_detail_box = Some(box)
+          Err(e) =>
+            r5_append_text(
+              ops, r5_fit_text("文本框初始化失败: " + e, detail_w, 12.0),
+              detail_x, header_bottom, detail_w, 20.0, 12.0, colors.error,
+            )
+        }
+    }
+    match self.help_detail_box {
+      Some(box) => {
+        let detail_key = self.help_query +
+          "|" +
+          selected.to_string() +
+          "|" +
+          self.layout.width.round().to_int().to_string() +
+          "|" +
+          self.layout.height.round().to_int().to_string() +
+          "|" +
+          self.layout.dpi.to_string() +
+          "|" +
+          self.model.settings.editor_font_size.to_string()
+        if self.help_detail_key != detail_key {
+          self.help_detail_key = detail_key
+          ignore(box.set_scroll(0.0))
+        }
+        let style = @adaptive_text.TextBoxStyle::new(help_font.max(11.0), 4.0).with_dpi(
+          self.layout.dpi,
+        )
+        match box.layout_with_style(detail_text, style, detail_rect) {
+          Ok(_) =>
+            ignore(box.draw(detail_text, style, detail_rect, colors.text, ops))
+          Err(e) =>
+            r5_append_text(
+              ops, r5_fit_text("详情排版失败: " + e, detail_w, 12.0),
+              detail_x, header_bottom, detail_w, 20.0, 12.0, colors.error,
+            )
+        }
+      }
+      None => ()
+    }
+  }
+  let close_rect : @c.Rect = { x: x + w - 120.0, y: y + h - 36.0, w: 106.0, h: 24.0 }
+  ops.push(@c.DrawOp::Fill(
+    close_rect,
+    if self.model.settings.dark { 0xFF222C38U } else { 0xFFE5E7EBU },
+  ))
+  r5_append_text(
+    ops, "关闭 (Esc)", close_rect.x + 10.0, close_rect.y + 4.0, close_rect.w - 12.0,
+    18.0, 12.0, colors.text,
+  )
+  hits.push({ rect: close_rect, action: "cmd", param: "close_help" })
+  ops.push(@c.DrawOp::PopClip)
 }

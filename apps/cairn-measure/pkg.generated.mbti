@@ -43,6 +43,12 @@ pub const R5_MENU_H : Double = 22.0
 
 pub const R5_STATUS_H : Double = 22.0
 
+pub const R5_TABLE_CELL_SIZE : Double = 11.5
+
+pub const R5_TABLE_HEADER_H : Double = 28.0
+
+pub const R5_TABLE_ROW_H : Double = 24.0
+
 pub const R5_TOOLBAR_BTN_H : Double = 26.0
 
 pub fn abs_d(Double) -> Double
@@ -129,11 +135,15 @@ pub fn pow10i(Int32) -> Double
 
 pub fn r5_app_data_dir() -> String
 
+pub fn r5_chart_png_bytes(@chart_adapter.ChartDocument, @chart_adapter.ChartDomain, Int32, Int32) -> Bytes
+
 pub fn r5_close_worker(Int64) -> Unit
 
 pub fn r5_debug_log(String) -> Unit
 
 pub fn r5_exe_dir() -> String
+
+pub fn r5_file_size(String) -> Int64
 
 pub fn r5_find_resource(String) -> String
 
@@ -141,11 +151,21 @@ pub fn r5_fit_initial_from_source(String) -> Array[Double]
 
 pub fn r5_is_maximized(UInt64) -> Bool
 
+pub fn r5_latex_convert_parens(String) -> String
+
+pub fn r5_latex_render_text(String, Map[String, String]) -> String
+
+pub fn r5_latex_split_comment(String) -> (String, String, Bool)
+
+pub fn r5_mkdir(String) -> Bool
+
 pub fn r5_peakfit_initial_from_source(String) -> Array[Double]
 
 pub fn r5_poll_worker(Int64) -> Int32
 
 pub fn r5_remove_file(String) -> Int32
+
+pub fn r5_run_program(String, String, String, Int32) -> Int32
 
 pub fn r5_set_window_pos(UInt64, Int32, Int32, Int32, Int32, Bool) -> Unit
 
@@ -153,11 +173,37 @@ pub fn r5_sleep_ms(Int32) -> Unit
 
 pub fn r5_spawn_worker(String, String) -> Int64
 
+pub fn r5_table_fmt_real_plain(Double) -> String
+
+pub fn r5_table_format_cell_value(@json.Json?, String, Int32, String) -> String
+
+pub fn r5_table_format_measure(Double, Double, String, String, Int32, String) -> String
+
+pub fn r5_table_format_real(Double, String, Int32, String) -> String
+
+pub fn r5_table_format_sci(Double, Int32) -> String
+
+pub fn r5_table_latex_for(DocModel, String, @json.Json) -> Result[String, String]
+
+pub fn r5_table_latex_options(DocModel, String, @json.Json) -> @json.Json
+
+pub fn r5_table_latex_request_json(DocModel, String, @json.Json) -> String
+
+pub fn r5_table_latex_response_parse(String) -> Result[String, String]
+
+pub fn r5_table_ui_parse(@json.Json?) -> TableUI
+
+pub fn r5_table_view_for(DocModel, String, @json.Json) -> TableDisplay
+
+pub fn r5_table_view_parse(String, @json.Json, TableUI, Int32, String) -> TableDisplay
+
 pub fn r5_temp_dir() -> String
 
 pub fn r5_terminate_worker(Int64) -> Unit
 
 pub fn r5_window_rect(UInt64) -> (Int32, Int32, Int32, Int32)?
+
+pub fn r5_write_bytes(String, Bytes) -> Bool
 
 pub fn round_to(Double, Int32) -> Double
 
@@ -265,17 +311,29 @@ pub fn AppModel::undo(Self) -> Bool
 pub struct AppRuntime {
   // private fields
 }
+pub fn AppRuntime::close_table_preview(Self) -> Unit
 pub fn AppRuntime::command_available(Self, String) -> Bool
 pub fn AppRuntime::copy_cell_details(Self) -> Unit
+pub fn AppRuntime::copy_table_latex(Self) -> Unit
 pub fn AppRuntime::document_snapshot_json(Self) -> String
 pub fn AppRuntime::export_chart_svg_to(Self, String, String) -> Result[String, String]
+pub fn AppRuntime::export_report_legacy_to(Self, String) -> Result[String, String]
 pub fn AppRuntime::export_report_to(Self, String) -> Result[String, String]
+pub fn AppRuntime::export_report_v2(Self, String) -> Result[String, String]
+pub fn AppRuntime::export_table_latex_to(Self, String, String) -> Result[String, String]
 pub fn AppRuntime::export_tikz_to(Self, String, String) -> Result[String, String]
 pub fn AppRuntime::export_with_dialog(Self, String) -> Unit
 pub fn AppRuntime::focus_cell_for_test(Self, String) -> Unit
+pub fn AppRuntime::handle_table_action(Self, String) -> Unit
+pub fn AppRuntime::handle_table_scroll_click(Self, String, Double, Double, @contracts.Rect) -> Unit
 pub fn AppRuntime::live_set_cell_source_for_test(Self, String, String) -> Bool
 pub fn AppRuntime::open_for_test(Self, String) -> Result[Unit, String]
+pub fn AppRuntime::open_table_preview(Self, String) -> Unit
 pub fn AppRuntime::primary_chart_cell(Self) -> String?
+pub fn AppRuntime::primary_table_cell(Self) -> String?
+pub fn AppRuntime::refresh_table_preview_latex(Self) -> Unit
+pub fn AppRuntime::render_table_embedded(Self, String, TableDisplay, @contracts.Rect, AppColors, Bool, Array[@contracts.DrawOp], Array[HitTarget]) -> Unit
+pub fn AppRuntime::render_table_overlay(Self, AppColors, Array[@contracts.DrawOp], Array[HitTarget]) -> Unit
 pub fn AppRuntime::resize_for_test(Self, Double, Double) -> Result[Unit, String]
 pub fn AppRuntime::run_loop(Self, Int64, String, String) -> Result[Unit, String]
 pub fn AppRuntime::run_sync_for_test(Self) -> Unit
@@ -285,6 +343,9 @@ pub fn AppRuntime::schedule_edit_at(Self, Int64, String, String) -> Unit
 pub fn AppRuntime::set_async_compute(Self, Bool) -> Unit
 pub fn AppRuntime::set_cell_source_for_test(Self, String, String) -> Bool
 pub fn AppRuntime::set_suppress_dialogs(Self, Bool) -> Unit
+pub fn AppRuntime::table_embed_height(Self, CellRuntime) -> Double
+pub fn AppRuntime::table_report_block(Self, String, @json.Json, @json.Json?) -> Result[Map[String, @json.Json], String]
+pub fn AppRuntime::table_scroll_by(Self, Double, Double) -> Unit
 pub fn AppRuntime::test_set_open_path(Self, String?) -> Unit
 pub fn AppRuntime::test_set_save_path(Self, String?) -> Unit
 
@@ -359,6 +420,7 @@ pub struct CellRuntime {
   mut result_source : String
   mut result_doc_id : String
   mut collapsed : Bool
+  mut table_view : TableDisplay?
   mut chart_doc : @chart_adapter.ChartDocument?
   mut chart_domain : @chart_adapter.ChartDomain?
   chart_hidden : Map[String, Bool]
@@ -451,8 +513,11 @@ pub fn DocModel::serialize(Self) -> String
 pub fn DocModel::set_kind(Self, String, BlockKind) -> Bool
 pub fn DocModel::set_setting(Self, String, @json.Json) -> Unit
 pub fn DocModel::set_source(Self, String, String) -> Bool
+pub fn DocModel::set_table_ui(Self, String, TableUI) -> Unit
 pub fn DocModel::set_title(Self, String) -> Bool
 pub fn DocModel::settings_map(Self) -> Map[String, @json.Json]
+pub fn DocModel::table_ui_for(Self, String) -> TableUI
+pub fn DocModel::table_ui_settings_map(Self) -> Map[String, @json.Json]
 pub fn DocModel::toggle_collapsed(Self, String) -> Bool
 pub fn DocModel::touch(Self) -> Unit
 pub fn DocModel::unique_cell_id(Self, String) -> String
@@ -493,6 +558,48 @@ pub struct KernelOutcome {
   request_doc_id : String
   request_version : Int64
 }
+
+pub struct TableColumnUI {
+  mut hidden : Bool
+  mut title : String
+  mut format : String
+  mut align : String
+}
+pub fn TableColumnUI::make() -> Self
+
+pub struct TableDisplay {
+  cell_id : String
+  title : String
+  domain : String
+  row_keys : Array[String]
+  row_count : Int32
+  columns : Array[TableDisplayColumn]
+  hidden_column_count : Int32
+  total_column_count : Int32
+}
+pub fn TableDisplay::has_visible_columns(Self) -> Bool
+pub fn TableDisplay::header_text(Self, Int32) -> String
+
+pub struct TableDisplayCell {
+  text : String
+  state : String
+}
+
+pub struct TableDisplayColumn {
+  key : String
+  title : String
+  unit : String
+  format : String
+  align : String
+  cells : Array[TableDisplayCell]
+}
+
+pub struct TableUI {
+  mut title : String
+  columns : Map[String, TableColumnUI]
+}
+pub fn TableUI::column(Self, String) -> TableColumnUI
+pub fn TableUI::make() -> Self
 
 type ToolbarSpec
 

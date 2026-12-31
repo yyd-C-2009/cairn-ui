@@ -58,6 +58,17 @@ fn AppRuntime::refresh_chart_cache(self : AppRuntime) -> Unit {
           }
           _ => ()
         }
+        if rt.result_kind == "table" {
+          match rt.raw_result {
+            Some(raw) =>
+              rt.table_view = Some(
+                r5_table_view_for(self.model.doc, cell.id, raw),
+              )
+            None => rt.table_view = None
+          }
+        } else {
+          rt.table_view = None
+        }
       }
       None => ()
     }
@@ -75,6 +86,9 @@ fn AppRuntime::finish_compute(
   let msg = self.model.apply_kernel_outcome(outcome, gen)
   self.model.status = msg
   self.refresh_chart_cache()
+  if self.table_preview_open {
+    self.refresh_table_preview_latex()
+  }
   self.dirty = true
 }
 
@@ -127,7 +141,10 @@ fn AppRuntime::focused_editor(self : AppRuntime) -> (@runtime.R4EditorSession, S
 }
 
 ///|
-fn AppRuntime::update_completion(self : AppRuntime) -> Unit {
+fn AppRuntime::update_completion_mode(
+  self : AppRuntime,
+  auto_open : Bool,
+) -> Unit {
   let pair = match self.focused_editor() {
     Some(p) => p
     None => {
@@ -141,6 +158,11 @@ fn AppRuntime::update_completion(self : AppRuntime) -> Unit {
     None => return
   }
   if cell.kind != CodeBlock {
+    self.model.completion.visible = false
+    return
+  }
+  if auto_open &&
+    (ed.is_composing() || self.host.ime_is_composing()) {
     self.model.completion.visible = false
     return
   }
@@ -163,8 +185,29 @@ fn AppRuntime::update_completion(self : AppRuntime) -> Unit {
     _ => ()
   }
   let (prefix, start, mode) = completion_prefix_at(source, caret)
-  if prefix == "" && mode != "ref" && mode != "param" {
+  // Automatic popup requires at least one real prefix character. Manual
+  // invocation (Ctrl+Space / "complete") may open in ref/param/normal context.
+  if auto_open && prefix == "" {
     self.model.completion.visible = false
+    return
+  }
+  if !auto_open && prefix == "" && mode != "ref" && mode != "param" {
+    // Manual completion at an empty identifier still offers symbols.
+    let items_all = completion_candidates(
+      self.catalog, self.model.doc.cells, source, caret, labels,
+    )
+    if items_all.is_empty() {
+      self.model.completion.visible = false
+      return
+    }
+    self.model.completion.visible = true
+    self.model.completion.items = items_all
+    self.model.completion.active = 0
+    self.model.completion.prefix = prefix
+    self.model.completion.prefix_start = start
+    self.model.completion.mode = mode
+    self.model.completion.context_cell = id
+    self.dirty = true
     return
   }
   let items = completion_candidates(
@@ -181,6 +224,52 @@ fn AppRuntime::update_completion(self : AppRuntime) -> Unit {
   self.model.completion.prefix_start = start
   self.model.completion.mode = mode
   self.model.completion.context_cell = id
+  self.dirty = true
+}
+
+///|
+fn AppRuntime::update_completion_auto(self : AppRuntime) -> Unit {
+  self.update_completion_mode(true)
+}
+
+///|
+fn AppRuntime::update_completion_manual(self : AppRuntime) -> Unit {
+  self.update_completion_mode(false)
+}
+
+///|
+fn AppRuntime::manual_completion(self : AppRuntime) -> Unit {
+  if self.model.help_open || self.model.import_open || self.table_preview_open {
+    return
+  }
+  let pair = match self.focused_editor() {
+    Some(p) => p
+    None => {
+      self.set_status("没有聚焦的代码块")
+      return
+    }
+  }
+  let (ed, id) = pair
+  let is_code = match self.model.doc.find_cell(id) {
+    Some(c) => c.kind is CodeBlock
+    None => false
+  }
+  if !is_code {
+    self.set_status("当前块不是计算块，无补全")
+    return
+  }
+  if ed.is_composing() || self.host.ime_is_composing() {
+    self.set_status("输入法组合中，暂不补全")
+    return
+  }
+  self.update_completion_manual()
+  if self.model.completion.visible {
+    self.set_status(
+      "补全候选 " + self.model.completion.items.length().to_string() + " 项",
+    )
+  } else {
+    self.set_status("没有可补全项")
+  }
   self.dirty = true
 }
 
@@ -454,7 +543,10 @@ fn AppRuntime::apply_ime_to_focused(self : AppRuntime, ev : @ime.ImeWindowEvent,
     None => return
   }
   let (ed, id) = pair
-  let mut changed = false
+  let mut visual_changed = false
+  let mut text_changed = false
+  let mut submitted_text = false
+  let mut key_code = -1
   match ev.kind {
     @ime.ImeWindowEventKind::Start | @ime.ImeWindowEventKind::Update => {
       let phase = if ev.kind is @ime.ImeWindowEventKind::Start {
@@ -471,40 +563,63 @@ fn AppRuntime::apply_ime_to_focused(self : AppRuntime, ev : @ime.ImeWindowEvent,
           candidate: ev.candidate,
         }),
       )
-      changed = true
+      // Uncommitted composition text must not trigger run/completion.
+      visual_changed = true
     }
     @ime.ImeWindowEventKind::Commit =>
       match ev.outcome.action {
         @ime.ImeAction::Commit(t) => {
-          ignore(ed.ime_event(@c.ImeEvent::simple(@c.ImePhase::Commit, t)))
-          changed = true
+          let out = ed.ime_event(
+            @c.ImeEvent::simple(@c.ImePhase::Commit, t),
+          )
+          visual_changed = true
+          text_changed = out.changed
+          submitted_text = out.changed
         }
         _ => ()
       }
     @ime.ImeWindowEventKind::Cancel => {
       ignore(ed.ime_event(@c.ImeEvent::simple(@c.ImePhase::Cancel, "")))
-      changed = true
+      visual_changed = true
     }
     @ime.ImeWindowEventKind::Char =>
       match ev.outcome.action {
         @ime.ImeAction::Commit(t) => {
-          changed = ed.text_input(t, now_us).changed
+          let out = ed.text_input(t, now_us)
+          visual_changed = out.changed
+          text_changed = out.changed
+          submitted_text = out.changed
         }
         _ => ()
       }
     @ime.ImeWindowEventKind::Key =>
       if !ev.outcome.consumed {
-        changed = ed.key_with_mods(ev.code, false, false, false, now_us).changed
+        key_code = ev.code
+        let out = ed.key_with_mods(ev.code, false, false, false, now_us)
+        visual_changed = out.changed
+        text_changed = out.changed
       }
     @ime.ImeWindowEventKind::Focus => ed.focus(true)
     @ime.ImeWindowEventKind::Blur => ed.focus(false)
     _ => ()
   }
   let _ = id
-  if changed {
+  if text_changed {
     ignore(self.sync_focused_editor_to_model(true))
     self.schedule_run(r5_now_ms())
-    self.update_completion()
+    if submitted_text {
+      self.update_completion_auto()
+    } else {
+      // Key event during composition: navigation keys close the popup and
+      // never re-open it until the next real text input.
+      self.close_completion()
+    }
+  } else if key_code == 37 || key_code == 38 || key_code == 39 ||
+    key_code == 40 {
+    self.close_completion()
+  }
+  if visual_changed || text_changed {
+    self.dirty = true
   }
   self.refresh_ime_candidate()
 }

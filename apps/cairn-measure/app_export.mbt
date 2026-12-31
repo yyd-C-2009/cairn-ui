@@ -474,7 +474,7 @@ pub fn AppRuntime::export_tikz_to(
 }
 
 ///|
-pub fn AppRuntime::export_report_to(
+pub fn AppRuntime::export_report_legacy_to(
   self : AppRuntime,
   path : String,
 ) -> Result[String, String] {
@@ -582,6 +582,8 @@ pub fn AppRuntime::export_with_dialog(
     "导出图表 SVG"
   } else if kind == "tikz" {
     "导出图表 TikZ"
+  } else if kind == "table" {
+    "导出表格 LaTeX"
   } else {
     "导出 LaTeX 报告"
   }
@@ -612,6 +614,8 @@ pub fn AppRuntime::export_with_dialog(
     self.export_chart_svg_to("", path)
   } else if kind == "tikz" {
     self.export_tikz_to("", path)
+  } else if kind == "table" {
+    self.export_table_latex_to("", path)
   } else {
     self.export_report_to(path)
   }

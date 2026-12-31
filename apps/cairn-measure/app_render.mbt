@@ -249,7 +249,12 @@ fn AppRuntime::block_height(self : AppRuntime, cell : DocCell, rt : CellRuntime)
         Some(raw) if rt.result_kind == "scatter" => R5_CHART_H + 8.0 + R5_CHART_CTRL_H
         _ => 0.0
       }
-      base + chart_h
+      let table_h = if rt.result_kind == "table" && rt.raw_result is Some(_) {
+        self.table_embed_height(rt) + 6.0
+      } else {
+        0.0
+      }
+      base + chart_h + table_h
     }
     TextBlock => {
       let h = self.measured_height(cell.source, font_size, inner_w)

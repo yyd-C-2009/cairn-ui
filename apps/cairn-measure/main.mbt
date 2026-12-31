@@ -24,13 +24,15 @@ fn r5_print_usage() -> Unit {
     "  --resize <w> <h>  将窗口内容区调整为指定尺寸\n" +
     "  --focus <cellId>  启动后聚焦指定块\n" +
     "  --import <文件>   打开导入对话框并预览 CSV/TSV\n" +
-    "  --export-cell     指定导出图表所用的块 id\n" +
+    "  --export-cell     指定导出图表/表格所用的块 id\n" +
+    "  --export-table <表.tex>  导出独立表格 LaTeX（复用内核 table_latex）\n" +
     "  自动化命令(--cmd/--cmd-at): theme, undo, redo, copy, cut, paste,\n" +
     "    delete_block, move_up, move_down, import, import_cancel, import_apply,\n" +
     "    import_delim_comma|semicolon|tab, import_toggle_header,\n" +
     "    import:dataset:<名>, import:include:<列>, import:error:<列>:<目标>,\n" +
     "    import:missing:<标记>, import:name:<列>:<名>, import:unit:<列>:<单位>,\n" +
-    "    chart|series|<cell>|<系列键>, chart|residual|<cell>|0, chart|reset|<cell>|0, scroll:<滚轮格数>\n" +
+    "    chart|series|<cell>|<系列键>, chart|residual|<cell>|0, chart|reset|<cell>|0, scroll:<滚轮格数>,\n" +
+    "    table_preview, table_close, table_export, table_scroll:<dx>:<dy>\n" +
     "  --headless-replay 不创建窗口，运行文档并输出协议结果与文档往返\n",
   )
 }
@@ -53,6 +55,7 @@ fn main {
   let mut export_svg_path = ""
   let mut export_tikz_path = ""
   let mut export_report_path = ""
+  let mut export_table_path = ""
   let mut export_cell = ""
   let mut focus_id = ""
   let mut resize_w = 0.0
@@ -146,7 +149,15 @@ fn main {
           i = i + 1
         }
       }
-      "--export-cell" => {
+      "--export-table" => {
+       if i + 1 < args.length() {
+         export_table_path = args[i + 1]
+         i = i + 2
+       } else {
+         i = i + 1
+       }
+     }
+     "--export-cell" => {
         if i + 1 < args.length() {
           export_cell = args[i + 1]
           i = i + 2
@@ -262,7 +273,7 @@ fn main {
   }
   let auto_mode = quit_ms > 0L || dump_path != "" || save_as != "" ||
     export_svg_path != "" || export_tikz_path != "" ||
-    export_report_path != "" || import_path != ""
+    export_report_path != "" || export_table_path != "" || import_path != ""
   let rt = match
     AppRuntime::create(
       !hidden_window,
@@ -338,6 +349,12 @@ fn main {
     match rt.export_report_to(export_report_path) {
       Ok(info) => println("R5_EXPORT_REPORT_OK " + export_report_path + " " + info)
       Err(e) => println("R5_EXPORT_REPORT_ERR " + e)
+    }
+  }
+  if export_table_path != "" {
+    match rt.export_table_latex_to(export_cell, export_table_path) {
+      Ok(info) => println("R5_EXPORT_TABLE_OK " + export_table_path + " " + info)
+      Err(e) => println("R5_EXPORT_TABLE_ERR " + e)
     }
   }
   for pair in scheduled_commands {

@@ -32,7 +32,7 @@ fn AppRuntime::editor_key_command(
   if out.changed {
     ignore(self.sync_focused_editor_to_model(true))
     self.schedule_run(r5_now_ms())
-    self.update_completion()
+    self.close_completion()
     self.dirty = true
   }
   out.changed
@@ -51,6 +51,10 @@ fn AppRuntime::execute_command(self : AppRuntime, cmd : String) -> Unit {
     "export_svg" => self.export_with_dialog("svg")
     "export_tikz" => self.export_with_dialog("tikz")
     "export_report" => self.export_with_dialog("report")
+   "table_preview" => self.open_table_preview("")
+   "table_close" => self.close_table_preview()
+   "table_export" => self.export_with_dialog("table")
+   "table_copy_latex" => self.copy_table_latex()
     "import" => self.open_import_dialog()
     "import_cancel" => self.handle_import_action("cancel")
     "import_apply" => self.handle_import_action("apply")
@@ -249,10 +253,18 @@ fn AppRuntime::execute_command(self : AppRuntime, cmd : String) -> Unit {
       self.model.toggle_collapsed(id)
       self.dirty = true
     }
+    "complete" => self.manual_completion()
     "help" => {
+      self.close_completion()
       self.model.help_open = true
       self.help_query = ""
       self.model.help_selected = 0
+      self.help_scroll = 0
+      self.help_detail_key = ""
+      match self.help_detail_box {
+        Some(box) => ignore(box.set_scroll(0.0))
+        None => ()
+      }
       self.compute_layout()
       self.dirty = true
     }
@@ -266,9 +278,58 @@ fn AppRuntime::execute_command(self : AppRuntime, cmd : String) -> Unit {
 
 ///|
 fn AppRuntime::focus_block_editor(self : AppRuntime, id : String) -> Unit {
+  self.close_completion()
   self.model.focus_cell(id)
   self.model.selected_id = Some(id)
   ignore(self.ensure_editor(id))
+  self.pending_focus_scroll = id
+  self.ensure_block_visible(id)
+}
+
+///|
+fn AppRuntime::ensure_block_visible(self : AppRuntime, id : String) -> Unit {
+  let idx = self.model.doc.find_index(id)
+  if idx < 0 {
+    return
+  }
+  let key = (idx + 1).to_int64()
+  let viewport_h = self.layout.content_h.max(80.0)
+  match self.view.row_rect(key) {
+    Some(row) => {
+      let offset = self.view.scroll_offset()
+      if row.y < 0.0 {
+        ignore(self.view.jump_to_offset((offset + row.y).max(0.0)))
+      } else if row.y + row.h > viewport_h {
+        ignore(
+          self.view.jump_to_offset(offset + (row.y + row.h - viewport_h)),
+        )
+      }
+    }
+    None => ignore(self.view.jump_to_key(key, false))
+  }
+}
+
+///|
+fn AppRuntime::move_block_focus(self : AppRuntime, delta : Int) -> Unit {
+  let cells = self.model.doc.cells
+  if cells.length() == 0 {
+    return
+  }
+  let cur = match self.model.focus_id {
+    Some(id) => self.model.doc.find_index(id)
+    None => -1
+  }
+  let target = if cur < 0 {
+    0
+  } else {
+    (cur + delta).max(0).min(cells.length() - 1)
+  }
+  if target != cur {
+    let id = cells[target].id
+    self.focus_block_editor(id)
+    self.set_status("焦点块 " + id)
+    self.dirty = true
+  }
 }
 
 ///|
@@ -299,6 +360,7 @@ fn AppRuntime::execute_cell_action(self : AppRuntime, cmd : String, id : String)
       self.model.focus_cell(id)
       self.execute_command("delete_block")
     }
+    "table_preview" => self.open_table_preview(id)
     _ => ()
   }
 }
@@ -844,6 +906,47 @@ fn AppRuntime::copy_import_selection(self : AppRuntime) -> Unit {
 /// Command-line automation bridge for import mapping scenarios; the same
 /// mutations are performed by the overlay's click/edit handlers.
 fn AppRuntime::execute_import_automation(self : AppRuntime, cmd : String) -> Unit {
+  if cmd.has_prefix("char:") {
+    let code = r5_parse_i32(cmd[5:].to_owned())
+    self.on_text_char_impl(code, @tracing.qpc_now_us(), true)
+    return
+  }
+  if cmd.has_prefix("type:") {
+    let text = cmd[5:].to_owned()
+    for c in text {
+      self.on_text_char_impl(c.to_int(), @tracing.qpc_now_us(), true)
+    }
+    return
+  }
+  if cmd.has_prefix("key:") {
+    let parts = cmd.split(":").to_array()
+    if parts.length() >= 5 {
+      let code = r5_parse_i32(parts[1].to_owned())
+      let ctrl = r5_parse_i32(parts[2].to_owned()) != 0
+      let shift = r5_parse_i32(parts[3].to_owned()) != 0
+      let alt = r5_parse_i32(parts[4].to_owned()) != 0
+      self.on_key_down(code, ctrl, shift, alt, @tracing.qpc_now_us())
+    }
+    return
+  }
+  if cmd.has_prefix("caret:") {
+    let off = r5_parse_i32(cmd[6:].to_owned())
+    match self.focused_editor() {
+      Some((ed, _)) => ignore(ed.set_caret_offset_for_test(off))
+      None => ()
+    }
+    self.dirty = true
+    return
+  }
+  if cmd.has_prefix("table_scroll:") {
+    let parts = cmd.split(":").to_array()
+    if parts.length() >= 3 {
+      let dx = @string.parse_double(parts[1].to_owned()) catch { _ => 0.0 }
+      let dy = @string.parse_double(parts[2].to_owned()) catch { _ => 0.0 }
+      self.table_scroll_by(dx, dy)
+    }
+    return
+  }
   if cmd.has_prefix("scroll:") {
     let n = r5_parse_i32(cmd[7:].to_owned())
     ignore(self.view.wheel(n.to_double(), @tracing.qpc_now_us()))
@@ -931,6 +1034,16 @@ fn AppRuntime::request_close_protected(self : AppRuntime) -> Unit {
 
 ///|
 fn AppRuntime::on_text_char(self : AppRuntime, code : Int32, now_us : Int64) -> Unit {
+  self.on_text_char_impl(code, now_us, false)
+}
+
+///|
+fn AppRuntime::on_text_char_impl(
+  self : AppRuntime,
+  code : Int32,
+  now_us : Int64,
+  bypass_ime_filter : Bool,
+) -> Unit {
   if code == 0 {
     return
   }
@@ -939,6 +1052,7 @@ fn AppRuntime::on_text_char(self : AppRuntime, code : Int32, now_us : Int64) -> 
       match code.to_char() {
         Some(c) => {
           self.help_query = self.help_query + c.to_string()
+          self.help_scroll = 0
           self.model.help_selected = 0
           self.dirty = true
         }
@@ -989,7 +1103,11 @@ fn AppRuntime::on_text_char(self : AppRuntime, code : Int32, now_us : Int64) -> 
     None => return
   }
   let text = ch.to_string()
-  let filtered = self.host.ime_external_char(text)
+  let filtered = if bypass_ime_filter {
+    text
+  } else {
+    self.host.ime_external_char(text)
+  }
   if filtered == "" {
     return
   }
@@ -998,11 +1116,25 @@ fn AppRuntime::on_text_char(self : AppRuntime, code : Int32, now_us : Int64) -> 
     None => return
   }
   let (ed, _id) = pair
+  if ed.is_composing() || self.host.ime_is_composing() {
+    return
+  }
+  let before_caret = ed.caret()
+  let before_utf16 = ed.utf16_len()
+  let before_sel = ed.selection()
   let out = ed.text_input(filtered, now_us)
   if out.changed {
+    let after_utf16 = ed.utf16_len()
+    let after_caret = ed.caret()
+    let skipped_pair_close = before_sel.is_empty() &&
+      after_utf16 == before_utf16 && after_caret == before_caret + 1
     ignore(self.sync_focused_editor_to_model(true))
-    self.schedule_run(r5_now_ms())
-    self.update_completion()
+    if skipped_pair_close {
+      self.close_completion()
+    } else {
+      self.schedule_run(r5_now_ms())
+      self.update_completion_auto()
+    }
     self.dirty = true
   }
 }
@@ -1016,8 +1148,30 @@ fn AppRuntime::on_key_down(
   alt : Bool,
   now_us : Int64,
 ) -> Unit {
+  if self.table_preview_open {
+    if code == 27 {
+      self.close_table_preview()
+    } else if code == 33 {
+      self.handle_table_action("page_up")
+    } else if code == 34 {
+      self.handle_table_action("page_down")
+    } else if code == 37 {
+      self.handle_table_action("left")
+    } else if code == 39 {
+      self.handle_table_action("right")
+    } else if code == 36 {
+      self.handle_table_action("home")
+    } else if code == 35 {
+      self.handle_table_action("end")
+    } else if ctrl && code == 67 {
+      self.copy_table_latex()
+    }
+    return
+  }
   if self.model.help_open {
     let results = self.catalog.search(self.help_query)
+    let zoom_shortcut = ctrl && !alt &&
+      (code == 187 || code == 107 || code == 189 || code == 109 || code == 48)
     match code {
       27 => {
         self.model.help_open = false
@@ -1034,8 +1188,24 @@ fn AppRuntime::on_key_down(
       8 => {
         if self.help_query.length() > 0 {
           self.help_query = self.help_query.substring(start=0, end=self.help_query.length() - 1).to_string()
+          self.help_scroll = 0
+          self.model.help_selected = 0
           self.dirty = true
         }
+      }
+      33 => {
+        match self.help_detail_box {
+          Some(box) => ignore(box.scroll_by(-self.help_detail_screen.h.max(80.0) * 0.8))
+          None => ()
+        }
+        self.dirty = true
+      }
+      34 => {
+        match self.help_detail_box {
+          Some(box) => ignore(box.scroll_by(self.help_detail_screen.h.max(80.0) * 0.8))
+          None => ()
+        }
+        self.dirty = true
       }
       13 => {
         if results.length() > 0 && results[self.model.help_selected].insert != "" {
@@ -1055,7 +1225,9 @@ fn AppRuntime::on_key_down(
       }
       _ => ()
     }
-    return
+    if !zoom_shortcut {
+      return
+    }
   }
   if self.model.import_open {
     if self.import_edit_field != "" {
@@ -1120,6 +1292,20 @@ fn AppRuntime::on_key_down(
       return
     }
   }
+  if alt && !ctrl {
+    if code == 13 {
+      self.execute_command("add_code")
+      return
+    }
+    if code == 38 {
+      self.move_block_focus(-1)
+      return
+    }
+    if code == 40 {
+      self.move_block_focus(1)
+      return
+    }
+  }
   let comp = self.model.completion
   if comp.visible {
     match code {
@@ -1128,15 +1314,11 @@ fn AppRuntime::on_key_down(
         self.dirty = true
         return
       }
-      38 => {
-        comp.active = (comp.active - 1 + comp.items.length()) % comp.items.length()
+      37 | 38 | 39 | 40 => {
+        // Cursor movement closes the automatic completion popup; fall through
+        // to the editor so the caret still moves normally.
+        self.close_completion()
         self.dirty = true
-        return
-      }
-      40 => {
-        comp.active = (comp.active + 1) % comp.items.length()
-        self.dirty = true
-        return
       }
       9 | 13 =>
         if !ctrl && !alt {
@@ -1148,6 +1330,10 @@ fn AppRuntime::on_key_down(
     }
   }
   if ctrl && !alt {
+    if code == 32 {
+      self.manual_completion()
+      return
+    }
     let handled = match code {
       78 => {
         self.execute_command("new")
@@ -1251,7 +1437,11 @@ fn AppRuntime::on_key_down(
   if out.changed {
     ignore(self.sync_focused_editor_to_model(true))
     self.schedule_run(r5_now_ms())
-    self.update_completion()
+    // Only refresh an already visible popup (e.g. backspace edit); never
+    // reopen it due to caret movement, layout or compute updates.
+    if self.model.completion.visible {
+      self.update_completion_auto()
+    }
     self.dirty = true
   }
   let _ = id
@@ -1346,6 +1536,15 @@ fn AppRuntime::on_pointer_down(
       }
     }
     "chart_ctrl" => self.handle_chart_ctrl(hit.param)
+    "table_open" => self.open_table_preview(hit.param)
+    "cmd_table" => self.handle_table_action(hit.param)
+    "table_scroll_to" => {
+      self.table_drag_axis = hit.param
+      self.table_drag_track = hit.rect
+      self.handle_table_scroll_click(hit.param, x, y, hit.rect)
+    }
+    "table_noop" => ()
+    "help_noop" => ()
     "cmd_import" => self.handle_import_action(hit.param)
     "find_focus" => {
       self.model.find_open = true
@@ -1357,6 +1556,12 @@ fn AppRuntime::on_pointer_down(
 
 ///|
 fn AppRuntime::on_pointer_move(self : AppRuntime, x : Double, y : Double) -> Unit {
+  if self.table_drag_axis != "" {
+    self.handle_table_scroll_click(
+      self.table_drag_axis, x, y, self.table_drag_track,
+    )
+    return
+  }
   let dx = x - self.drag_last_x
   let dy = y - self.drag_last_y
   let dragging = self.dragging_chart
@@ -1392,6 +1597,7 @@ fn AppRuntime::on_pointer_move(self : AppRuntime, x : Double, y : Double) -> Uni
 ///|
 fn AppRuntime::on_pointer_up(self : AppRuntime, x : Double, y : Double) -> Unit {
   self.dragging_chart = None
+  self.table_drag_axis = ""
   match self.last_focus_id {
     Some(id) =>
       match self.last_editor_rect(id) {
@@ -1401,7 +1607,7 @@ fn AppRuntime::on_pointer_up(self : AppRuntime, x : Double, y : Double) -> Unit 
               ed.pointer_up(x - rect.x, y - rect.y)
               self.last_focus_id = None
               ignore(self.sync_focused_editor_to_model(true))
-              self.update_completion()
+              self.close_completion()
             }
             None => ()
           }
@@ -1434,6 +1640,14 @@ fn AppRuntime::on_wheel(
   ctrl : Bool,
   now_us : Int64,
 ) -> Unit {
+  if self.table_preview_open {
+    if ctrl {
+      self.table_scroll_by(-delta_notches * 64.0, 0.0)
+    } else {
+      self.table_scroll_by(0.0, -delta_notches * 48.0)
+    }
+    return
+  }
   if self.layout.sidebar_visible && r5_rect_contains(self.layout.sidebar, x, y) {
     let delta = self.sidebar_scroll - delta_notches * 48.0
     self.sidebar_scroll = delta.max(0.0)
@@ -1460,6 +1674,23 @@ fn AppRuntime::on_wheel(
     return
   }
   if self.model.help_open {
+    if r5_rect_contains(self.help_detail_screen, x, y) {
+      match self.help_detail_box {
+        Some(box) =>
+          match box.wheel(delta_notches, now_us) {
+            Ok(_) => ()
+            Err(_) => ignore(box.scroll_by(-delta_notches * 48.0))
+          }
+        None => ()
+      }
+    } else if r5_rect_contains(self.help_list_screen, x, y) {
+      let step = 3.0
+      self.help_scroll = (self.help_scroll.to_double() - delta_notches * step)
+        .max(0.0)
+        .round()
+        .to_int()
+    }
+    self.dirty = true
     return
   }
   if ctrl {
@@ -1481,6 +1712,7 @@ fn AppRuntime::on_wheel(
 ///|
 fn AppRuntime::on_capture_lost(self : AppRuntime) -> Unit {
   self.dragging_chart = None
+  self.table_drag_axis = ""
   match self.last_focus_id {
     Some(id) =>
       match self.editors.get(id) {
@@ -1532,6 +1764,9 @@ pub fn AppRuntime::command_available(self : AppRuntime, cmd : String) -> Bool {
       }
     }
     "export_svg" | "export_tikz" => self.primary_chart_cell() is Some(_)
+    "table_preview" | "table_export" =>
+      self.table_preview_open || self.primary_table_cell() is Some(_)
+    "table_close" | "table_copy_latex" => self.table_preview_open
     _ => true
   }
 }///|

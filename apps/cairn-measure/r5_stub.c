@@ -256,3 +256,91 @@ int32_t cairn_r5_remove_file(moonbit_bytes_t path, int32_t len) {
   if (!utf8_to_wide((const char*)path, len, w, 2048)) return 0;
   return DeleteFileW(w) ? 1 : 0;
 }
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r5_mkdir(moonbit_bytes_t path, int32_t len) {
+  wchar_t w[2048];
+  if (!utf8_to_wide((const char*)path, len, w, 2048)) return 0;
+  if (CreateDirectoryW(w, NULL)) return 1;
+  return GetLastError() == ERROR_ALREADY_EXISTS ? 1 : 0;
+}
+
+MOONBIT_FFI_EXPORT
+int64_t cairn_r5_file_size(moonbit_bytes_t path, int32_t len) {
+  wchar_t w[2048];
+  if (!utf8_to_wide((const char*)path, len, w, 2048)) return -1;
+  WIN32_FILE_ATTRIBUTE_DATA data;
+  if (!GetFileAttributesExW(w, GetFileExInfoStandard, &data)) return -1;
+  if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return -1;
+  return ((int64_t)data.nFileSizeHigh << 32) | (int64_t)data.nFileSizeLow;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r5_write_bytes(moonbit_bytes_t path, int32_t plen,
+                             moonbit_bytes_t data, int32_t dlen) {
+  wchar_t w[2048];
+  if (!utf8_to_wide((const char*)path, plen, w, 2048)) return 0;
+  FILE* f = _wfopen(w, L"wb");
+  if (!f) return 0;
+  size_t written = dlen > 0 ? fwrite((const void*)data, 1, (size_t)dlen, f) : 0;
+  fclose(f);
+  return written == (size_t)(dlen > 0 ? dlen : 0) ? 1 : 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r5_run_program(moonbit_bytes_t prog, int32_t plen,
+                             moonbit_bytes_t args, int32_t alen,
+                             moonbit_bytes_t cwd, int32_t clen,
+                             int32_t timeout_ms) {
+  wchar_t wprog[1024];
+  wchar_t wargs[8192];
+  wchar_t wcwd[2048];
+  if (!utf8_to_wide((const char*)prog, plen, wprog, 1024)) return -1;
+  if (alen > 0) {
+    if (!utf8_to_wide((const char*)args, alen, wargs, 8192)) return -1;
+  } else {
+    wargs[0] = 0;
+  }
+  int has_cwd = 0;
+  if (clen > 0) {
+    if (utf8_to_wide((const char*)cwd, clen, wcwd, 2048)) has_cwd = 1;
+  }
+  wchar_t cmd[12288];
+  if (wargs[0]) {
+    _snwprintf(cmd, 12287, L"\"%s\" %s", wprog, wargs);
+  } else {
+    _snwprintf(cmd, 12287, L"\"%s\"", wprog);
+  }
+  cmd[12287] = 0;
+  HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  STARTUPINFOW si;
+  PROCESS_INFORMATION pi;
+  ZeroMemory(&si, sizeof(si));
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+  si.wShowWindow = SW_HIDE;
+  si.hStdInput = nul;
+  si.hStdOutput = nul;
+  si.hStdError = nul;
+  ZeroMemory(&pi, sizeof(pi));
+  BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW,
+                           NULL, has_cwd ? wcwd : NULL, &si, &pi);
+  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+  if (!ok) return -1;
+  DWORD wait_ms = timeout_ms > 0 ? (DWORD)timeout_ms : 300000;
+  DWORD w = WaitForSingleObject(pi.hProcess, wait_ms);
+  if (w == WAIT_TIMEOUT) {
+    TerminateProcess(pi.hProcess, 1);
+    WaitForSingleObject(pi.hProcess, 2000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return -2;
+  }
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return (int32_t)code;
+}

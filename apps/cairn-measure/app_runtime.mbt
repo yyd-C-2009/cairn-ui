@@ -94,6 +94,7 @@ fn menu_specs() -> Array[(String, Array[ToolbarSpec])] {
         { label: "导入 CSV/TSV…", command: "import" },
        { label: "导出图表 SVG…", command: "export_svg" },
        { label: "导出图表 TikZ…", command: "export_tikz" },
+       { label: "导出表格 LaTeX…", command: "table_export" },
        { label: "导出 LaTeX 报告…", command: "export_report" },
         { label: "退出", command: "close" },
       ],
@@ -107,6 +108,7 @@ fn menu_specs() -> Array[(String, Array[ToolbarSpec])] {
         { label: "复制", command: "copy" },
         { label: "粘贴", command: "paste" },
         { label: "查找", command: "find" },
+       { label: "手动补全 (Ctrl+Space)", command: "complete" },
         { label: "删除块", command: "delete_block" },
         { label: "复制块", command: "duplicate_block" },
        { label: "复制诊断/详情", command: "copy_details" },
@@ -118,6 +120,7 @@ fn menu_specs() -> Array[(String, Array[ToolbarSpec])] {
       "视图",
       [
         { label: "切换主题", command: "theme" },
+        { label: "表格预览…", command: "table_preview" },
         { label: "切换侧栏", command: "toggle_sidebar" },
         { label: "字号增大", command: "font_plus" },
         { label: "字号减小", command: "font_minus" },
@@ -198,6 +201,25 @@ pub struct AppRuntime {
   priv mut import_kernel_used : Bool
   priv mut focused_editor_screen : @c.Rect?
   priv mut chart_rects : Map[String, @c.Rect]
+  priv mut table_preview_open : Bool
+  priv mut table_preview_cell : String
+  priv mut table_preview_scroll_x : Double
+  priv mut table_preview_scroll_y : Double
+  priv mut table_preview_latex : String
+  priv mut table_preview_error : String
+  priv mut table_preview_screen : @c.Rect
+  priv mut table_grid_screen : @c.Rect
+  priv mut table_max_scroll_x : Double
+  priv mut table_max_scroll_y : Double
+  priv mut table_drag_axis : String
+  priv mut table_drag_track : @c.Rect
+  priv mut help_scroll : Int32
+  priv mut help_visible_rows : Int32
+  priv mut help_list_screen : @c.Rect
+  priv mut help_detail_screen : @c.Rect
+  priv mut help_detail_key : String
+  priv mut help_detail_box : @adaptive_text.AdaptiveTextBox?
+  priv mut pending_focus_scroll : String
   priv mut last_ime_focus : String?
   priv scheduled_commands : Array[(Int64, String)]
   priv scheduled_edits : Array[(Int64, String, String)]
@@ -394,6 +416,25 @@ fn AppRuntime::create(
    import_kernel_used: false,
     focused_editor_screen: None,
     chart_rects: Map([]),
+    table_preview_open: false,
+    table_preview_cell: "",
+    table_preview_scroll_x: 0.0,
+    table_preview_scroll_y: 0.0,
+    table_preview_latex: "",
+    table_preview_error: "",
+    table_preview_screen: { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+    table_grid_screen: { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+    table_max_scroll_x: 0.0,
+    table_max_scroll_y: 0.0,
+    table_drag_axis: "",
+    table_drag_track: { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+    help_scroll: 0,
+    help_visible_rows: 0,
+    help_list_screen: { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+    help_detail_screen: { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+    help_detail_key: "",
+    help_detail_box: None,
+    pending_focus_scroll: "",
     last_ime_focus: None,
    scheduled_commands: [],
    scheduled_edits: [],

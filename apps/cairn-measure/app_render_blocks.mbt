@@ -434,7 +434,7 @@ fn AppRuntime::render_block(
   )
   // Header action buttons right aligned.
   let actions : Array[(String, String)] = if cell.kind is CodeBlock {
-    [
+    let list = [
       ("run_cell", "运行"),
       ("collapse", if cell.collapsed { "展开" } else { "折叠" }),
       ("move_up", "上移"),
@@ -442,6 +442,10 @@ fn AppRuntime::render_block(
       ("duplicate_block", "复制"),
       ("delete_block", "删除"),
     ]
+    if rt.result_kind == "table" && rt.raw_result is Some(_) {
+      list.push(("table_preview", "表格"))
+    }
+    list
   } else {
     [
       ("collapse", if cell.collapsed { "展开" } else { "折叠" }),
@@ -729,6 +733,42 @@ fn AppRuntime::render_block(
         self.render_chart(id, chart_rect, measure, colors, dark, seq_op, vectors, hits)
         seq_op.push(@c.DrawOp::PopClip)
         self.chart_rects.set(id, chart_rect)
+      }
+      // Embedded table result.
+      if rt.result_kind == "table" && rt.raw_result is Some(_) {
+        let display = match rt.table_view {
+          Some(d) => d
+          None =>
+            match rt.raw_result {
+              Some(raw) => {
+                let d = r5_table_view_for(self.model.doc, id, raw)
+                rt.table_view = Some(d)
+                d
+              }
+              None => {
+                let empty : TableDisplay = {
+                  cell_id: id,
+                  title: "",
+                  domain: "",
+                  row_keys: [],
+                  row_count: 0,
+                  columns: [],
+                  hidden_column_count: 0,
+                  total_column_count: 0,
+                }
+                empty
+              }
+            }
+        }
+        let table_rect : @c.Rect = {
+          x: inner_x,
+          y: body_y + body_h + 4.0,
+          w: inner_w,
+          h: (self.table_embed_height(rt) - 6.0).max(52.0),
+        }
+        self.render_table_embedded(
+          id, display, table_rect, colors, dark, seq_op, hits,
+        )
       }
     }
   }

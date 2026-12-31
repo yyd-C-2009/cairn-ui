@@ -30,6 +30,7 @@ pub struct CellRuntime {
   pub mut result_doc_id : String
   pub mut collapsed : Bool
   // chart interaction state
+  pub mut table_view : TableDisplay?
   pub mut chart_doc : @chart_adapter.ChartDocument?
   pub mut chart_domain : @chart_adapter.ChartDomain?
   pub chart_hidden : Map[String, Bool]
@@ -59,6 +60,7 @@ pub fn CellRuntime::make(id : String, kind : BlockKind) -> CellRuntime {
     result_source: "",
     result_doc_id: "",
     collapsed: false,
+    table_view: None,
     chart_doc: None,
     chart_domain: None,
     chart_hidden: Map([]),

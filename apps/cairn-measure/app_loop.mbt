@@ -165,6 +165,12 @@ fn AppRuntime::render_if_needed(
     Ok(_) => ()
   }
   let t_layout1 = @tracing.qpc_now_us()
+  if self.pending_focus_scroll != "" {
+    let target = self.pending_focus_scroll
+    self.pending_focus_scroll = ""
+    self.ensure_block_visible(target)
+    self.dirty = true
+  }
   let layout_us = (t_layout1 - t_layout0).max(0L)
   let seq = self.last_frame_count + 1L
   let scale = self.host.scale()
@@ -376,6 +382,67 @@ pub fn AppRuntime::document_snapshot_json(self : AppRuntime) -> String {
   root["selected_id"] = @json.Json::string(
     self.model.selected_id.unwrap_or(""),
   )
+  root["table_preview_open"] = @json.Json::boolean(self.table_preview_open)
+  root["table_preview_cell"] = @json.Json::string(self.table_preview_cell)
+  root["table_preview_latex_chars"] = @json.Json::number(
+    self.table_preview_latex.length().to_double(),
+  )
+  root["table_preview_latex"] = @json.Json::string(self.table_preview_latex)
+  root["table_preview_error"] = @json.Json::string(self.table_preview_error)
+  root["table_scroll_x"] = @json.Json::number(self.table_preview_scroll_x)
+  root["table_scroll_y"] = @json.Json::number(self.table_preview_scroll_y)
+  root["table_max_scroll_x"] = @json.Json::number(self.table_max_scroll_x)
+  root["table_max_scroll_y"] = @json.Json::number(self.table_max_scroll_y)
+  root["focus_id"] = @json.Json::string(self.model.focus_id.unwrap_or(""))
+  root["scroll_offset"] = @json.Json::number(self.view.scroll_offset())
+  let mut focus_caret = 0
+  let mut focus_sel_start = 0
+  let mut focus_sel_end = 0
+  let mut focus_utf16_len = 0
+  match self.model.focus_id {
+    Some(fid) =>
+      match self.editors.get(fid) {
+        Some(ed) => {
+          let sel = ed.selection()
+          focus_caret = ed.caret()
+          focus_sel_start = sel.start_utf16
+          focus_sel_end = sel.end_utf16
+          focus_utf16_len = ed.utf16_len()
+        }
+        None => ()
+      }
+    None => ()
+  }
+  root["focus_caret"] = @json.Json::number(focus_caret.to_double())
+  root["focus_sel_start"] = @json.Json::number(focus_sel_start.to_double())
+  root["focus_sel_end"] = @json.Json::number(focus_sel_end.to_double())
+  root["focus_utf16_len"] = @json.Json::number(focus_utf16_len.to_double())
+  root["completion_visible"] = @json.Json::boolean(self.model.completion.visible)
+  root["completion_prefix"] = @json.Json::string(self.model.completion.prefix)
+  root["completion_mode"] = @json.Json::string(self.model.completion.mode)
+  root["completion_count"] = @json.Json::number(
+    self.model.completion.items.length().to_double(),
+  )
+  root["completion_active"] = @json.Json::number(
+    self.model.completion.active.to_double(),
+  )
+  root["help_open"] = @json.Json::boolean(self.model.help_open)
+  root["help_query"] = @json.Json::string(self.help_query)
+  root["help_selected"] = @json.Json::number(
+    self.model.help_selected.to_double(),
+  )
+  root["help_scroll"] = @json.Json::number(self.help_scroll.to_double())
+  root["help_visible_rows"] = @json.Json::number(
+    self.help_visible_rows.to_double(),
+  )
+  root["help_detail_scroll"] = match self.help_detail_box {
+    Some(box) => @json.Json::number(box.scroll_offset())
+    None => @json.Json::number(0.0)
+  }
+  root["help_detail_max_scroll"] = match self.help_detail_box {
+    Some(box) => @json.Json::number(box.max_scroll())
+    None => @json.Json::number(0.0)
+  }
   let slines : Array[@json.Json] = []
   for line in self.sidebar_lines() {
     if slines.length() >= 30 {
@@ -507,7 +574,39 @@ pub fn AppRuntime::document_snapshot_json(self : AppRuntime) -> String {
          cm["formula_tex"] = @json.Json::string(tex)
          cm["formula_display"] = @json.Json::boolean(display)
        }
-        match rt.raw_result {
+       match rt.table_view {
+        Some(tv) => {
+          let tj : Map[String, @json.Json] = Map([])
+          tj["title"] = @json.Json::string(tv.title)
+          tj["row_count"] = @json.Json::number(tv.row_count.to_double())
+          tj["visible_columns"] = @json.Json::number(tv.columns.length().to_double())
+          tj["total_columns"] = @json.Json::number(
+            tv.total_column_count.to_double(),
+          )
+          tj["hidden_columns"] = @json.Json::number(
+            tv.hidden_column_count.to_double(),
+          )
+          let hs : Array[@json.Json] = []
+          for i = 0; i < tv.columns.length(); i = i + 1 {
+            hs.push(@json.Json::string(tv.header_text(i)))
+          }
+          tj["headers"] = @json.Json::array(hs)
+          let rows_arr : Array[@json.Json] = []
+          let row_limit = if tv.row_count <= 12 { tv.row_count } else { 5 }
+          for r = 0; r < row_limit; r = r + 1 {
+            let row : Array[@json.Json] = []
+            for col in tv.columns {
+              let txt = if r < col.cells.length() { col.cells[r].text } else { "" }
+              row.push(@json.Json::string(txt))
+            }
+            rows_arr.push(@json.Json::array(row))
+          }
+          tj["rows"] = @json.Json::array(rows_arr)
+          cm["table"] = @json.Json::object(tj)
+        }
+        None => ()
+      }
+       match rt.raw_result {
           Some(raw) => cm["raw"] = raw
           None => ()
         }

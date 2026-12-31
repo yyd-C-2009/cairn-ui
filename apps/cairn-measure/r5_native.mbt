@@ -165,3 +165,63 @@ pub fn r5_remove_file(path : String) -> Int32 {
   let b = @utf8.encode(path)
   r5_remove_file_ffi(b, b.length())
 }
+
+///|
+#borrow(path)
+extern "C" fn r5_mkdir_ffi(path : Bytes, len : Int32) -> Int32 = "cairn_r5_mkdir"
+
+///|
+#borrow(path)
+extern "C" fn r5_file_size_ffi(path : Bytes, len : Int32) -> Int64 = "cairn_r5_file_size"
+
+///|
+#borrow(path, data)
+extern "C" fn r5_write_bytes_ffi(
+  path : Bytes,
+  plen : Int32,
+  data : Bytes,
+  dlen : Int32,
+) -> Int32 = "cairn_r5_write_bytes"
+
+///|
+#borrow(prog, args, cwd)
+extern "C" fn r5_run_program_ffi(
+  prog : Bytes,
+  plen : Int32,
+  args : Bytes,
+  alen : Int32,
+  cwd : Bytes,
+  clen : Int32,
+  timeout_ms : Int32,
+) -> Int32 = "cairn_r5_run_program"
+
+///|
+pub fn r5_mkdir(path : String) -> Bool {
+  let b = @utf8.encode(path)
+  r5_mkdir_ffi(b, b.length()) != 0
+}
+
+///|
+pub fn r5_file_size(path : String) -> Int64 {
+  let b = @utf8.encode(path)
+  r5_file_size_ffi(b, b.length())
+}
+
+///|
+pub fn r5_write_bytes(path : String, data : Bytes) -> Bool {
+  let p = @utf8.encode(path)
+  r5_write_bytes_ffi(p, p.length(), data, data.length()) != 0
+}
+
+///|
+pub fn r5_run_program(
+  program : String,
+  args : String,
+  cwd : String,
+  timeout_ms : Int32,
+) -> Int32 {
+  let p = @utf8.encode(program)
+  let a = @utf8.encode(args)
+  let c = @utf8.encode(cwd)
+  r5_run_program_ffi(p, p.length(), a, a.length(), c, c.length(), timeout_ms)
+}
