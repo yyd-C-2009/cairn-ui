@@ -1,0 +1,10 @@
+// Runnable Chinese input window host for D01 (manual + hidden self-test).
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/ime",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

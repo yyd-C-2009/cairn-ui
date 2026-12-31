@@ -7,7 +7,7 @@ fn ime_ev(phase : @c.ImePhase, text : String) -> @c.ImeEvent {
     text,
     cursor_utf16: @c.r3_utf16_len(text),
     anchor_utf16: 0,
-    candidate: Some({ x: 10.0, y: 20.0, w: 2.0, h: 18.0 }),
+    candidate: Some({ x: 10.0, y: 20.0, w: 2.0, h: 18.0, }),
   }
 }
 
@@ -28,7 +28,9 @@ test "backend selection, focus/blur, preedit cancel and surrogate cursor" {
   bridge.focus()
   ignore(bridge.handle(ime_ev(@c.ImePhase::Start, "")))
   let upd = bridge.handle(ime_ev(@c.ImePhase::Update, "😀"))
-  if upd.action != Preedit || !bridge.is_composing() || bridge.preedit() != "😀" {
+  if upd.action != Preedit ||
+    !bridge.is_composing() ||
+    bridge.preedit() != "😀" {
     fail("preedit update wrong")
   }
   // Cursor inside surrogate pair is rounded to valid boundary.
@@ -40,7 +42,8 @@ test "backend selection, focus/blur, preedit cancel and surrogate cursor" {
     candidate: None,
   }
   ignore(bridge.handle(bad))
-  if bridge.preedit_cursor() == 1 || !@c.r3_is_utf16_boundary("😀", bridge.preedit_cursor()) {
+  if bridge.preedit_cursor() == 1 ||
+    !@c.r3_is_utf16_boundary("😀", bridge.preedit_cursor()) {
     fail("surrogate preedit cursor not clamped")
   }
   if !bridge.key_consumed(13) || !bridge.key_consumed(32) {
@@ -71,7 +74,7 @@ test "commit deduplicate and cross-DPI candidate conversion" {
     text: "中",
     cursor_utf16: 1,
     anchor_utf16: 0,
-    candidate: Some({ x: 10.0, y: 20.0, w: 2.0, h: 18.0 }),
+    candidate: Some({ x: 10.0, y: 20.0, w: 2.0, h: 18.0, }),
   }
   let out = bridge.handle(commit)
   if out.action != Commit("中") || bridge.commit_count() != 1 {
@@ -79,7 +82,8 @@ test "commit deduplicate and cross-DPI candidate conversion" {
   }
   // Duplicate commit without new composition is ignored, no double insert.
   let dup = bridge.handle(commit)
-  if dup.action != None || bridge.commit_count() != 1 ||
+  if dup.action != None ||
+    bridge.commit_count() != 1 ||
     bridge.duplicate_commits() != 1 {
     fail("duplicate commit not suppressed")
   }
@@ -99,8 +103,10 @@ test "commit deduplicate and cross-DPI candidate conversion" {
     Some(r) => r
     None => fail("candidate missing at 192")
   }
-  if (px96.x - 10.0).abs() > 0.001 || (px192.x - 20.0).abs() > 0.001 ||
-    (px192.y - 40.0).abs() > 0.001 || (px192.h - 36.0).abs() > 0.001 {
+  if (px96.x - 10.0).abs() > 0.001 ||
+    (px192.x - 20.0).abs() > 0.001 ||
+    (px192.y - 40.0).abs() > 0.001 ||
+    (px192.h - 36.0).abs() > 0.001 {
     fail("candidate DPI conversion wrong")
   }
 }
