@@ -8,13 +8,21 @@ import {
 // Values
 pub fn damage_add(@contracts.DamageRegion, @contracts.Rect) -> @contracts.DamageRegion
 
+pub fn damage_add_many(@contracts.DamageRegion, Array[@contracts.Rect]) -> @contracts.DamageRegion
+
+pub fn damage_full_redraw_rect_threshold() -> Int32
+
 pub fn damage_is_empty(@contracts.DamageRegion) -> Bool
 
 pub fn damage_merge(@contracts.DamageRegion, @contracts.DamageRegion) -> @contracts.DamageRegion
 
 pub fn damage_normalize(@contracts.DamageRegion) -> @contracts.DamageRegion
 
+pub fn damage_prefers_full_redraw(Int32) -> Bool
+
 pub fn damage_rects_normalize(Array[@contracts.Rect]) -> Array[@contracts.Rect]
+
+pub fn damage_rects_normalize_with_stats(Array[@contracts.Rect]) -> (Array[@contracts.Rect], DamageNormalizeStats)
 
 pub fn rect_contains_point(@contracts.Rect, Double, Double) -> Bool
 
@@ -35,6 +43,16 @@ pub fn rect_union(@contracts.Rect, @contracts.Rect) -> @contracts.Rect
 // Errors
 
 // Types and methods
+pub struct DamageNormalizeStats {
+  input_count : Int32
+  indexed_count : Int32
+  output_count : Int32
+  query_count : Int32
+  candidate_total : Int32
+  merge_count : Int32
+  full_scan_queries : Int32
+}
+
 pub struct Prng {
   mut state : Int64
 }
@@ -48,8 +66,11 @@ pub struct SpatialIndex {
   cells : Map[(Int32, Int32), Array[Int32]]
   large : Map[Int32, Bool]
   mut count : Int32
+  // private fields
 }
+pub fn SpatialIndex::candidate_total(Self) -> Int32
 pub fn SpatialIndex::clear(Self) -> Unit
+pub fn SpatialIndex::full_scan_count(Self) -> Int32
 pub fn SpatialIndex::hit_test(Self, Double, Double) -> Int32?
 pub fn SpatialIndex::insert(Self, Int32, @contracts.Rect) -> Bool
 pub fn SpatialIndex::is_empty(Self) -> Bool
@@ -57,9 +78,12 @@ pub fn SpatialIndex::len(Self) -> Int32
 pub fn SpatialIndex::new() -> Self
 pub fn SpatialIndex::query_contained(Self, @contracts.Rect) -> Array[Int32]
 pub fn SpatialIndex::query_containing(Self, @contracts.Rect) -> Array[Int32]
+pub fn SpatialIndex::query_count(Self) -> Int32
 pub fn SpatialIndex::query_intersects(Self, @contracts.Rect) -> Array[Int32]
+pub fn SpatialIndex::query_overlaps_or_touches(Self, @contracts.Rect) -> Array[Int32]
 pub fn SpatialIndex::query_point(Self, Double, Double) -> Array[Int32]
 pub fn SpatialIndex::remove(Self, Int32) -> Bool
+pub fn SpatialIndex::reset_stats(Self) -> Unit
 pub fn SpatialIndex::update(Self, Int32, @contracts.Rect) -> Bool
 
 // Type aliases

@@ -80,6 +80,9 @@ pub struct SpatialIndex {
   cells : Map[(Int32, Int32), Array[Int32]]
   large : Map[Int32, Bool]
   mut count : Int32
+  priv mut query_count : Int32
+  priv mut candidate_total : Int32
+  priv mut full_scan_total : Int32
 }
 
 ///|
@@ -88,7 +91,48 @@ pub fn SpatialIndex::new() -> SpatialIndex {
   let entries : Map[Int32, @c.Rect] = Map([])
   let cells : Map[(Int32, Int32), Array[Int32]] = Map([])
   let large : Map[Int32, Bool] = Map([])
-  { entries, cells, large, count: 0, }
+  {
+    entries,
+    cells,
+    large,
+    count: 0,
+    query_count: 0,
+    candidate_total: 0,
+    full_scan_total: 0,
+  }
+}
+
+///|
+/// Number of candidate-collecting queries run since the last reset.
+///
+/// The counters exist so callers and tests can measure the pruning quality of
+/// queries (candidate ids produced versus ids actually returned) instead of
+/// relying on wall-clock timings. They never affect query results.
+pub fn SpatialIndex::query_count(self : SpatialIndex) -> Int32 {
+  self.query_count
+}
+
+///|
+/// Total number of candidate ids produced by all candidate-collecting queries
+/// since the last reset. Duplicated ids and the query's own id are counted as
+/// produced, i.e. this is the raw work the index handed to the exact tests.
+pub fn SpatialIndex::candidate_total(self : SpatialIndex) -> Int32 {
+  self.candidate_total
+}
+
+///|
+/// Number of queries that fell back to scanning every entry because the query
+/// covered more than the fixed query cell budget.
+pub fn SpatialIndex::full_scan_count(self : SpatialIndex) -> Int32 {
+  self.full_scan_total
+}
+
+///|
+/// Resets the query counters without touching the indexed entries.
+pub fn SpatialIndex::reset_stats(self : SpatialIndex) -> Unit {
+  self.query_count = 0
+  self.candidate_total = 0
+  self.full_scan_total = 0
 }
 
 ///|
@@ -109,6 +153,7 @@ pub fn SpatialIndex::clear(self : SpatialIndex) -> Unit {
   self.entries.clear()
   self.cells.clear()
   self.large.clear()
+  self.reset_stats()
   self.count = 0
 }
 
@@ -186,17 +231,40 @@ fn SpatialIndex::index_remove(
 }
 
 ///|
+/// Saturating `v + delta` on the cell index lattice, so a dilation step can
+/// never wrap a cell index around to the opposite side of the plane.
+fn grid_shift(v : Int32, delta : Int32) -> Int32 {
+  let w = v.to_int64() + delta.to_int64()
+  if w > 2147483647L {
+    2147483647
+  } else if w < -2147483648L {
+    -2147483647 - 1
+  } else {
+    w.to_int()
+  }
+}
+
+///|
 /// Collects candidate ids whose stored rectangles may intersect `query`.
-/// The result may contain duplicates when a rectangle occupies several cells.
-fn SpatialIndex::collect_candidates(
+/// `dilate` additionally visits `dilate` neighbouring cell rings on every side,
+/// which is what makes touching (edge/corner adjacent) rectangles reachable
+/// across a cell boundary. The result may contain duplicates when a rectangle
+/// occupies several cells.
+fn SpatialIndex::collect_candidates_dilated(
   self : SpatialIndex,
   query : @c.Rect,
+  dilate : Int32,
 ) -> Array[Int32] {
   let result : Array[Int32] = []
   if rect_is_empty(query) || self.count == 0 {
     return result
   }
-  let (x0, y0, x1, y1) = grid_cell_bounds(query)
+  self.query_count = self.query_count + 1
+  let (bx0, by0, bx1, by1) = grid_cell_bounds(query)
+  let x0 = grid_shift(bx0, -dilate)
+  let y0 = grid_shift(by0, -dilate)
+  let x1 = grid_shift(bx1, dilate)
+  let y1 = grid_shift(by1, dilate)
   if grid_span_ok(x0, y0, x1, y1, grid_max_query_cells()) {
     let mut iy = y0
     while iy <= y1 {
@@ -214,6 +282,10 @@ fn SpatialIndex::collect_candidates(
       iy = iy + 1
     }
   } else {
+    // Declared degradation: the query spans more cells than the query cell
+    // budget, so every entry becomes a candidate and the caller must test them
+    // all. Counted so the cost stays observable (see full_scan_count).
+    self.full_scan_total = self.full_scan_total + 1
     for pair in self.entries.iter() {
       result.push(pair.0)
     }
@@ -221,7 +293,18 @@ fn SpatialIndex::collect_candidates(
   for pair in self.large.iter() {
     result.push(pair.0)
   }
+  self.candidate_total = self.candidate_total + result.length()
   result
+}
+
+///|
+/// Collects candidate ids whose stored rectangles may intersect `query`.
+/// The result may contain duplicates when a rectangle occupies several cells.
+fn SpatialIndex::collect_candidates(
+  self : SpatialIndex,
+  query : @c.Rect,
+) -> Array[Int32] {
+  self.collect_candidates_dilated(query, 0)
 }
 
 ///|
@@ -298,6 +381,39 @@ pub fn SpatialIndex::query_intersects(
   for id in candidates {
     match self.entries.get(id) {
       Some(r) => if rect_intersects(r, query) { raw.push(id) }
+      None => ()
+    }
+  }
+  raw.sort()
+  for id in raw {
+    if result.length() == 0 || result[result.length() - 1] != id {
+      result.push(id)
+    }
+  }
+  result
+}
+
+///|
+/// Returns sorted ids of indexed rectangles that overlap or touch `query`.
+///
+/// Touching follows the closed-extent rule of `rect_overlaps_or_touches`: edge
+/// adjacent and corner adjacent rectangles count, which is the relation the
+/// damage-region merger needs. Candidate cells are dilated by one ring so a
+/// rectangle sitting just across a cell boundary is still a candidate.
+/// Returns an empty array for an empty query.
+pub fn SpatialIndex::query_overlaps_or_touches(
+  self : SpatialIndex,
+  query : @c.Rect,
+) -> Array[Int32] {
+  let result : Array[Int32] = []
+  if rect_is_empty(query) || self.count == 0 {
+    return result
+  }
+  let candidates = self.collect_candidates_dilated(query, 1)
+  let raw : Array[Int32] = []
+  for id in candidates {
+    match self.entries.get(id) {
+      Some(r) => if rect_overlaps_or_touches(r, query) { raw.push(id) }
       None => ()
     }
   }
