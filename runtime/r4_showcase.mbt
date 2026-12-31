@@ -18,6 +18,7 @@ pub struct R4ShowcaseRuntime {
   priv mode : R4ShowcaseMode
   priv mut closed : Bool
   priv mut dirty : Bool
+  priv mut last_dpi : Int32
   priv mut seq : Int64
   priv mut dark : Bool
   priv mut font_size : Double
@@ -50,6 +51,7 @@ pub struct R4ShowcaseRuntime {
   priv math_service : @mathjax.MathTypesetService
   priv mut math_editor : R4EditorSession?
   priv math_editor_error : String
+  priv mut clipboard_status : String
   priv mut math_source_version : Int64
   priv mut math_last_good_layout : @math_typeset.MathLayout?
   priv mut math_last_good_source : String
@@ -259,6 +261,7 @@ pub fn R4ShowcaseRuntime::create_with_options(
     mode,
     closed: false,
     dirty: true,
+    last_dpi: win.dpi(),
     seq: 0L,
     dark: false,
     font_size: 16.0,
@@ -300,6 +303,7 @@ pub fn R4ShowcaseRuntime::create_with_options(
     math_service,
     math_editor,
     math_editor_error,
+    clipboard_status: if clipboard_mock is Some(_) { "System clipboard unavailable" } else { "" },
     math_source_version: 1L,
     math_last_good_layout: None,
     math_last_good_source: "",
@@ -983,7 +987,7 @@ fn showcase_frame(
   ops.push(@c.DrawOp::Line(0.0, 40.0, width, 40.0, 1.0, muted))
   let title = match self.mode {
     ShowcaseMath =>
-      "Cairn R4.3 Math Test (LaTeX -> VectorScene -> Direct2D). Type latex, Backspace, T theme, -/= font, B/A/I/L debug"
+      "Cairn Math Test    |    Ctrl+T theme    Ctrl+- / Ctrl+= font size    Ctrl+0 reset size"
     ShowcaseVector =>
       "Cairn R4.3 Vector Test (SVG -> VectorScene -> Direct2D). N next, O open, E export, R reset, Ctrl+wheel zoom, drag pan, double-click reset"
     ShowcaseMeasureChart =>
@@ -1018,19 +1022,22 @@ pub fn R4ShowcaseRuntime::render_frame(
       self.dirty = true
     }
   }
-  if self.closed || !self.dirty {
+  if self.closed {
     return Ok(false)
   }
-  let w_px = self.win.width_px()
-  let h_px = self.win.height_px()
-  if w_px <= 0 || h_px <= 0 || self.win.is_minimized() {
+  let changes = frame_changes(self.win, self.graphics, self.last_dpi, self.dirty)
+  if !changes.redraw {
     return Ok(false)
   }
-  if w_px != self.graphics.width_px() || h_px != self.graphics.height_px() {
+  if changes.resize {
+    let (w_px, h_px) = self.win.size_px()
     match self.graphics.resize(w_px, h_px) {
       Err(e) => return Err("showcase resize: " + e)
       Ok(_) => ()
     }
+  }
+  if changes.reflow {
+    self.last_dpi = self.win.dpi()
     self.update_content_rect(self.win.width_dip(), self.win.height_dip())
   }
   let seq = self.seq + 1L
@@ -1867,7 +1874,34 @@ fn R4ShowcaseRuntime::math_editor_key(
   }
   match self.math_editor {
     Some(ed) => {
+      let clipboard_key = ctrl && (code == 67 || code == 86 || code == 88)
+      if clipboard_key {
+        let reason = if self.clipboard_mock is Some(_) {
+          "System clipboard unavailable"
+        } else if code != 86 && ed.selection().is_empty() {
+          "Select text before copying or cutting"
+        } else {
+          ""
+        }
+        if reason != "" {
+          self.clipboard_status = reason
+          self.dirty = true
+          return true
+        }
+      }
       let out = ed.key_with_mods(code, ctrl, shift, alt, now_us)
+      if clipboard_key {
+        self.clipboard_status = match out.error {
+          Some(e) => e
+          None => match code {
+            67 => "Copied"
+            88 => "Cut"
+            _ => if out.changed { "Pasted" } else { "Paste: no change" }
+          }
+        }
+      } else {
+        self.clipboard_status = ""
+      }
       ed.refresh_candidate()
       if out.changed {
         self.sync_math_source()
@@ -1895,15 +1929,14 @@ fn R4ShowcaseRuntime::math_pointer_down(
     }
     None => ()
   }
-  let er = self.math_editor_rect
-  let text_x = er.x + 8.0
-  let text_y = er.y + 24.0
-  if x >= er.x && x <= er.x + er.w && y >= er.y && y <= er.y + er.h {
+  let view = math_source_viewport(self.math_editor_rect)
+  if view.contains(x, y) {
+    let (u, v) = view.local_point(x, y)
     self.math_selecting = true
     match self.math_editor {
       Some(ed) => {
         ed.focus(true)
-        ed.pointer_down(x - text_x, y - text_y)
+        ed.pointer_down(u, v)
       }
       None => ()
     }
@@ -1920,9 +1953,9 @@ fn R4ShowcaseRuntime::math_pointer_move(
   y : Double,
 ) -> Bool {
   if self.mode is ShowcaseMath && self.math_selecting {
-    let er = self.math_editor_rect
+    let (u, v) = math_source_viewport(self.math_editor_rect).local_point(x, y)
     match self.math_editor {
-      Some(ed) => ed.pointer_move(x - (er.x + 8.0), y - (er.y + 24.0))
+      Some(ed) => ed.pointer_move(u, v)
       None => ()
     }
     self.dirty = true
@@ -1939,9 +1972,9 @@ fn R4ShowcaseRuntime::math_pointer_up(
   y : Double,
 ) -> Bool {
   if self.mode is ShowcaseMath && self.math_selecting {
-    let er = self.math_editor_rect
+    let (u, v) = math_source_viewport(self.math_editor_rect).local_point(x, y)
     match self.math_editor {
-      Some(ed) => ed.pointer_up(x - (er.x + 8.0), y - (er.y + 24.0))
+      Some(ed) => ed.pointer_up(u, v)
       None => ()
     }
     self.math_selecting = false
@@ -1953,21 +1986,40 @@ fn R4ShowcaseRuntime::math_pointer_up(
 }
 
 ///|
+fn showcase_panel_title(
+  scene : @vg.VectorScene,
+  rect : @c.Rect,
+  measure : &@c.Measure,
+  full : String,
+  short : String,
+) -> Unit {
+  let width = rect.w - 16.0
+  for label in [full, short] {
+    if measure.measure(label, 11.5, 0.0).width + 2.0 <= width {
+      scene.add_text(
+        @vg.VectorText::new(label, rect.x + 8.0, rect.y + 16.0, 11.5),
+        @vg.ThemeSecondary, @vg.VectorTransform::identity(),
+      )
+      break
+    }
+  }
+}
+
+///|
 fn showcase_draw_math_editor(
   self : R4ShowcaseRuntime,
   scene : @vg.VectorScene,
   rect : @c.Rect,
 ) -> Unit {
-  let text_x = rect.x + 8.0
-  let text_y0 = rect.y + 24.0
-  let text_w = (rect.w - 16.0).max(20.0)
-  let text_h = (rect.h - 32.0).max(20.0)
-  let label = "Source (editable, R4EditorSession, max 4000 UTF-16):"
-  scene.add_text(
-    @vg.VectorText::new(label, rect.x + 8.0, rect.y + 16.0, 11.5),
-    @vg.ThemeSecondary,
-    @vg.VectorTransform::identity(),
-  )
+  let view = math_source_viewport(rect)
+  let text_x = view.bounds.x
+  let text_y0 = view.bounds.y
+  let text_w = view.bounds.w
+  let text_h = view.bounds.h
+  if text_w <= 0.0 || text_h <= 0.0 {
+    return
+  }
+  showcase_panel_title(scene, rect, self.graphics.as_measure(), "LaTeX source (4000 UTF-16 units max)", "Source")
   match self.math_editor {
     None => {
       let msg = if self.math_editor_error.length() > 0 {
@@ -2004,21 +2056,26 @@ fn showcase_draw_math_editor(
           }
           let abs_x = text_x
           let abs_y = text_y0 + y_local
-          for r in ed.selection_rects_line(line) {
+          for local in ed.selection_rects_line(line) {
+            let r = view.client_rect(local)
             content.add_shape(
-              showcase_rect_path_vg(abs_x + r.x, abs_y + r.y, r.w, r.h),
+              showcase_rect_path_vg(r.x, r.y, r.w, r.h),
               @vg.VectorStyle::fill_only(@vg.ExplicitColor(0x332563EBU)),
               @vg.VectorTransform::identity(),
             )
           }
           if text.length() > 0 {
-            let baseline = abs_y + lh * 0.78
-            let vt = @vg.VectorText::new(text, abs_x, baseline, 15.0)
-            content.add_text(
-              { ..vt, font_family: "Segoe UI" },
-              @vg.ThemeForeground,
-              @vg.VectorTransform::identity(),
-            )
+            let rows = match view.visible_rows(ed, text, 15.0, y_local) {
+              Ok(v) => v
+              Err(_) => [{ text, baseline: abs_y + 15.0 }]
+            }
+            for row in rows {
+              let vt = @vg.VectorText::new(row.text, abs_x, row.baseline, 15.0)
+              content.add_text(
+                { ..vt, font_family: "Segoe UI" },
+                @vg.ThemeForeground, @vg.VectorTransform::identity(),
+              )
+            }
           }
         }
         line = line + 1
@@ -2342,25 +2399,17 @@ fn showcase_build_math_scene(
     scene, preview_rect.x, preview_rect.y, preview_rect.w, preview_rect.h,
     @vg.ThemeSecondary, 1.0,
   )
-  scene.add_text(
-    @vg.VectorText::new(
-      "Live preview (MathJax 4 + New Computer Modern)",
-      preview_rect.x + 8.0,
-      preview_rect.y + 16.0,
-      11.5,
-    ),
-    @vg.ThemeSecondary,
-    @vg.VectorTransform::identity(),
-  )
+  showcase_panel_title(scene, preview_rect, measure, "Live preview (MathJax 4 + New Computer Modern)", "Preview")
   let preview_opts = {
     ..@math_typeset.MathRenderOptions::default(true),
     font_size_dip: fs * 1.05,
     color: @vg.ThemeForeground,
   }.with_width((preview_rect.w - 20.0).max(40.0))
   let preview_layout = self.update_math_preview(preview_opts, measure)
+  let preview = @vg.VectorScene::new(@vg.VectorViewport::new(0.0, 0.0, 1.0, 1.0))
   let mut content_y = preview_rect.y + 34.0
   if self.math_error_text.length() > 0 {
-    scene.add_text(
+    preview.add_text(
       @vg.VectorText::new(
         "error: " + showcase_math_trim(self.math_error_text, 120),
         preview_rect.x + 8.0,
@@ -2373,7 +2422,7 @@ fn showcase_build_math_scene(
     content_y = content_y + 18.0
   }
   if self.math_last_layout_text == "pending" {
-    scene.add_text(
+    preview.add_text(
       @vg.VectorText::new(
         "typesetting asynchronously...", preview_rect.x + 8.0, content_y, 10.5,
       ),
@@ -2383,7 +2432,7 @@ fn showcase_build_math_scene(
     content_y = content_y + 16.0
   }
   if self.math_preview_stale {
-    scene.add_text(
+    preview.add_text(
       @vg.VectorText::new(
         "preview not updated - showing last valid: " +
         showcase_math_trim(self.math_last_good_source, 60),
@@ -2399,12 +2448,20 @@ fn showcase_build_math_scene(
   match preview_layout {
     Some(layout) =>
       showcase_add_math_layout(
-        scene, layout, preview_rect.x + 10.0, content_y,
+        preview, layout, preview_rect.x + 10.0, content_y,
         self.show_baseline, self.show_math_axis, self.show_ink_bounds,
         self.show_logical_bounds,
       )
     None => ()
   }
+  let preview_clip = showcase_rect_path_vg(
+    preview_rect.x + 4.0, preview_rect.y + 22.0,
+    preview_rect.w - 8.0, preview_rect.h - 26.0,
+  )
+  scene.add(@vg.VectorItem::Group(
+    preview.items, @vg.VectorTransform::identity(),
+    Some(@vg.VectorClip::new(preview_clip, @vg.NonZero)),
+  ))
   let theme_name = if self.dark {
     "dark"
   } else {
@@ -2415,6 +2472,9 @@ fn showcase_build_math_scene(
     "source_len=\{self.math_source.length()} preview=\{self.math_last_layout_text} " +
     "stale=\{self.math_preview_stale} \{engine_line} " +
     "debug[B=\{self.show_baseline} A=\{self.show_math_axis} I=\{self.show_ink_bounds} L=\{self.show_logical_bounds}]"
+  if self.clipboard_status != "" {
+    self.status_text = self.clipboard_status + " | " + self.status_text
+  }
   if self.math_editor_error.length() > 0 {
     self.status_text = self.status_text + " editor_error=" + self.math_editor_error
   }

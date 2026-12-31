@@ -109,6 +109,17 @@ test "direct2d vector nested clip path, stroke and styled text" {
       Some(@vg.VectorClip::new(clip, @vg.NonZero)),
     ),
   )
+  // A preceding draw leaves its transform on the D2D context.
+  let scaled = @vg.VectorScene::new(@vg.VectorViewport::new(0.0, 0.0, 100.0, 100.0))
+  scaled.add_shape(vg_rect_path(0.0, 0.0, 2.0, 2.0), @vg.VectorStyle::fill_only(@vg.ExplicitColor(0xFFFFFFFFU)), @vg.VectorTransform::identity())
+  scaled.add(@vg.VectorItem::Group(inner, @vg.VectorTransform::identity(), Some(@vg.VectorClip::new(clip, @vg.NonZero))))
+  let scaled_req = @vg.VectorDrawRequest::new(scaled.flatten(@vg.VectorThemeColors::light()), @vg.VectorTransform::identity(), None)
+  match renderer.render_frame_with_vectors(f(3L, 2.0, []), [scaled_req]) {
+    Ok(_) => ()
+    Err(e) => fail(e)
+  }
+  assert_pixel(renderer, 70, 70, 0xFF00AA00U, 2)
+  assert_pixel(renderer, 50, 70, 0x00000000U, 0)
   // Dashed stroke shape.
   let line = @vg.VectorPath::new()
   line.move_to(10.0, 90.0)

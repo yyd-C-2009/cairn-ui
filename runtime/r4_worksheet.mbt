@@ -1545,15 +1545,11 @@ pub fn R4Worksheet::build_snapshot(
                         Ok(t) => t
                         Err(_) => ""
                       }
+                      let view : EditorViewport = { bounds: text_vp }
                       for r in ed.selection_rects_line(line) {
                         ops.push(
                           @c.DrawOp::Fill(
-                            {
-                              x: text_x + r.x,
-                              y: text_y0 + r.y,
-                              w: r.w,
-                              h: r.h,
-                            },
+                            view.client_rect(r),
                             0x332563EBU,
                           ),
                         )
@@ -3248,7 +3244,7 @@ pub fn R4WorksheetRuntime::render_frame(
   now_us : Int64,
   sync_interval : Int32,
 ) -> Result[Bool, String] {
-  if self.closed || !self.ws.is_dirty() {
+  if self.closed || !frame_changes(self.win, self.graphics, self.last_dpi, self.ws.is_dirty()).redraw {
     return Ok(false)
   }
   match self.sync_window() {

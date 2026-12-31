@@ -277,3 +277,14 @@ test "vector view from_file rejects missing files" {
     Err(diags) => svg_expect(diags[0].code == "file_read", "file_read diagnostic")
   }
 }
+
+///|
+test "nested SVG places and clips MathJax delimiter extenders" {
+  let doc = svg_parse_ok(
+    "<svg viewBox=\"0 0 100 100\"><g transform=\"translate(10,90) scale(1,-1)\"><svg x=\"20\" y=\"10\" width=\"10\" height=\"40\" viewBox=\"0 5 10 40\"><rect x=\"2\" y=\"0\" width=\"5\" height=\"60\"/></svg></g></svg>",
+  )
+  svg_expect(doc.scene.hit_test(34.0, 41.0), "top joint missing")
+  svg_expect(doc.scene.hit_test(34.0, 79.0), "bottom joint missing")
+  svg_expect(!doc.scene.hit_test(34.0, 38.0), "extends past top")
+  svg_expect(!doc.scene.hit_test(34.0, 82.0), "extends past bottom")
+}

@@ -1175,6 +1175,10 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_d2d_renderer_push_clip_geometry(
       static_cast<float>(e * s), static_cast<float>(f * s)};
   params.opacity = 1.0f;
   params.layerOptions = D2D1_LAYER_OPTIONS1_NONE;
+  // maskTransform already maps local coordinates to device pixels.
+  // PushLayer also applies the context transform left by the previous draw.
+  const D2D1_MATRIX_3X2_F identity = {1, 0, 0, 1, 0, 0};
+  st->d2d_context->SetTransform(&identity);
   st->d2d_context->PushLayer(&params, layer);
   st->layer_stack.push_back(layer);
   return 0;

@@ -1225,29 +1225,30 @@ int32_t cairn_dwrite_layout_line_metrics(
     void **vtbl = cairn_vtbl(entry->layout);
     cairn_get_line_metrics_fn get_line_metrics =
         (cairn_get_line_metrics_fn)vtbl[SLOT_LAYOUT_GET_LINE_METRICS];
+    /* A zero-capacity probe reports the required line count via needed. */
     hr = get_line_metrics(entry->layout, NULL, 0, &needed);
-    if (FAILED(hr)) {
+    if (FAILED(hr) && !(hr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && needed > 0)) {
       return hr;
     }
     out_ints[1] = needed > 0x7fffffffU ? 0x7fffffff : (int32_t)needed;
     if (needed == 0) {
       return CAIRN_S_OK;
     }
+    /* DirectWrite does not guarantee partial output for a short buffer.
+       Fetch the full layout, then copy only the requested prefix. */
+    if (needed > 1000000u) return CAIRN_E_OUTOFMEMORY;
     cap = needed;
-    if (cap > (uint32_t)max_lines) {
-      cap = (uint32_t)max_lines;
-    }
     lines = (cairn_line_metrics *)calloc(cap, sizeof(cairn_line_metrics));
     if (lines == NULL) {
       return CAIRN_E_OUTOFMEMORY;
     }
     hr = get_line_metrics(entry->layout, lines, cap, &actual);
-    if (FAILED(hr) && actual == 0) {
+    if (FAILED(hr)) {
       free(lines);
       return hr;
     }
-    if (actual > cap) {
-      actual = cap;
+    if (actual > (uint32_t)max_lines) {
+      actual = (uint32_t)max_lines;
     }
     for (i = 0; i < actual; ++i) {
       out_ints[2 + (int32_t)i * 4 + 0] =

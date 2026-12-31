@@ -148,6 +148,14 @@ pub fn DesktopRuntime::window_scale(Self) -> Double
 pub fn DesktopRuntime::window_width_dip(Self) -> Double
 pub fn DesktopRuntime::window_width_px(Self) -> Int32
 
+pub(all) struct EditorViewport {
+  bounds : @contracts.Rect
+}
+pub fn EditorViewport::client_rect(Self, @contracts.Rect) -> @contracts.Rect
+pub fn EditorViewport::contains(Self, Double, Double) -> Bool
+pub fn EditorViewport::local_point(Self, Double, Double) -> (Double, Double)
+pub fn EditorViewport::visible_rows(Self, R4EditorSession, String, Double, Double) -> Result[Array[VisualRow], String]
+
 pub(all) struct FinalQueueStats {
   submitted : Int64
   completed : Int64
@@ -160,6 +168,8 @@ pub(all) struct FinalQueueStats {
   timed_out : Bool
   finalized : Bool
 }
+
+type FrameChanges
 
 pub(all) struct GraphicsError {
   category : RecoveryCategory
@@ -998,6 +1008,11 @@ pub fn Scene::wheel_step_dip(Self) -> Double
 pub fn Scene::widget_bounds(Self, Int32) -> @contracts.Rect?
 pub fn Scene::widget_kind_name(Self, Int32) -> String
 pub fn Scene::width_dip(Self) -> Double
+
+pub(all) struct VisualRow {
+  text : String
+  baseline : Double
+}
 
 // Type aliases
 

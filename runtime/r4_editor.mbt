@@ -191,7 +191,7 @@ pub impl @c.TextLayoutEngine for R4DwriteLayoutEngine with fn layout_line_metric
     Err(e) => return Err(e)
     Ok(h) => h
   }
-  let ms = match self.engine.layout_line_metrics(h, 32) {
+  let ms = match self.engine.layout_line_metrics(h, 256) {
     Err(e) => return Err(e)
     Ok(v) => v
   }

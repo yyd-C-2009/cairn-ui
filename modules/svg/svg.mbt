@@ -905,7 +905,50 @@ fn svg_build_node(
   let style = svg_node_style(node, inherited_style, state)
   let transform = svg_node_transform(node, parent_transform, state)
   match node.name {
-    "svg" | "g" => {
+    "svg" => {
+      // The root is handled by svg_parse. Nested SVG establishes its own
+      // viewport, including MathJax's cropped, stretched delimiter pieces.
+      let x = svg_attr_length(node, "x", 0.0)
+      let y = svg_attr_length(node, "y", 0.0)
+      let w = svg_attr_length(node, "width", -1.0)
+      let h = svg_attr_length(node, "height", -1.0)
+      if w == 0.0 || h == 0.0 {
+        return []
+      }
+      let mut local = @vg.VectorTransform::identity()
+      if xml_attribute(node, "viewBox") is Some(vb) {
+        guard svg_parse_number_list(vb) is Some(a) &&
+          a.length() == 4 && a[2] > 0.0 && a[3] > 0.0 else {
+          svg_error(state, "invalid_viewbox", "invalid nested viewBox: " + vb)
+          return []
+        }
+        let width = if w > 0.0 { w } else { a[2] }
+        let height = if h > 0.0 { h } else { a[3] }
+        let fit = xml_attribute(node, "preserveAspectRatio").unwrap_or("xMidYMid meet")
+        let sx = width / a[2]
+        let sy = height / a[3]
+        let s = if fit.contains("slice") { sx.max(sy) } else { sx.min(sy) }
+        let kx = if fit == "none" { sx } else { s }
+        let ky = if fit == "none" { sy } else { s }
+        let ax = if fit.contains("xMin") { 0.0 } else if fit.contains("xMax") { 1.0 } else { 0.5 }
+        let ay = if fit.contains("YMin") { 0.0 } else if fit.contains("YMax") { 1.0 } else { 0.5 }
+        local = { a: kx, b: 0.0, c: 0.0, d: ky,
+          e: (width - a[2] * kx) * ax - a[0] * kx,
+          f: (height - a[3] * ky) * ay - a[1] * ky }
+      }
+      let items : Array[@vg.VectorItem] = []
+      for child in node.children {
+        for it in svg_build_node(child, style, local, state) {
+          items.push(it)
+        }
+      }
+      let mask = if w > 0.0 && h > 0.0 && xml_attribute(node, "overflow") != Some("visible") {
+        Some(@vg.VectorClip::new(svg_rect_path(0.0, 0.0, w, h, 0.0, 0.0), @vg.NonZero))
+      } else { None }
+      let placement = transform.mul(@vg.VectorTransform::translate(x, y))
+      svg_apply_clip(node, [@vg.VectorItem::Group(items, placement, mask)], transform, state)
+    }
+    "g" => {
       let items : Array[@vg.VectorItem] = []
       for child in node.children {
         let sub = svg_build_node(child, style, transform, state)
