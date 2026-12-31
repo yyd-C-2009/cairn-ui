@@ -36,8 +36,17 @@ test "r4 tracing correlates ids, polls async gpu timestamps and exports jsonl" {
     None => fail("finish_frame returned none")
   }
   if rec.frame_seq != 1L || rec.input_seq != 7L || rec.snapshot_seq != 42L ||
-    rec.presented_seq != 42L {
-    fail("frame/input/snapshot/present id correlation mismatch")
+    rec.submission_seq != 42L || rec.presented_seq != 42L {
+    fail("frame/input/snapshot/submission id correlation mismatch")
+  }
+  if rec.present_id >= 0L || rec.displayed_present_id != -1L {
+    fail("fake present/display identity recorded without swapchain")
+  }
+  if rec.display_event_valid || rec.display_qpc_us != 0L || rec.display_observed_us != 0L {
+    fail("submission was recorded as confirmed display")
+  }
+  if rec.state_version != 7L {
+    fail("state version compatibility field wrong: \{rec.state_version}")
   }
   if rec.thread_id == 0 {
     fail("thread id was not recorded")
@@ -55,9 +64,14 @@ test "r4 tracing correlates ids, polls async gpu timestamps and exports jsonl" {
   if !rec.present_returned {
     fail("present feedback not marked returned")
   }
-  if rec.display_source != "dwm_vblank" && rec.display_source != "dxgi_frame_statistics" &&
+  if rec.display_source != "dwm_vblank_refresh_clock" &&
+    rec.display_source != "dxgi_frame_statistics" &&
     rec.display_source != "unavailable" {
     fail("unexpected display source: " + rec.display_source)
+  }
+  if rec.display_source == "dwm_vblank_refresh_clock" &&
+    rec.display_state != "refresh_clock_only" {
+    fail("refresh clock must not be marked as displayed frame: " + rec.display_state)
   }
   if rec.display_source == "unavailable" && rec.display_missing == "" {
     fail("unavailable display feedback must state the missing reason")
@@ -70,8 +84,15 @@ test "r4 tracing correlates ids, polls async gpu timestamps and exports jsonl" {
   for needle in [
     "\"frame_seq\":1",
     "\"input_seq\":7",
+    "\"state_version\":7",
     "\"snapshot_seq\":42",
+    "\"submission_seq\":42",
+    "\"present_id\":-1",
+    "\"displayed_present_id\":-1",
     "\"presented_seq\":42",
+    "\"display_state\":\"",
+    "\"display_event_valid\":false",
+    "\"queue_mode\":\"unknown\"",
     "\"phase_layout_us\":500",
     "\"gpu_status\":\"",
     "\"etw_enabled\":false",
@@ -100,6 +121,87 @@ test "r4 tracing correlates ids, polls async gpu timestamps and exports jsonl" {
   }
   if rec2.frame_seq != 2L || rec2.gpu_device_generation < 2 {
     fail("device generation did not advance after loss")
+  }
+  tr.close()
+}
+
+///|
+fn r4_capture_display(
+  tr : R4FrameTracer,
+  frame_seq : Int64,
+  present_id : Int64,
+  display_qpc : Int64,
+  refresh_count : Int64,
+) -> R4FrameRecord raise {
+  let t = @tracing.qpc_now_us()
+  ignore(tr.begin_frame_ex(frame_seq, frame_seq, frame_seq, frame_seq, t))
+  tr.note_input_timing(t - 2000L, t - 1500L, "os")
+  tr.note_snapshot_time(t - 500L)
+  tr.note_present_begin(t - 100L)
+  tr.note_present_identity_for_test(frame_seq, present_id, 100L)
+  tr.note_display_feedback_for_test(present_id, display_qpc, refresh_count, "dxgi_frame_statistics")
+  match tr.finish_frame(t + 1000L) {
+    Some(r) => r
+    None => {
+      fail("finish_frame returned none")
+      abort("unreachable")
+    }
+  }
+}
+
+///|
+test "r4 trace display feedback rejects duplicate reused backwards missing and multi-submit" {
+  let tr = R4FrameTracer::new(false)
+  let f1 = r4_capture_display(tr, 1L, 10L, 1_000_000L, 100L)
+  if !f1.display_event_valid || f1.displayed_present_id != 10L ||
+    f1.display_observed_us != 1_000_000L || f1.display_state != "display_observed" {
+    fail("valid display event not recorded: \{f1.displayed_present_id} \{f1.display_state}")
+  }
+  if f1.input_received_us == 0L || f1.input_applied_us <= f1.input_received_us ||
+    f1.snapshot_created_us <= f1.input_received_us ||
+    f1.present_begin_us <= 0L || f1.present_return_us <= f1.present_begin_us {
+    fail(
+      "input timing chain invalid: recv=\{f1.input_received_us} apply=\{f1.input_applied_us} snap=\{f1.snapshot_created_us} pbegin=\{f1.present_begin_us} pret=\{f1.present_return_us}",
+    )
+  }
+  // Identical display timestamp for a new present is not an independent event.
+  let f2 = r4_capture_display(tr, 2L, 11L, 1_000_000L, 100L)
+  if f2.display_event_valid || !f2.display_duplicate_ts || f2.displayed_present_id != -1L ||
+    f2.display_state != "display_duplicate_timestamp" || f2.display_qpc_us != 0L {
+    fail("duplicate display timestamp accepted as new event: \{f2.display_state}")
+  }
+  // Backwards timestamp is rejected and flagged.
+  let f3 = r4_capture_display(tr, 3L, 12L, 900_000L, 98L)
+  if f3.display_event_valid || f3.display_state != "display_backwards_timestamp" ||
+    f3.display_anomaly != "display_timestamp_backwards" {
+    fail("backwards display timestamp not flagged: \{f3.display_state}")
+  }
+  // Same present feedback queried repeatedly is rejected.
+  let f4 = r4_capture_display(tr, 4L, 10L, 2_000_000L, 101L)
+  if f4.display_event_valid || f4.display_state != "display_feedback_reused" {
+    fail("reused feedback accepted: \{f4.display_state}")
+  }
+  // Missing feedback is explicit.
+  let f5 = r4_capture_display(tr, 5L, 13L, 0L, 0L)
+  if f5.display_event_valid || f5.display_state != "display_missing" ||
+    f5.display_missing == "" {
+    fail("missing feedback not explicit: \{f5.display_state}")
+  }
+  // Two submissions within one refresh: only the first can claim that refresh.
+  let f6 = r4_capture_display(tr, 6L, 20L, 3_000_000L, 110L)
+  let f7 = r4_capture_display(tr, 7L, 21L, 3_000_000L, 110L)
+  if !f6.display_event_valid || f7.display_event_valid || !f7.display_duplicate_ts {
+    fail("multiple submissions in one refresh mishandled")
+  }
+  let f8 = r4_capture_display(tr, 8L, 20L, 4_000_000L, 111L)
+  if f8.display_event_valid || f8.display_state != "display_feedback_reused" {
+    fail("repeated query of present 20 accepted")
+  }
+  let (valid, dup, back, missing) = tr.display_counters()
+  if valid != 2L || dup != 4L || back != 1L || missing != 1L {
+    fail(
+      "display counters wrong: valid=\{valid} dup=\{dup} back=\{back} missing=\{missing}",
+    )
   }
   tr.close()
 }

@@ -63,6 +63,7 @@ typedef HRESULT(STDMETHODCALLTYPE *cairn_get_frame_statistics_fn)(
  * Present/GetBuffer/SetFullscreenState/GetFullscreenState/GetDesc/
  * ResizeBuffers/ResizeTarget/GetContainingOutput = 8). */
 #define CAIRN_SLOT_GET_FRAME_STATISTICS 16u
+#define CAIRN_SLOT_GET_LAST_PRESENT_COUNT 17u
 
 /* out[0]=PresentCount, out[1]=PresentRefreshCount, out[2]=SyncRefreshCount,
  * out[3]=SyncQPCTime, out[4]=SyncDisplayTime. Returns HRESULT. */
@@ -93,7 +94,39 @@ int32_t cairn_r4_swapchain_frame_stats(void *swapchain, int64_t *out) {
   out[1] = (int64_t)stats.PresentRefreshCount;
   out[2] = (int64_t)stats.SyncRefreshCount;
   out[3] = (int64_t)stats.SyncQPCTime.QuadPart;
-  out[4] = 0; /* SyncDisplayTime is not exposed by DXGI_FRAME_STATISTICS */
+  out[4] = (int64_t)stats.SyncGPUTime.QuadPart;
+  return 0;
+}
+
+typedef HRESULT(STDMETHODCALLTYPE *cairn_get_last_present_count_fn)(
+    void *self, UINT *last_present_count);
+
+/* IDXGISwapChain::GetLastPresentCount (vtable slot 17). Returns the count in
+ * out_count and the HRESULT; -1 when unavailable. This API confirms that a
+ * Present call was accepted by DXGI; it is not display feedback. */
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_swapchain_last_present_count(void *swapchain, int64_t *out_count) {
+  void **vtbl;
+  cairn_get_last_present_count_fn fn;
+  UINT count = 0;
+  HRESULT hr;
+  if (out_count == NULL) {
+    return -2147467261;
+  }
+  *out_count = -1;
+  if (swapchain == NULL) {
+    return -2147024809;
+  }
+  vtbl = *(void ***)swapchain;
+  fn = (cairn_get_last_present_count_fn)vtbl[CAIRN_SLOT_GET_LAST_PRESENT_COUNT];
+  if (fn == NULL) {
+    return -2147467263;
+  }
+  hr = fn(swapchain, &count);
+  if (FAILED(hr)) {
+    return (int32_t)hr;
+  }
+  *out_count = (int64_t)count;
   return 0;
 }
 
@@ -252,6 +285,14 @@ int32_t cairn_r4_swapchain_frame_stats(void *swapchain, int64_t *out) {
     for (int i = 0; i < 5; i++) {
       out[i] = 0;
     }
+  }
+  return -2147467263;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_swapchain_last_present_count(void *swapchain, int64_t *out_count) {
+  (void)swapchain;
+  if (out_count != NULL) {
+    *out_count = -1;
   }
   return -2147467263;
 }

@@ -76,6 +76,8 @@ struct GpuRing {
   ID3D11DeviceContext *context = nullptr;
   ID3D11Texture2D *rt = nullptr;
   ID3D11RenderTargetView *rtv = nullptr;
+  bool attached = false;
+  int32_t active_slot = -1;
   bool warp = false;
   std::string adapter;
   std::vector<GpuSlot> slots;
@@ -503,6 +505,61 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_trace_gpu_create(int32_t force_warp
   return (uint64_t)(uintptr_t)ring;
 }
 
+/* Attaches a timestamp ring to the caller's real ID3D11Device immediate
+ * context (the device used by D2D renderer / blit). No independent device or
+ * render target is created; query markers are issued in-order on the same
+ * command stream as the measured render work. */
+extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_trace_gpu_create_attached(
+  uint64_t device_ptr,
+  int32_t force_warp) {
+  ID3D11Device *device = (ID3D11Device *)(uintptr_t)device_ptr;
+  ID3D11DeviceContext *context = nullptr;
+  if (!device) {
+    return 0;
+  }
+  device->AddRef();
+  device->GetImmediateContext(&context);
+  if (!context) {
+    device->Release();
+    return 0;
+  }
+  GpuRing *ring = new (std::nothrow) GpuRing();
+  if (!ring) {
+    context->Release();
+    device->Release();
+    return 0;
+  }
+  ring->device = device;
+  ring->context = context;
+  ring->attached = true;
+  ring->warp = force_warp != 0;
+  IDXGIDevice *dxgi = nullptr;
+  IDXGIAdapter *adapter = nullptr;
+  if (SUCCEEDED(device->QueryInterface(__uuidof(IDXGIDevice), (void **)&dxgi)) &&
+    dxgi) {
+    if (SUCCEEDED(dxgi->GetAdapter(&adapter)) && adapter) {
+      DXGI_ADAPTER_DESC desc;
+      memset(&desc, 0, sizeof(desc));
+      if (SUCCEEDED(adapter->GetDesc(&desc))) {
+        ring->warp = desc.VendorId == 0x1414 && desc.DeviceId == 0x8c;
+        int len = WideCharToMultiByte(
+          CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
+        if (len > 1) {
+          ring->adapter.resize((size_t)len);
+          WideCharToMultiByte(
+            CP_UTF8, 0, desc.Description, -1, &ring->adapter[0], len, nullptr,
+            nullptr);
+          ring->adapter.resize((size_t)len - 1);
+        }
+      }
+      adapter->Release();
+    }
+    dxgi->Release();
+  }
+  ring->slots.resize((size_t)kRingCapacity);
+  return (uint64_t)(uintptr_t)ring;
+}
+
 static GpuRing *as_ring(uint64_t handle) {
   return (GpuRing *)(uintptr_t)handle;
 }
@@ -587,6 +644,13 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_trace_gpu_begin(
   slot.begin_ns = 0;
   slot.end_ns = 0;
   slot.status = 0;
+  if (ring->attached) {
+    ring->context->Begin(slot.disjoint);
+    ring->context->End(slot.ts_begin);
+    slot.state = 1;
+    ring->active_slot = slot_index;
+    return slot_index;
+  }
   float clear_color[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
   ring->context->Begin(slot.disjoint);
   ring->context->End(slot.ts_begin);
@@ -598,12 +662,104 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_trace_gpu_begin(
   return slot_index;
 }
 
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_trace_gpu_begin_range(
+  uint64_t handle,
+  int64_t frame_seq,
+  moonbit_bytes_t name,
+  int32_t name_len,
+  int32_t device_generation) {
+  GpuRing *ring = as_ring(handle);
+  if (!ring) {
+    return -2;
+  }
+  if (!ring->attached) {
+    return -2;
+  }
+  if (ring->active_slot >= 0) {
+    ring->begin_errors++;
+    return -3;
+  }
+  int32_t slot_index = -1;
+  for (int32_t i = 0; i < (int32_t)ring->slots.size(); i++) {
+    if (ring->slots[(size_t)i].state == 0) {
+      slot_index = i;
+      break;
+    }
+  }
+  if (slot_index < 0) {
+    ring->dropped_no_slot++;
+    return -1;
+  }
+  GpuSlot &slot = ring->slots[(size_t)slot_index];
+  if (slot.disjoint) {
+    slot.disjoint->Release();
+    slot.disjoint = nullptr;
+  }
+  if (slot.ts_begin) {
+    slot.ts_begin->Release();
+    slot.ts_begin = nullptr;
+  }
+  if (slot.ts_end) {
+    slot.ts_end->Release();
+    slot.ts_end = nullptr;
+  }
+  D3D11_QUERY_DESC qd;
+  memset(&qd, 0, sizeof(qd));
+  qd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+  if (FAILED(ring->device->CreateQuery(&qd, &slot.disjoint)) || !slot.disjoint) {
+    ring->begin_errors++;
+    return -2;
+  }
+  qd.Query = D3D11_QUERY_TIMESTAMP;
+  if (FAILED(ring->device->CreateQuery(&qd, &slot.ts_begin)) || !slot.ts_begin) {
+    ring->begin_errors++;
+    return -2;
+  }
+  if (FAILED(ring->device->CreateQuery(&qd, &slot.ts_end)) || !slot.ts_end) {
+    ring->begin_errors++;
+    return -2;
+  }
+  slot.frame_seq = frame_seq;
+  slot.device_generation = device_generation;
+  slot.name = bytes_to_string(name, name_len);
+  slot.begin_ns = 0;
+  slot.end_ns = 0;
+  slot.status = 0;
+  ring->context->Begin(slot.disjoint);
+  ring->context->End(slot.ts_begin);
+  slot.state = 1;
+  ring->active_slot = slot_index;
+  return slot_index;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_trace_gpu_end_range(uint64_t handle) {
+  GpuRing *ring = as_ring(handle);
+  if (!ring || !ring->attached) {
+    return 0;
+  }
+  if (ring->active_slot < 0 ||
+    ring->active_slot >= (int32_t)ring->slots.size()) {
+    return 0;
+  }
+  GpuSlot &slot = ring->slots[(size_t)ring->active_slot];
+  if (slot.state != 1 || !slot.ts_end || !slot.disjoint) {
+    ring->active_slot = -1;
+    return 0;
+  }
+  ring->context->End(slot.ts_end);
+  ring->context->End(slot.disjoint);
+  ring->active_slot = -1;
+  return 1;
+}
+
 extern "C" MOONBIT_FFI_EXPORT int32_t cairn_trace_gpu_poll(uint64_t handle) {
   GpuRing *ring = as_ring(handle);
   if (!ring) {
     return -1;
   }
-  ring->context->Flush();
+  if (!ring->attached) {
+    ring->context->Flush();
+  }
   int32_t ready = 0;
   for (int32_t i = 0; i < (int32_t)ring->slots.size(); i++) {
     GpuSlot &slot = ring->slots[(size_t)i];

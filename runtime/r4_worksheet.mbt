@@ -21,6 +21,14 @@ extern "C" fn r4_write_file_ffi(
 ) -> Int32 = "cairn_r4_write_file_utf8"
 
 ///|
+///|
+/// Reads a UTF-8 text file (used by benchmark/acceptance entry points to read
+/// the shared acceptance configuration and by the file-open UI path).
+pub fn r4_read_text_file_public(path : String) -> Result[String, String] {
+  r4_read_text_file(path)
+}
+
+///|
 fn r4_read_text_file(path : String) -> Result[String, String] {
   let p = @utf8.encode(path)
   let ok : FixedArray[Int32] = FixedArray::make(1, 0)
@@ -1606,6 +1614,12 @@ pub struct R4WorksheetRuntime {
   priv mut suppress_dialogs : Bool
   priv mut uia_bridge : R4UiaBridge?
   priv mut uia_action_count : Int32
+  priv mut state_version : Int64
+  priv mut frame_input_received_us : Int64
+  priv mut frame_input_applied_us : Int64
+  priv mut frame_input_source : String
+  priv mut pending_input_us : Int64
+  priv mut pending_state_us : Int64
 }
 
 ///|
@@ -1659,7 +1673,8 @@ pub fn R4WorksheetRuntime::create(
     return Err(e)
   }
   let tracer = R4FrameTracer::new(true)
-  ignore(tracer.enable_gpu_ring(force_warp))
+  // GPU timing must be on the real render device, never a separate device.
+  ignore(tracer.enable_gpu_ring_attached(graphics.borrowed_id3d11_device_ptr()))
   let system_bridge = match R4SystemBridge::new(win.hwnd()) {
     Ok(b) => Some(b)
     Err(_) => None
@@ -1778,6 +1793,12 @@ pub fn R4WorksheetRuntime::create(
     suppress_dialogs: false,
     uia_bridge,
     uia_action_count: 0,
+    state_version: 0L,
+    frame_input_received_us: 0L,
+    frame_input_applied_us: 0L,
+    frame_input_source: "none",
+    pending_input_us: 0L,
+    pending_state_us: 0L,
   })
 }
 
@@ -1846,6 +1867,25 @@ fn r4_rect_changed(a : @c.Rect?, b : @c.Rect) -> Bool {
 }
 
 ///|
+fn R4WorksheetRuntime::note_state_change(
+  self : R4WorksheetRuntime,
+  received_us : Int64,
+  applied_us : Int64,
+  source : String,
+) -> Unit {
+  self.state_version = self.state_version + 1L
+  self.frame_input_applied_us = if self.frame_input_applied_us == 0L {
+    applied_us
+  } else {
+    self.frame_input_applied_us.max(applied_us)
+  }
+  if self.frame_input_received_us == 0L {
+    self.frame_input_received_us = received_us
+    self.frame_input_source = source
+  }
+}
+
+///|
 fn R4WorksheetRuntime::feed_utf16_code(
   self : R4WorksheetRuntime,
   code : Int32,
@@ -1890,30 +1930,44 @@ fn R4WorksheetRuntime::dispatch_input_message(
   self : R4WorksheetRuntime,
   msg : @win32_window.Win32InputMessage,
   now_us : Int64,
-) -> Result[Unit, String] {
+) -> Result[Bool, String] {
   let route_to_editor = self.ws.focused_editor_index() is Some(_)
+  let mut state_changed = false
   match msg.kind {
     0 => {
+      let ts = @tracing.qpc_now_us()
       self.ws.pointer_move(msg.x_dip(), msg.y_dip())
+      self.pending_state_us = self.pending_state_us +
+        (@tracing.qpc_now_us() - ts).max(0L)
       self.last_input_kind = "move"
       self.last_input_route = "worksheet"
+      state_changed = true
     }
     1 => {
       if msg.code == 1 {
+        let ts = @tracing.qpc_now_us()
         self.ws.pointer_down(msg.x_dip(), msg.y_dip(), now_us)
+        self.pending_state_us = self.pending_state_us +
+          (@tracing.qpc_now_us() - ts).max(0L)
         self.last_input_kind = "down"
         self.last_input_route = "worksheet"
+        state_changed = true
       }
     }
     2 => {
       if msg.code == 1 {
+        let ts = @tracing.qpc_now_us()
         self.ws.pointer_up(msg.x_dip(), msg.y_dip())
+        self.pending_state_us = self.pending_state_us +
+          (@tracing.qpc_now_us() - ts).max(0L)
         self.last_input_kind = "up"
         self.last_input_route = "worksheet"
+        state_changed = true
       }
     }
     3 => {
       let delta = @win32_window.wheel_delta_notches(msg.delta_raw)
+      let ts = @tracing.qpc_now_us()
       let residual = match
         self.ws.wheel_at(
           delta,
@@ -1925,12 +1979,16 @@ fn R4WorksheetRuntime::dispatch_input_message(
         Err(e) => return Err(e)
         Ok(r) => r
       }
+      self.pending_state_us = self.pending_state_us +
+        (@tracing.qpc_now_us() - ts).max(0L)
       let _ = residual
       self.last_wheel_target = self.ws.last_wheel_target()
       self.last_input_kind = "wheel"
       self.last_input_route = self.last_wheel_target
+      state_changed = true
     }
     4 => {
+      let ts = @tracing.qpc_now_us()
       self.ws.key_event_mods(
         msg.code,
         msg.ctrl(),
@@ -1938,12 +1996,15 @@ fn R4WorksheetRuntime::dispatch_input_message(
         msg.alt(),
         now_us,
       )
+      self.pending_state_us = self.pending_state_us +
+        (@tracing.qpc_now_us() - ts).max(0L)
       self.last_input_kind = "keydown"
       self.last_input_route = if route_to_editor {
         "editor"
       } else {
         "worksheet"
       }
+      state_changed = true
     }
     5 => {
       self.last_input_kind = "keyup"
@@ -1958,23 +2019,31 @@ fn R4WorksheetRuntime::dispatch_input_message(
       self.last_input_route = "window"
     }
     8 => {
+      let ts = @tracing.qpc_now_us()
       self.feed_utf16_code(msg.utf16, now_us)
+      self.pending_state_us = self.pending_state_us +
+        (@tracing.qpc_now_us() - ts).max(0L)
       self.last_input_kind = "char"
       self.last_input_route = if route_to_editor {
         "editor"
       } else {
         "ignore"
       }
+      state_changed = true
     }
     9 => {
+      let ts = @tracing.qpc_now_us()
       self.ws.pointer_cancelled()
+      self.pending_state_us = self.pending_state_us +
+        (@tracing.qpc_now_us() - ts).max(0L)
       self.pending_high_surrogate = 0
       self.last_input_kind = "capture_lost"
       self.last_input_route = "worksheet"
+      state_changed = true
     }
     _ => ()
   }
-  Ok(())
+  Ok(state_changed)
 }
 
 ///|
@@ -2133,13 +2202,25 @@ pub fn R4WorksheetRuntime::pump_and_dispatch(
       None => done = true
       Some(msg) => {
         let t0 = @tracing.qpc_now_us()
-        match self.dispatch_input_message(msg, now_us) {
+        let state_before = self.pending_state_us
+        let changed = match self.dispatch_input_message(msg, now_us) {
           Err(e) => return Err(e)
-          Ok(_) => ()
+          Ok(v) => v
         }
         let t1 = @tracing.qpc_now_us()
+        let state_delta = (self.pending_state_us - state_before).max(0L)
+        self.pending_input_us = self.pending_input_us +
+          ((t1 - t0) - state_delta).max(0L)
         self.last_input_us = (t1 - t0).max(0L)
         self.input_seq = self.input_seq + 1L
+        if changed {
+          let received = if msg.time_us > 0L {
+            msg.time_us
+          } else {
+            now_us
+          }
+          self.note_state_change(received, t1, "os")
+        }
         count = count + 1L
       }
     }
@@ -2166,13 +2247,17 @@ pub fn R4WorksheetRuntime::inject_wheel(
     return Err("worksheet runtime closed")
   }
   let t0 = @tracing.qpc_now_us()
+  self.pending_input_us = self.pending_input_us + (t0 - now_us).max(0L)
+  let ts = @tracing.qpc_now_us()
   let residual = match self.ws.wheel(delta_notches, now_us) {
     Err(e) => return Err(e)
     Ok(r) => r
   }
   let t1 = @tracing.qpc_now_us()
+  self.pending_state_us = self.pending_state_us + (t1 - ts).max(0L)
   self.last_input_us = (t1 - t0).max(0L)
   self.input_seq = self.input_seq + 1L
+  self.note_state_change(now_us, t1, "injected")
   self.last_input_kind = "injected_wheel"
   self.last_input_route = "page"
   Ok(residual)
@@ -2185,10 +2270,14 @@ pub fn R4WorksheetRuntime::inject_key(
   now_us : Int64,
 ) -> Unit {
   let t0 = @tracing.qpc_now_us()
+  self.pending_input_us = self.pending_input_us + (t0 - now_us).max(0L)
+  let ts = @tracing.qpc_now_us()
   self.ws.key_event(code, false, false, now_us)
   let t1 = @tracing.qpc_now_us()
+  self.pending_state_us = self.pending_state_us + (t1 - ts).max(0L)
   self.last_input_us = (t1 - t0).max(0L)
   self.input_seq = self.input_seq + 1L
+  self.note_state_change(now_us, t1, "injected")
   self.last_input_kind = "injected_key"
   self.last_input_route = "worksheet"
 }
@@ -2199,8 +2288,13 @@ pub fn R4WorksheetRuntime::inject_text(
   text : String,
   now_us : Int64,
 ) -> Unit {
+  let t0 = @tracing.qpc_now_us()
+  self.pending_input_us = self.pending_input_us + (t0 - now_us).max(0L)
   self.ws.text_input(text, now_us)
+  let t1 = @tracing.qpc_now_us()
+  self.pending_state_us = self.pending_state_us + (t1 - t0).max(0L)
   self.input_seq = self.input_seq + 1L
+  self.note_state_change(now_us, t1, "injected")
   self.last_input_kind = "injected_text"
   self.last_input_route = "editor"
 }
@@ -2230,10 +2324,24 @@ pub fn R4WorksheetRuntime::render_frame(
   }
   let seq = self.seq + 1L
   let scale = self.win.scale()
-  match self.tracer.begin_frame(seq, self.input_seq, seq, now_us) {
+  let frame_start_us = @tracing.qpc_now_us()
+  let _ = now_us
+  match
+    self.tracer.begin_frame_ex(
+      seq,
+      self.input_seq,
+      self.state_version,
+      seq,
+      frame_start_us,
+    ) {
     Err(e) => return Err(e)
     Ok(_) => ()
   }
+  self.tracer.note_input_timing(
+    self.frame_input_received_us,
+    self.frame_input_applied_us,
+    self.frame_input_source,
+  )
   let t_layout0 = @tracing.qpc_now_us()
   match self.ws.layout_pass() {
     Err(e) => return Err(e)
@@ -2243,28 +2351,61 @@ pub fn R4WorksheetRuntime::render_frame(
   let layout_us = (t_layout1 - t_layout0).max(0L)
   let t_draw0 = @tracing.qpc_now_us()
   let measure = self.graphics.as_measure()
-  let frame = match self.ws.build_snapshot(seq, scale, measure, now_us) {
+  let frame = match self.ws.build_snapshot(seq, scale, measure, frame_start_us) {
     Err(e) => return Err(e)
     Ok(f) => f
   }
   let t_draw1 = @tracing.qpc_now_us()
   let draw_us = (t_draw1 - t_draw0).max(0L)
-  ignore(self.tracer.record_phase("input", 0L, self.last_input_us))
-  ignore(self.tracer.record_phase("state", 0L, self.ws.last_state_us()))
+  self.tracer.note_snapshot_time(t_draw1)
+  ignore(self.tracer.record_phase("input", 0L, self.pending_input_us))
+  ignore(self.tracer.record_phase("state", 0L, self.pending_state_us))
   ignore(self.tracer.record_phase("layout", 0L, layout_us))
   ignore(self.tracer.record_phase("draw", 0L, draw_us))
-  let stats = match self.graphics.render_and_present_detailed(frame, layout_us, sync_interval) {
-    Err(err) => return Err("worksheet render/present: " + err.to_string())
+  // GPU markers wrap the actual D2D render + blit commands on the shared
+  // immediate context; no flush/synchronization is forced here.
+  match self.tracer.begin_gpu_range(seq, "render_d2d_blit") {
+    Ok(_) => ()
+    Err(_) => ()
+  }
+  let render_stats = match
+    self.graphics.render_to_backbuffer_detailed(frame, layout_us) {
+    Err(err) => {
+      ignore(self.tracer.end_gpu_range())
+      return Err("worksheet render: " + err.to_string())
+    }
     Ok(s) => s
   }
+  ignore(self.tracer.end_gpu_range())
+  let present_begin_us = @tracing.qpc_now_us()
+  self.tracer.note_present_begin(present_begin_us)
+  let present = match self.graphics.present_detailed(sync_interval) {
+    Err(err) => return Err("worksheet present: " + err.to_string())
+    Ok(p) => p
+  }
+  let stats : @c.RenderStats = {
+    seq: render_stats.seq,
+    layout_us: render_stats.layout_us,
+    paint_us: render_stats.paint_us,
+    present_us: present.elapsed_us,
+  }
   let frame_end_us = @tracing.qpc_now_us()
-  self.last_frame_us = (frame_end_us - now_us).max(0L)
+  self.last_frame_us = (frame_end_us - frame_start_us).max(0L)
   self.refresh_ime_candidate()
   ignore(self.tracer.record_phase("draw", 0L, stats.paint_us))
-  self.tracer.note_present(self.graphics.borrowed_swapchain_ptr(), seq, stats.present_us)
-  self.tracer.note_queue(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L)
+  self.tracer.note_present(
+    self.graphics.borrowed_swapchain_ptr(),
+    seq,
+    stats.present_us,
+  )
+  self.tracer.note_queue_sync("synchronous_not_applicable")
   ignore(self.tracer.finish_frame(frame_end_us))
   self.seq = seq
+  self.pending_input_us = 0L
+  self.pending_state_us = 0L
+  self.frame_input_received_us = 0L
+  self.frame_input_applied_us = 0L
+  self.frame_input_source = "none"
   self.ws.clear_dirty()
   Ok(true)
 }
@@ -2595,12 +2736,13 @@ pub fn R4WorksheetRuntime::diagnostics_line(self : R4WorksheetRuntime) -> String
     Some(rec) => (rec.gpu_status, rec.display_source)
     None => ("none", "none")
   }
+  let gpu_valid = self.tracer.gpu_attached() && gpu_status == "ready"
   let ime_error_state = if self.ime_error.length() > 0 {
     "present"
   } else {
     "none"
   }
-  "R4_DIAG focus=\{focus} dpi=\{self.win.dpi()} input=\{self.last_input_kind} route=\{self.last_input_route} ime_backend=\{self.ws.ime_backend()} ime_error=\{ime_error_state} composing=\{composing} preedit_len=\{preedit_len} cursor_utf16=\{cursor} candidate=\{cand} wheel_target=\{self.last_wheel_target} frame_us=\{self.last_frame_us} gpu_status=\{gpu_status} display_source=\{display_source} diagnostics=\{self.diagnostics_enabled}"
+  "R4_DIAG focus=\{focus} dpi=\{self.win.dpi()} input=\{self.last_input_kind} route=\{self.last_input_route} ime_backend=\{self.ws.ime_backend()} ime_error=\{ime_error_state} composing=\{composing} preedit_len=\{preedit_len} cursor_utf16=\{cursor} candidate=\{cand} wheel_target=\{self.last_wheel_target} frame_us=\{self.last_frame_us} gpu_status=\{gpu_status} gpu_valid=\{gpu_valid} display_source=\{display_source} diagnostics=\{self.diagnostics_enabled}"
 }
 
 ///|

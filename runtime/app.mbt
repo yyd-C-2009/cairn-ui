@@ -609,7 +609,14 @@ pub fn DesktopRuntime::render_if_needed(
     let submit_us = if submit_end >= submit_start { submit_end - submit_start } else { 0L }
     self.last_submit_us = submit_us
     self.metrics.record_submit_us(submit_us)
-    match self.graphics.render_and_present_detailed(frame, layout_us, sync_interval) {
+    if self.r4_trace_active {
+      ignore(self.r4_tracer.begin_gpu_range(seq, "render_d2d_blit_present"))
+    }
+    let render_result = self.graphics.render_and_present_detailed(frame, layout_us, sync_interval)
+    if self.r4_trace_active {
+      ignore(self.r4_tracer.end_gpu_range())
+    }
+    match render_result {
       Ok(stats) => {
         self.last_snapshot_seq = seq
         self.last_render_stats = Some(stats)
@@ -1245,7 +1252,8 @@ pub fn DesktopRuntime::r4_trace_enable(
     self.r4_tracer.close()
   }
   self.r4_tracer = R4FrameTracer::new(enable_etw)
-  match self.r4_tracer.enable_gpu_ring(gpu_warp) {
+  let _ = gpu_warp
+  match self.r4_tracer.enable_gpu_ring_attached(self.graphics.borrowed_id3d11_device_ptr()) {
     Ok(_) => ()
     Err(_) => ()
   }
@@ -1283,17 +1291,21 @@ pub fn DesktopRuntime::r4_trace_summary_line(self : DesktopRuntime) -> String {
   let mut last_presented = 0L
   let mut display_known = 0
   let mut display_missing = 0
+  let mut refresh_clock_known = 0
   let mut gpu_ready = 0
   let mut replaced = 0L
   let mut last_etw = false
   for r in recs {
     last_input = r.input_seq
     last_snapshot = r.snapshot_seq
-    last_presented = r.presented_seq
-    if r.display_source == "unavailable" {
-      display_missing = display_missing + 1
-    } else {
+    last_presented = r.submission_seq
+    if r.display_event_valid {
       display_known = display_known + 1
+    } else {
+      display_missing = display_missing + 1
+    }
+    if r.refresh_clock_qpc_us > 0L {
+      refresh_clock_known = refresh_clock_known + 1
     }
     if r.gpu_status == "ready" {
       gpu_ready = gpu_ready + 1
@@ -1309,7 +1321,7 @@ pub fn DesktopRuntime::r4_trace_summary_line(self : DesktopRuntime) -> String {
       "submitted=\{s.submitted} completed=\{s.completed} replaced=\{s.replaced} cancelled=\{s.cancelled} failed=\{s.failed} pending=\{s.pending} validation_errors=\{s.validation_errors}"
     None => "submitted=\{self.queue_submitted} completed=\{self.queue_completed} replaced=\{replaced} pending=live"
   }
-  "R4_TRACE frames=\{recs.length()} last_input=\{last_input} last_snapshot=\{last_snapshot} last_presented=\{last_presented} display_known=\{display_known} display_missing=\{display_missing} gpu_ready=\{gpu_ready} etw=\{etw_seen} gpu_ring=\{gpu_ring_seen} \{queue_line}"
+  "R4_TRACE frames=\{recs.length()} last_input=\{last_input} last_snapshot=\{last_snapshot} last_submission=\{last_presented} display_observed=\{display_known} display_missing=\{display_missing} refresh_clock=\{refresh_clock_known} gpu_ready=\{gpu_ready} etw=\{etw_seen} gpu_ring=\{gpu_ring_seen} \{queue_line}"
 }
 
 ///|

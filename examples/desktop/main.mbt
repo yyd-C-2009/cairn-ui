@@ -757,11 +757,16 @@ fn run_worksheet_smoke(force_warp : Bool) -> Unit {
   sm_expect(records.length() >= 12, "worksheet trace record count too small")
   let mut all_presented = true
   for r in records {
-    if !r.present_returned || r.presented_seq != r.frame_seq {
+    if !r.present_returned || r.submission_seq != r.frame_seq ||
+      r.queue_mode != "synchronous_not_applicable" ||
+      r.display_state == "not_recorded" {
+      all_presented = false
+    }
+    if r.display_event_valid && r.displayed_present_id < 0L {
       all_presented = false
     }
   }
-  sm_expect(all_presented, "worksheet trace missing presented ids")
+  sm_expect(all_presented, "worksheet trace submission/display/queue separation wrong")
   println(rt.worksheet_info_line())
   println(
     "R4_WORKSHEET PASS frames=\{rt.frames_rendered()} records=\{records.length()} signals=\{sig0},\{sig1},\{sig2},\{sig3},\{sig4}",

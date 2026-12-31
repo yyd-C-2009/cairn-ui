@@ -986,6 +986,13 @@ pub fn GraphicsStack::borrowed_swapchain_ptr(self : GraphicsStack) -> UInt64 {
 }
 
 ///|
+/// Borrowed ID3D11Device* owned by this graphics stack (same device used by
+/// D2D renderer, blit and texture pool). Valid only while the stack is alive.
+pub fn GraphicsStack::borrowed_id3d11_device_ptr(self : GraphicsStack) -> UInt64 {
+  self.device.borrowed_device_ptr()
+}
+
+///|
 /// Shared DirectWrite engine handle (copy shares the same native engine) for
 /// R4 editor/hit-test wiring.
 pub fn GraphicsStack::r4_text_engine(self : GraphicsStack) -> @directwrite.TextEngine {

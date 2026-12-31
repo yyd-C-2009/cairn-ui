@@ -81,6 +81,22 @@ extern "C" fn c_trace_etw_probe_error() -> Int32 = "cairn_trace_etw_probe_error"
 extern "C" fn c_trace_gpu_create(force_warp : Int32) -> UInt64 = "cairn_trace_gpu_create"
 
 ///|
+extern "C" fn c_trace_gpu_create_attached(device_ptr : UInt64, force_warp : Int32) -> UInt64 = "cairn_trace_gpu_create_attached"
+
+///|
+#borrow(name)
+extern "C" fn c_trace_gpu_begin_range(
+  handle : UInt64,
+  frame_seq : Int64,
+  name : Bytes,
+  name_len : Int32,
+  device_generation : Int32,
+) -> Int32 = "cairn_trace_gpu_begin_range"
+
+///|
+extern "C" fn c_trace_gpu_end_range(handle : UInt64) -> Int32 = "cairn_trace_gpu_end_range"
+
+///|
 extern "C" fn c_trace_gpu_release(handle : UInt64) -> Unit = "cairn_trace_gpu_release"
 
 ///|
@@ -302,6 +318,61 @@ pub fn GpuTimestampRing::create(force_warp : Bool) -> Result[GpuTimestampRing, S
     }
   } else {
     Ok({ handle, released: false })
+  }
+}
+
+///|
+/// Creates a timestamp ring attached to the caller's real ID3D11Device (for
+/// example the device owned by the window GraphicsStack). Query markers are
+/// issued on that same immediate context and never on an unrelated device.
+pub fn GpuTimestampRing::create_attached(
+  device_ptr : UInt64,
+) -> Result[GpuTimestampRing, String] {
+  if device_ptr == 0UL {
+    return Err("attached GPU ring requires a live ID3D11Device pointer")
+  }
+  let handle = c_trace_gpu_create_attached(device_ptr, 0)
+  if handle == 0 {
+    return Err("failed to attach timestamp ring to render device")
+  }
+  Ok({ handle, released: false })
+}
+
+///|
+/// Issues only the begin marker (disjoint + timestamp begin) on the shared
+/// immediate context. Call `end_range` after the measured render commands.
+pub fn GpuTimestampRing::begin_range(
+  self : GpuTimestampRing,
+  frame_seq : Int64,
+  name : String,
+  device_generation : Int32,
+) -> Result[Int32, String] {
+  if self.released || self.handle == 0 {
+    return Err("gpu query ring is released")
+  }
+  let bytes = @utf8.encode(name)
+  let slot = c_trace_gpu_begin_range(
+    self.handle,
+    frame_seq,
+    bytes,
+    bytes.length(),
+    device_generation,
+  )
+  if slot >= 0 {
+    Ok(slot)
+  } else if slot == -1 {
+    Err("gpu query ring full")
+  } else {
+    Err("gpu query begin_range failed")
+  }
+}
+
+///|
+pub fn GpuTimestampRing::end_range(self : GpuTimestampRing) -> Bool {
+  if self.released || self.handle == 0 {
+    false
+  } else {
+    c_trace_gpu_end_range(self.handle) == 1
   }
 }
 

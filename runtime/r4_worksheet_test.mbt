@@ -476,22 +476,28 @@ test "r4 worksheet runtime scrolls, presents and traces real frames" {
   }
   let mut all_presented = true
   let mut phase_input = 0L
+  let mut phase_state = 0L
   let mut phase_layout = 0L
   let mut phase_draw = 0L
   for r in records {
-    if !r.present_returned || r.presented_seq != r.frame_seq {
+    if !r.present_returned || r.submission_seq != r.frame_seq ||
+      r.displayed_present_id != -1L || r.display_event_valid {
+      all_presented = false
+    }
+    if r.queue_mode != "synchronous_not_applicable" {
       all_presented = false
     }
     phase_input = phase_input + r.phase_input_us
+    phase_state = phase_state + r.phase_state_us
     phase_layout = phase_layout + r.phase_layout_us
     phase_draw = phase_draw + r.phase_draw_us
   }
   if !all_presented {
-    fail("worksheet frame trace missing present feedback ids")
+    fail("worksheet frame trace submission/display/queue separation wrong")
   }
-  if phase_layout <= 0L || phase_draw <= 0L || phase_input <= 0L {
+  if phase_layout <= 0L || phase_draw <= 0L || phase_input + phase_state <= 0L {
     fail(
-      "worksheet phase timings missing: input=\{phase_input} layout=\{phase_layout} draw=\{phase_draw}",
+      "worksheet phase timings missing: input=\{phase_input} state=\{phase_state} layout=\{phase_layout} draw=\{phase_draw}",
     )
   }
   let line = rt.worksheet_info_line()

@@ -69,9 +69,12 @@ pub struct GpuTimestampRing {
 }
 pub fn GpuTimestampRing::adapter_name(Self) -> String
 pub fn GpuTimestampRing::begin(Self, Int64, String, Int32) -> Result[Int32, String]
+pub fn GpuTimestampRing::begin_range(Self, Int64, String, Int32) -> Result[Int32, String]
 pub fn GpuTimestampRing::capacity(Self) -> Int32
 pub fn GpuTimestampRing::counters(Self) -> GpuRingCounters
 pub fn GpuTimestampRing::create(Bool) -> Result[Self, String]
+pub fn GpuTimestampRing::create_attached(UInt64) -> Result[Self, String]
+pub fn GpuTimestampRing::end_range(Self) -> Bool
 pub fn GpuTimestampRing::is_warp(Self) -> Bool
 pub fn GpuTimestampRing::poll(Self) -> Int32
 pub fn GpuTimestampRing::release(Self) -> Unit

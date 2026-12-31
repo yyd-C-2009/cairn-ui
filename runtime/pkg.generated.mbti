@@ -6,6 +6,7 @@ import {
   "yyd-C-2009/cairn-ui/contracts",
   "yyd-C-2009/cairn-ui/modules/accessibility",
   "yyd-C-2009/cairn-ui/modules/animation",
+  "yyd-C-2009/cairn-ui/modules/canvas",
   "yyd-C-2009/cairn-ui/modules/charts",
   "yyd-C-2009/cairn-ui/modules/containers",
   "yyd-C-2009/cairn-ui/modules/controls",
@@ -39,6 +40,8 @@ pub fn r4_check_replacement_queue(Int64, Int64, Int64, Int64, Int64, Int64) -> R
 pub fn r4_current_thread_id() -> Int32
 
 pub fn r4_display_refresh_period_us() -> Int64
+
+pub fn r4_read_text_file_public(String) -> Result[String, String]
 
 pub fn r4_sample_formula() -> @math_layout.MathExpr
 
@@ -157,6 +160,7 @@ pub struct GraphicsStack {
   // private fields
 }
 pub fn GraphicsStack::as_measure(Self) -> &@contracts.Measure
+pub fn GraphicsStack::borrowed_id3d11_device_ptr(Self) -> UInt64
 pub fn GraphicsStack::borrowed_swapchain_ptr(Self) -> UInt64
 pub fn GraphicsStack::close(Self) -> Unit
 pub fn GraphicsStack::create(UInt64, Int32, Int32, Bool) -> Result[Self, String]
@@ -207,6 +211,8 @@ pub struct R4ChartModel {
   // private fields
 }
 pub fn R4ChartModel::build(Self, &@contracts.Measure, Double) -> Result[Array[@contracts.DrawOp], String]
+pub fn R4ChartModel::canvas_commands(Self) -> Array[@canvas.CanvasCommand]
+pub fn R4ChartModel::invalidate_canvas(Self) -> Unit
 pub fn R4ChartModel::last_ops(Self) -> Array[@contracts.DrawOp]
 pub fn R4ChartModel::last_stats(Self) -> R4ChartStats
 pub fn R4ChartModel::new(Array[@downsampling.Sample], @charts.ChartDomain, @charts.ChartViewport, Int32, @downsampling.DownsampleStrategy) -> Result[Self, String]
@@ -214,6 +220,7 @@ pub fn R4ChartModel::note_device_generation(Self, Int32) -> Unit
 pub fn R4ChartModel::pan_pixels(Self, Double, Double) -> Result[Unit, String]
 pub fn R4ChartModel::set_viewport(Self, @charts.ChartViewport) -> Unit
 pub fn R4ChartModel::transform(Self) -> @charts.ChartTransform
+pub fn R4ChartModel::viewport(Self) -> @charts.ChartViewport
 pub fn R4ChartModel::zoom_at(Self, Double, Double, Double) -> Result[Unit, String]
 
 pub(all) struct R4ChartStats {
@@ -314,10 +321,22 @@ pub fn R4EditorSession::utf16_len(Self) -> Int32
 pub(all) struct R4FrameRecord {
   frame_seq : Int64
   input_seq : Int64
+  state_version : Int64
   snapshot_seq : Int64
+  submission_seq : Int64
+  present_id : Int64
+  displayed_present_id : Int64
   presented_seq : Int64
   thread_id : Int32
   clock_us : Int64
+  input_received_us : Int64
+  input_applied_us : Int64
+  snapshot_created_us : Int64
+  present_begin_us : Int64
+  present_return_us : Int64
+  display_observed_us : Int64
+  refresh_clock_qpc_us : Int64
+  input_source : String
   phase_input_us : Int64
   phase_state_us : Int64
   phase_layout_us : Int64
@@ -333,10 +352,15 @@ pub(all) struct R4FrameRecord {
   queue_pending : Int64
   queue_validation_errors : Int64
   queue_wait_us : Int64
+  queue_mode : String
   present_returned : Bool
   display_source : String
+  display_state : String
   display_qpc_us : Int64
   display_refresh_count : Int64
+  display_event_valid : Bool
+  display_duplicate_ts : Bool
+  display_anomaly : String
   display_missing : String
   gpu_status : String
   gpu_device_generation : Int32
@@ -346,19 +370,32 @@ pub(all) struct R4FrameRecord {
 pub struct R4FrameTracer {
   // private fields
 }
+pub fn R4FrameTracer::apply_display_feedback(Self, Int64, Int64, Int64, String) -> Unit
 pub fn R4FrameTracer::begin_frame(Self, Int64, Int64, Int64, Int64) -> Result[Unit, String]
+pub fn R4FrameTracer::begin_frame_ex(Self, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
+pub fn R4FrameTracer::begin_gpu_range(Self, Int64, String) -> Result[Unit, String]
 pub fn R4FrameTracer::close(Self) -> Unit
+pub fn R4FrameTracer::display_counters(Self) -> (Int64, Int64, Int64, Int64)
 pub fn R4FrameTracer::enable_gpu_ring(Self, Bool) -> Result[Unit, String]
+pub fn R4FrameTracer::enable_gpu_ring_attached(Self, UInt64) -> Result[Unit, String]
+pub fn R4FrameTracer::end_gpu_range(Self) -> Bool
 pub fn R4FrameTracer::etw_enabled(Self) -> Bool
 pub fn R4FrameTracer::export_jsonl(Self) -> String
 pub fn R4FrameTracer::finish_frame(Self, Int64) -> R4FrameRecord?
+pub fn R4FrameTracer::gpu_attached(Self) -> Bool
 pub fn R4FrameTracer::gpu_ring_available(Self) -> Bool
 pub fn R4FrameTracer::gpu_ring_counters(Self) -> @tracing.GpuRingCounters?
 pub fn R4FrameTracer::last_record(Self) -> R4FrameRecord?
 pub fn R4FrameTracer::new(Bool) -> Self
 pub fn R4FrameTracer::note_device_lost(Self) -> Int32
+pub fn R4FrameTracer::note_display_feedback_for_test(Self, Int64, Int64, Int64, String) -> Unit
+pub fn R4FrameTracer::note_input_timing(Self, Int64, Int64, String) -> Unit
 pub fn R4FrameTracer::note_present(Self, UInt64, Int64, Int64) -> Unit
+pub fn R4FrameTracer::note_present_begin(Self, Int64) -> Unit
+pub fn R4FrameTracer::note_present_identity_for_test(Self, Int64, Int64, Int64) -> Unit
 pub fn R4FrameTracer::note_queue(Self, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) -> Unit
+pub fn R4FrameTracer::note_queue_sync(Self, String) -> Unit
+pub fn R4FrameTracer::note_snapshot_time(Self, Int64) -> Unit
 pub fn R4FrameTracer::poll_gpu(Self) -> Int32
 pub fn R4FrameTracer::record_phase(Self, String, Int64, Int64) -> Result[Unit, String]
 pub fn R4FrameTracer::records(Self) -> Array[R4FrameRecord]
