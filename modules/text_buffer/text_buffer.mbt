@@ -937,6 +937,43 @@ pub fn TextBuffer::line_text(self : TextBuffer, line : Int32) -> String? {
 }
 
 ///|
+/// Read [start, end) without exporting the full document. Validates range and
+/// UTF-16 boundaries exactly like replace. Does not update export stats.
+pub fn TextBuffer::read_range(
+  self : TextBuffer,
+  start : Int32,
+  end : Int32,
+) -> Result[String, @c.TextError] {
+  let total = rope_len(self.root)
+  if start < 0 || end < start || end > total {
+    return Err(@c.TextError::OutOfRange)
+  }
+  if !rope_is_boundary(self.root, start, total) ||
+    !rope_is_boundary(self.root, end, total) {
+    return Err(@c.TextError::SurrogateBoundary)
+  }
+  Ok(rope_slice_to_string(self.root, start, end))
+}
+
+///|
+/// Read one line's content (excluding CR/LF/CRLF) without full export.
+pub fn TextBuffer::read_line(self : TextBuffer, line : Int32) -> Result[String, @c.TextError] {
+  let count = self.line_count()
+  if line < 0 || line >= count {
+    return Err(@c.TextError::OutOfRange)
+  }
+  let start = match self.line_start(line) {
+    Some(v) => v
+    None => return Err(@c.TextError::OutOfRange)
+  }
+  let end = match self.line_end(line) {
+    Some(v) => v
+    None => return Err(@c.TextError::OutOfRange)
+  }
+  Ok(rope_slice_to_string(self.root, start, end))
+}
+
+///|
 pub impl @c.TextStore for TextBuffer with fn revision(self) {
   self.revision
 }
@@ -964,4 +1001,34 @@ pub impl @c.TextStore for TextBuffer with fn undo(self) {
 ///|
 pub impl @c.TextStore for TextBuffer with fn redo(self) {
   self.redo()
+}
+
+///|
+pub impl @c.TextStore for TextBuffer with fn line_count(self) {
+  self.line_count()
+}
+
+///|
+pub impl @c.TextStore for TextBuffer with fn line_start(self, line) {
+  self.line_start(line)
+}
+
+///|
+pub impl @c.TextStore for TextBuffer with fn line_end(self, line) {
+  self.line_end(line)
+}
+
+///|
+pub impl @c.TextStore for TextBuffer with fn line_of_offset(self, offset) {
+  self.line_of_offset(offset)
+}
+
+///|
+pub impl @c.TextStore for TextBuffer with fn read_range(self, start, end) {
+  self.read_range(start, end)
+}
+
+///|
+pub impl @c.TextStore for TextBuffer with fn read_line(self, line) {
+  self.read_line(line)
 }

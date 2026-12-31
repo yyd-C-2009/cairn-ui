@@ -587,3 +587,96 @@ test "edit stats stay logarithmic, export separately metered, P95 bounded" {
   }
   println("C05_METRICS copied_max=\{copied_max} p95_visits=\{p95} export_nodes=\{ex.node_visits} leaves=\{ex.leaves_visited}")
 }
+
+///|
+test "read_range/read_line interface, export separation and cross-leaf flag grapheme" {
+  let buf = TextBuffer::new("first\r\nsecond\nthird")
+  let before_export = buf.last_export_stats()
+  if buf.line_count() != 3 {
+    fail("line count wrong: \{buf.line_count()}")
+  }
+  match buf.read_line(0) {
+    Ok(t) =>
+      if t != "first" {
+        fail("read_line 0 wrong: \{t}")
+      }
+    Err(_) => fail("read_line 0 failed")
+  }
+  match buf.read_line(1) {
+    Ok(t) =>
+      if t != "second" {
+        fail("read_line 1 wrong: \{t}")
+      }
+    Err(_) => fail("read_line 1 failed")
+  }
+  match buf.read_line(2) {
+    Ok(t) =>
+      if t != "third" {
+        fail("read_line 2 wrong: \{t}")
+      }
+    Err(_) => fail("read_line 2 failed")
+  }
+  match buf.read_range(0, 5) {
+    Ok(t) =>
+      if t != "first" {
+        fail("read_range prefix wrong")
+      }
+    Err(_) => fail("read_range failed")
+  }
+  match buf.read_range(5, 7) {
+    Ok(t) =>
+      if t != "\r\n" {
+        fail("read_range CRLF wrong")
+      }
+    Err(_) => fail("read_range CRLF failed")
+  }
+  match buf.read_range(0, 999) {
+    Err(@c.TextError::OutOfRange) => ()
+    _ => fail("read_range out of range accepted")
+  }
+  match buf.read_line(9) {
+    Err(@c.TextError::OutOfRange) => ()
+    _ => fail("read_line out of range accepted")
+  }
+  let after_export = buf.last_export_stats()
+  if after_export.node_visits != before_export.node_visits ||
+    after_export.chars_exported != before_export.chars_exported {
+    fail("range/line reads performed full export")
+  }
+  let emoji = TextBuffer::new("😀")
+  match emoji.read_range(1, 2) {
+    Err(@c.TextError::SurrogateBoundary) => ()
+    _ => fail("read_range surrogate split accepted")
+  }
+  // Flag pair straddling a rope leaf boundary stays one grapheme and deletes
+  // only at legal cluster boundaries.
+  let prefix = "a".repeat(1023)
+  let buf2 = TextBuffer::new(prefix + "🇨🇳b")
+  match buf2.line_text(0) {
+    Some(t) =>
+      if @c.r3_next_grapheme_boundary(t, 1023) != 1027 ||
+        @c.r3_prev_grapheme_boundary(t, 1027) != 1023 {
+        fail("cross-leaf flag grapheme boundary wrong")
+      }
+    None => fail("cross-leaf line text missing")
+  }
+  match buf2.replace(1023, 1027, "") {
+    Ok(_) => ()
+    Err(_) => fail("cross-leaf flag delete failed")
+  }
+  if buf2.text() != prefix + "b" {
+    fail("cross-leaf flag delete result wrong")
+  }
+  // Trait interface exposes the same line/range reads without full export.
+  let store : &@c.TextStore = buf
+  if store.line_count() != 3 || store.line_of_offset(7) != 1 {
+    fail("trait line index wrong")
+  }
+  match store.read_line(1) {
+    Ok(t) =>
+      if t != "second" {
+        fail("trait read_line wrong")
+      }
+    Err(_) => fail("trait read_line failed")
+  }
+}

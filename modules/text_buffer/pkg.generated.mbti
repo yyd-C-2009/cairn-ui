@@ -45,6 +45,8 @@ pub fn TextBuffer::line_of_offset(Self, Int32) -> Int32
 pub fn TextBuffer::line_start(Self, Int32) -> Int32?
 pub fn TextBuffer::line_text(Self, Int32) -> String?
 pub fn TextBuffer::new(String) -> Self
+pub fn TextBuffer::read_line(Self, Int32) -> Result[String, @contracts.TextError]
+pub fn TextBuffer::read_range(Self, Int32, Int32) -> Result[String, @contracts.TextError]
 pub fn TextBuffer::redo(Self) -> Result[@contracts.TextChange, @contracts.TextError]
 pub fn TextBuffer::replace(Self, Int32, Int32, String) -> Result[@contracts.TextChange, @contracts.TextError]
 pub fn TextBuffer::revision(Self) -> Int64
