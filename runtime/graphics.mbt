@@ -36,29 +36,53 @@ fn texture_error_to_string(e : @texture_pool.TextureError) -> String {
 }
 
 ///|
-fn image_id_equal(a : @c.ResourceId, b : @c.ResourceId) -> Bool {
-  a.slot == b.slot && a.generation == b.generation
+/// Scan counters for image-resource collection. `dedup_queries` counts one
+/// hash-key query per Image op and `key_insertions` counts one per distinct
+/// (slot, generation) id, so both grow linearly with the command list.
+priv struct ImageIdScanStats {
+  mut commands_scanned : Int32
+  mut image_ops : Int32
+  mut dedup_queries : Int32
+  mut key_insertions : Int32
 }
 
 ///|
-fn collect_image_ids(commands : @c.DisplayList) -> Array[@c.ResourceId] {
+/// Collect image ResourceIds in first-appearance order in O(commands).
+/// The hash key is the full (slot, generation) pair, so a slot reused with a
+/// new generation is kept as a distinct resource instead of being merged.
+fn collect_image_ids_with_stats(
+  commands : @c.DisplayList,
+) -> (Array[@c.ResourceId], ImageIdScanStats) {
   let ids : Array[@c.ResourceId] = []
+  let seen : Map[(Int32, Int32), Unit] = Map([])
+  let stats : ImageIdScanStats = {
+    commands_scanned: 0,
+    image_ops: 0,
+    dedup_queries: 0,
+    key_insertions: 0,
+  }
   for op in commands.items {
+    stats.commands_scanned = stats.commands_scanned + 1
     match op {
       Image(id, _) => {
-        let mut found = false
-        for existing in ids {
-          if image_id_equal(existing, id) {
-            found = true
-          }
-        }
-        if !found {
+        stats.image_ops = stats.image_ops + 1
+        let key = (id.slot, id.generation)
+        stats.dedup_queries = stats.dedup_queries + 1
+        if !seen.contains(key) {
+          seen.set(key, ())
+          stats.key_insertions = stats.key_insertions + 1
           ids.push(id)
         }
       }
       _ => ()
     }
   }
+  (ids, stats)
+}
+
+///|
+fn collect_image_ids(commands : @c.DisplayList) -> Array[@c.ResourceId] {
+  let (ids, _) = collect_image_ids_with_stats(commands)
   ids
 }
 

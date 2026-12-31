@@ -414,3 +414,241 @@ test "text and texture: DirectWrite measure/draw, image upload, stale ids" {
   stack.close()
   win.close()
 }
+///|
+fn test_image_op(slot : Int32, generation : Int32) -> @c.DrawOp {
+  @c.DrawOp::Image({ slot, generation, }, { x: 0.0, y: 0.0, w: 1.0, h: 1.0, })
+}
+
+///|
+fn test_display_list(ops : Array[@c.DrawOp]) -> @c.DisplayList {
+  { items: ops, }
+}
+
+///|
+/// Brute-force reference matching the original first-appearance semantics.
+fn reference_collect_image_ids(
+  commands : @c.DisplayList,
+) -> Array[@c.ResourceId] {
+  let ids : Array[@c.ResourceId] = []
+  for op in commands.items {
+    match op {
+      Image(id, _) => {
+        let mut found = false
+        for existing in ids {
+          if existing.slot == id.slot && existing.generation == id.generation {
+            found = true
+          }
+        }
+        if !found {
+          ids.push(id)
+        }
+      }
+      _ => ()
+    }
+  }
+  ids
+}
+
+///|
+fn check_image_ids(
+  actual : Array[@c.ResourceId],
+  expected : Array[@c.ResourceId],
+  context : String,
+) -> Unit raise {
+  if actual.length() != expected.length() {
+    fail(
+      "\{context}: expected \{expected.length()} ids, got \{actual.length()}",
+    )
+  }
+  for i in 0..<expected.length() {
+    let a = actual[i]
+    let b = expected[i]
+    if a.slot != b.slot || a.generation != b.generation {
+      fail(
+        "\{context}: id[\{i}] expected (slot=\{b.slot}, generation=\{b.generation}) got (slot=\{a.slot}, generation=\{a.generation})",
+      )
+    }
+  }
+}
+
+///|
+test "image id collection: duplicate same slot and generation" {
+  let ops : Array[@c.DrawOp] = [
+    test_image_op(1, 7),
+    @c.DrawOp::Fill({ x: 0.0, y: 0.0, w: 4.0, h: 4.0, }, 0xFF000000U),
+    test_image_op(1, 7),
+    test_image_op(1, 7),
+  ]
+  let (ids, stats) = collect_image_ids_with_stats(test_display_list(ops))
+  check_image_ids(
+    ids,
+    [({ slot: 1, generation: 7, } : @c.ResourceId)],
+    "duplicate same id",
+  )
+  if stats.commands_scanned != 4 ||
+    stats.image_ops != 3 ||
+    stats.dedup_queries != 3 ||
+    stats.key_insertions != 1 {
+    fail(
+      "duplicate same id stats: commands=\{stats.commands_scanned} image_ops=\{stats.image_ops} queries=\{stats.dedup_queries} inserts=\{stats.key_insertions}",
+    )
+  }
+}
+
+///|
+test "image id collection: same slot with different generations are not merged" {
+  let ops : Array[@c.DrawOp] = [
+    test_image_op(3, 1),
+    test_image_op(3, 2),
+    test_image_op(3, 1),
+    test_image_op(3, 2),
+    test_image_op(3, 3),
+  ]
+  let (ids, stats) = collect_image_ids_with_stats(test_display_list(ops))
+  check_image_ids(
+    ids,
+    [
+      ({ slot: 3, generation: 1, } : @c.ResourceId),
+      ({ slot: 3, generation: 2, } : @c.ResourceId),
+      ({ slot: 3, generation: 3, } : @c.ResourceId),
+    ],
+    "same slot different generation",
+  )
+  if stats.image_ops != 5 ||
+    stats.dedup_queries != 5 ||
+    stats.key_insertions != 3 {
+    fail(
+      "same slot generation stats: image_ops=\{stats.image_ops} queries=\{stats.dedup_queries} inserts=\{stats.key_insertions}",
+    )
+  }
+}
+
+///|
+test "image id collection: mixed slots preserve first appearance order" {
+  let ops : Array[@c.DrawOp] = [
+    test_image_op(4, 1),
+    @c.DrawOp::PushOffset(2.0, 0.0),
+    test_image_op(2, 1),
+    test_image_op(4, 2),
+    test_image_op(2, 1),
+    test_image_op(4, 1),
+    @c.DrawOp::PopOffset,
+    test_image_op(7, 9),
+    test_image_op(2, 2),
+    test_image_op(7, 9),
+  ]
+  let (ids, stats) = collect_image_ids_with_stats(test_display_list(ops))
+  check_image_ids(
+    ids,
+    [
+      ({ slot: 4, generation: 1, } : @c.ResourceId),
+      ({ slot: 2, generation: 1, } : @c.ResourceId),
+      ({ slot: 4, generation: 2, } : @c.ResourceId),
+      ({ slot: 7, generation: 9, } : @c.ResourceId),
+      ({ slot: 2, generation: 2, } : @c.ResourceId),
+    ],
+    "mixed slots order",
+  )
+  if stats.commands_scanned != 10 ||
+    stats.image_ops != 8 ||
+    stats.key_insertions != 5 {
+    fail(
+      "mixed slot stats: commands=\{stats.commands_scanned} image_ops=\{stats.image_ops} inserts=\{stats.key_insertions}",
+    )
+  }
+}
+
+///|
+test "image id collection: fixed-seed differential against brute-force reference" {
+  let mut state = 0x12345678L
+  let ops : Array[@c.DrawOp] = []
+  // Slots 0..5 with generations 0..3 create heavy exact duplicates plus
+  // same-slot/different-generation collisions.
+  for i in 0..<600 {
+    state = (state * 1103515245L + 12345L) & 0x7FFFFFFFL
+    let pick = (state / 65536L).to_int()
+    if i % 7 == 0 {
+      ops.push(
+        @c.DrawOp::Fill({ x: 0.0, y: 0.0, w: 1.0, h: 1.0, }, 0xFF000000U),
+      )
+    } else if i % 11 == 0 {
+      ops.push(
+        @c.DrawOp::Text(
+          "x",
+          { x: 0.0, y: 0.0, w: 8.0, h: 8.0, },
+          12.0,
+          0xFFFFFFFFU,
+        ),
+      )
+    } else {
+      ops.push(test_image_op(pick % 6, pick / 6 % 4))
+    }
+  }
+  let list = test_display_list(ops)
+  let (ids, stats) = collect_image_ids_with_stats(list)
+  let reference = reference_collect_image_ids(list)
+  check_image_ids(ids, reference, "differential reference")
+  if stats.commands_scanned != ops.length() ||
+    stats.dedup_queries != stats.image_ops ||
+    stats.key_insertions != ids.length() {
+    fail(
+      "differential stats: commands=\{stats.commands_scanned}/\{ops.length()} image_ops=\{stats.image_ops} queries=\{stats.dedup_queries} inserts=\{stats.key_insertions} ids=\{ids.length()}",
+    )
+  }
+  println(
+    "IMAGE_ID_SCAN differential commands=\{stats.commands_scanned} image_ops=\{stats.image_ops} queries=\{stats.dedup_queries} distinct=\{stats.key_insertions}",
+  )
+}
+
+///|
+test "image id collection: scan work scales linearly over n, 2n, 4n" {
+  let sizes : Array[Int32] = [500, 1000, 2000]
+  let mut prev_queries = 0
+  let mut prev_ops = 0
+  let mut prev_inserts = 0
+  for n in sizes {
+    // Worst-case shape for the old per-op scan: distinct slots interleaved
+    // with exact repeats, same-slot new generations, and non-image commands.
+    let ops : Array[@c.DrawOp] = []
+    for i in 0..<n {
+      ops.push(test_image_op(i, 0))
+      ops.push(test_image_op(i % 13, 1))
+      ops.push(test_image_op(i, 0))
+      ops.push(
+        @c.DrawOp::Fill({ x: 0.0, y: 0.0, w: 1.0, h: 1.0, }, 0xFF000000U),
+      )
+    }
+    let list = test_display_list(ops)
+    let (ids, stats) = collect_image_ids_with_stats(list)
+    let reference = reference_collect_image_ids(list)
+    check_image_ids(ids, reference, "scale n=\{n}")
+    let expected_image_ops = n * 3
+    if stats.commands_scanned != ops.length() ||
+      stats.image_ops != expected_image_ops ||
+      stats.dedup_queries != expected_image_ops ||
+      stats.key_insertions != ids.length() {
+      fail(
+        "scale n=\{n} stats: commands=\{stats.commands_scanned} image_ops=\{stats.image_ops} queries=\{stats.dedup_queries} inserts=\{stats.key_insertions} ids=\{ids.length()}",
+      )
+    }
+    if prev_ops > 0 {
+      if stats.image_ops != prev_ops * 2 ||
+        stats.dedup_queries != prev_queries * 2 ||
+        stats.key_insertions < prev_inserts {
+        fail(
+          "scale work is not linear: ops \{prev_ops}->\{stats.image_ops} queries \{prev_queries}->\{stats.dedup_queries}",
+        )
+      }
+    }
+    // Queries per image operation must stay exactly one regardless of n.
+    if stats.dedup_queries != stats.image_ops {
+      fail("scale n=\{n}: queries per image op exceeded one")
+    }
+    println(
+      "IMAGE_ID_SCALE n=\{n} commands=\{stats.commands_scanned} image_ops=\{stats.image_ops} queries=\{stats.dedup_queries} distinct=\{stats.key_insertions}",
+    )
+    prev_queries = stats.dedup_queries
+    prev_ops = stats.image_ops
+    prev_inserts = stats.key_insertions
+  }
+}
