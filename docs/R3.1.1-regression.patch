@@ -1,0 +1,92 @@
+diff --git a/modules/containers/containers_test.mbt b/modules/containers/containers_test.mbt
+--- a/modules/containers/containers_test.mbt
++++ b/modules/containers/containers_test.mbt
+@@ -156,3 +156,17 @@
+     fail("partial invalidation count wrong: \{changed.recomputed_children}")
+   }
+ }
++///|
++test "audit grid" {
++ let g = ContainerSpec::new(Grid).with_columns(2)
++   .add(ChildSpec::fixed(1,40.0,100.0).with_span(1,2))
++   .add(ChildSpec::fixed(2,40.0,20.0))
++   .add(ChildSpec::fixed(3,40.0,20.0))
++ let r = match layout_container(g,constraints(100.0,200.0)) {
++   Ok(v) => v
++   Err(e) => fail(e)
++ }
++ let h = r.children[0].rect.h
++ let x = r.children[2].rect.x
++ if h != 100.0 || x != 50.0 { fail("height=\{h}, third x=\{x}") }
++}
+diff --git a/modules/editor/editor_test.mbt b/modules/editor/editor_test.mbt
+--- a/modules/editor/editor_test.mbt
++++ b/modules/editor/editor_test.mbt
+@@ -252,3 +252,20 @@
+     Ok(_) => fail("zero font size accepted")
+   }
+ }
++///|
++test "audit flag" {
++ let n = @c.r3_next_grapheme_boundary("🇨🇳",0)
++ if n != 4 { fail("flag offset=\{n}") }
++}
++///|
++test "audit click" {
++ let (e,_,_,_) = ed_editor("e\u{0301}")
++ ignore(e.handle_event(PointerDown(8.0,0.0),0L))
++ if e.caret() == 1 { fail("caret inside cluster") }
++}
++///|
++test "audit crlf" {
++ let (e,_,_,_) = ed_editor("a\r\nb")
++ ed_key(e,35,KeyMods::none())
++ if e.caret() != 1 { fail("offset=\{e.caret()}") }
++}
+diff --git a/modules/math_layout/math_layout_test.mbt b/modules/math_layout/math_layout_test.mbt
+--- a/modules/math_layout/math_layout_test.mbt
++++ b/modules/math_layout/math_layout_test.mbt
+@@ -118,3 +118,18 @@
+     Ok(_) => fail("zero font size accepted")
+   }
+ }
++///|
++test "audit row" {
++  let fm = @mocks.FixedMeasure::default()
++  let m : &@c.Measure = fm
++  let a = MathExpr::Glyph("a")
++  let f = MathExpr::Fraction(a,a)
++  let box = match layout_math(MathExpr::Row([a,f]),16.0,1.0,m) {
++    Ok(b) => b
++    Err(e) => fail(e)
++  }
++  match box.commands[0] {
++    @c.DrawOp::Text(_,rect,_,_) => if rect.y < 0.0 { fail("y=\{rect.y}") }
++    _ => fail("unexpected")
++  }
++}
+diff --git a/modules/downsampling/downsampling_test.mbt b/modules/downsampling/downsampling_test.mbt
+--- a/modules/downsampling/downsampling_test.mbt
++++ b/modules/downsampling/downsampling_test.mbt
+@@ -375,3 +375,21 @@
+     }
+   }
+ }
++///|
++test "audit Lttb large bucket product" {
++  let a : Array[Sample] = []
++  for i in 0..<100000 { a.push(smp(i.to_double(), (i%11).to_double())) }
++  match downsample(a,0.0,99999.0,25000,Lttb) {
++    Err(e) => fail(e)
++    Ok(r) => if r.flat_indices().length() != 25000 || !ascending_unique(r.flat_indices()) { fail("length or order") }
++  }
++}
++///|
++test "audit MinMax large bucket product" {
++  let a : Array[Sample] = []
++  for i in 0..<100000 { a.push(smp(i.to_double(), (i%11).to_double())) }
++  match downsample(a,0.0,99999.0,50000,MinMax) {
++    Err(e) => fail(e)
++    Ok(r) => if r.flat_indices().length() != 50000 || !ascending_unique(r.flat_indices()) { fail("length or order") }
++  }
++}
