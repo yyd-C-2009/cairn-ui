@@ -1,0 +1,13 @@
+import {
+  "yyd-C-2009/cairn-ui/runtime" @runtime,
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/downsampling" @downsampling,
+  "yyd-C-2009/cairn-ui/modules/charts" @charts,
+  "yyd-C-2009/cairn-ui/modules/directwrite" @directwrite,
+  "yyd-C-2009/cairn-ui/modules/task_queue" @task_queue,
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

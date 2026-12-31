@@ -72,6 +72,26 @@ pub impl @c.Clipboard for R4ClipboardAdapter with fn set_text(self, text) {
 }
 
 ///|
+struct R4CountMeasure {
+  engine : @directwrite.TextEngine
+  calls : Ref[Int32]
+}
+
+///|
+pub impl @c.Measure for R4CountMeasure with fn measure(
+  self,
+  text,
+  font_size,
+  max_width,
+) -> @c.TextLayout {
+  self.calls.val = self.calls.val + 1
+  match self.engine.try_measure(text, font_size, max_width) {
+    Ok(l) => l
+    Err(_) => { width: 0.0, height: 0.0, baseline: 0.0, lines: 0 }
+  }
+}
+
+///|
 pub struct R4EditorSession {
   priv buffer : @text_buffer.TextBuffer
   priv editor : @ed.Editor
@@ -87,6 +107,7 @@ pub struct R4EditorSession {
   priv mut geometry_invalidations : Int32
   priv mut last_width : Double
   priv mut last_dpi : Int32
+  priv measure_calls : Ref[Int32]
 }
 
 ///|
@@ -100,7 +121,9 @@ pub fn R4EditorSession::new(
   dpi : Int32,
 ) -> Result[R4EditorSession, String] {
   let buffer = @text_buffer.TextBuffer::new(initial_text)
-  let measure : &@c.Measure = engine
+  let calls : Ref[Int32] = { val: 0 }
+  let counter = R4CountMeasure::{ engine, calls }
+  let measure : &@c.Measure = counter
   let hit = R4DwriteHitTester::new(engine)
   let hit_ref : &@c.LineHitTester = hit
   let editor = match
@@ -127,6 +150,7 @@ pub fn R4EditorSession::new(
     geometry_invalidations: 0,
     last_width: width,
     last_dpi: dpi,
+    measure_calls: calls,
   })
 }
 
@@ -613,6 +637,37 @@ pub fn R4EditorSession::geometry_invalidations(self : R4EditorSession) -> Int32 
 }
 
 ///|
+pub fn R4EditorSession::reset_measure_calls(self : R4EditorSession) -> Unit {
+  self.measure_calls.val = 0
+}
+
+///|
+pub fn R4EditorSession::measure_calls(self : R4EditorSession) -> Int32 {
+  self.measure_calls.val
+}
+
+///|
 pub fn R4EditorSession::dispose(self : R4EditorSession) -> Unit {
   self.close_ime_host()
+}
+
+///|
+pub fn R4EditorSession::line_start(self : R4EditorSession, line : Int32) -> Int32 {
+  match self.buffer.line_start(line) {
+    Some(v) => v
+    None => -1
+  }
+}
+
+///|
+pub fn R4EditorSession::line_end(self : R4EditorSession, line : Int32) -> Int32 {
+  match self.buffer.line_end(line) {
+    Some(v) => v
+    None => -1
+  }
+}
+
+///|
+pub fn R4EditorSession::scroll_offset(self : R4EditorSession) -> Double {
+  self.editor.scroll_offset()
 }

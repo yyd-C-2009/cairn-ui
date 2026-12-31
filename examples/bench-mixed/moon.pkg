@@ -1,0 +1,10 @@
+import {
+  "yyd-C-2009/cairn-ui/runtime" @runtime,
+  "yyd-C-2009/cairn-ui/modules/task_queue" @task_queue,
+  "yyd-C-2009/cairn-ui/modules/tracing" @tracing,
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

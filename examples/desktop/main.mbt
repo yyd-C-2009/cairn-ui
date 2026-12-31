@@ -556,9 +556,13 @@ fn main {
       mode = 1
     } else if a == "--perf" {
       mode = 2
+    } else if a == "--worksheet-smoke" {
+      mode = 3
+    } else if a == "--demo" {
+      mode = 4
     } else if a == "--help" || a == "-h" {
       println(
-        "Usage: desktop [--warp] [--smoke | --perf]\n  default: interactive window (close to exit)\n  --smoke: scripted validation with timeout-friendly exit\n  --perf: 10s scripted scroll performance run + 2s idle measurement",
+        "Usage: desktop [--warp] [--worksheet-smoke | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
       )
       exit(0)
     }
@@ -568,7 +572,185 @@ fn main {
     run_smoke(force_warp)
   } else if mode == 2 {
     run_perf(force_warp)
-  } else {
+  } else if mode == 3 {
+    run_worksheet_smoke(force_warp)
+  } else if mode == 4 {
     run_interactive(force_warp)
+  } else {
+    run_worksheet_interactive(force_warp)
   }
+}
+
+///|
+fn create_worksheet_runtime(
+  visible : Bool,
+  title : String,
+  width : Double,
+  height : Double,
+  force_warp : Bool,
+  blocks : Int32,
+  chart_points : Int32,
+) -> @runtime.R4WorksheetRuntime {
+  match
+    @runtime.R4WorksheetRuntime::create(
+      visible,
+      title,
+      width,
+      height,
+      force_warp,
+      blocks,
+      chart_points,
+    ) {
+    Ok(r) => r
+    Err(e) => {
+      println("Failed to start worksheet runtime: " + e)
+      exit(1)
+      abort("worksheet runtime create failed")
+    }
+  }
+}
+
+///|
+fn run_worksheet_interactive(force_warp : Bool) -> Unit {
+  let rt = create_worksheet_runtime(
+    true,
+    "Cairn UI R4 Mixed Worksheet",
+    960.0,
+    720.0,
+    force_warp,
+    1200,
+    50000,
+  )
+  println("R4_WORKSHEET START " + describe_device(rt.device_info()))
+  while !rt.should_close() {
+    let now = @task_queue.monotonic_time_us()
+    match rt.step(now, 1) {
+      Err(e) => {
+        println("Worksheet runtime error: " + e)
+        rt.close()
+        exit(1)
+      }
+      Ok((events, rendered)) => {
+        if rt.should_close() {
+          break
+        }
+        if !rendered && events == 0L {
+          rt.wait_for_message()
+        } else if rendered {
+          @task_queue.sleep_us(2_000L)
+        }
+      }
+    }
+  }
+  println(rt.worksheet_info_line())
+  rt.close()
+}
+
+///|
+fn run_worksheet_smoke(force_warp : Bool) -> Unit {
+  let rt = create_worksheet_runtime(
+    true,
+    "Cairn R4 Worksheet Smoke",
+    960.0,
+    720.0,
+    force_warp,
+    400,
+    20000,
+  )
+  println("R4_WORKSHEET_SMOKE START " + describe_device(rt.device_info()))
+  sm_expect(rt.window_width_px() > 0 && rt.window_height_px() > 0, "worksheet window size")
+  let mut now = @task_queue.monotonic_time_us()
+  match rt.render_frame(now, 1) {
+    Err(e) => sm_expect(false, "initial worksheet render failed: " + e)
+    Ok(true) => ()
+    Ok(false) => sm_expect(false, "initial worksheet frame skipped")
+  }
+  let sig0 = rt.last_signature()
+  let info0 = rt.info()
+  sm_expect(info0.visible_blocks > 0 && info0.command_count > 0, "worksheet content empty")
+  println(rt.worksheet_info_line())
+  // Continuous scroll trajectory.
+  for i in 0..<8 {
+    now = @task_queue.monotonic_time_us()
+    match rt.inject_wheel(-0.5, now) {
+      Err(e) => sm_expect(false, "worksheet wheel failed: " + e)
+      Ok(_) => ()
+    }
+    match rt.render_frame(now, 1) {
+      Err(e) => sm_expect(false, "worksheet scroll render failed: " + e)
+      Ok(true) => ()
+      Ok(false) => sm_expect(false, "worksheet scroll frame skipped")
+    }
+    let _ = i
+  }
+  let sig1 = rt.last_signature()
+  sm_expect(sig1 != sig0, "worksheet content did not change while scrolling")
+  sm_expect(rt.info().scroll_offset > 0.0, "worksheet scroll offset not advancing")
+  // Theme switch.
+  rt.toggle_theme()
+  now = @task_queue.monotonic_time_us()
+  match rt.render_frame(now, 1) {
+    Err(e) => sm_expect(false, "worksheet theme render failed: " + e)
+    Ok(true) => ()
+    Ok(false) => sm_expect(false, "worksheet theme frame skipped")
+  }
+  let sig2 = rt.last_signature()
+  sm_expect(rt.info().theme_dark, "worksheet theme did not switch to dark")
+  sm_expect(sig2 != sig1, "worksheet theme did not change content")
+  // Chart zoom.
+  match rt.zoom_chart(1.25) {
+    Err(e) => sm_expect(false, "worksheet zoom failed: " + e)
+    Ok(_) => ()
+  }
+  now = @task_queue.monotonic_time_us()
+  match rt.render_frame(now, 1) {
+    Err(e) => sm_expect(false, "worksheet zoom render failed: " + e)
+    Ok(true) => ()
+    Ok(false) => sm_expect(false, "worksheet zoom frame skipped")
+  }
+  let sig3 = rt.last_signature()
+  sm_expect(sig3 != sig2, "worksheet zoom did not change content")
+  // Editor editing while scrolled (Tab focuses editor, text input edits).
+  match rt.jump_to_offset(560.0) {
+    Err(e) => sm_expect(false, "worksheet jump failed: " + e)
+    Ok(_) => ()
+  }
+  rt.inject_key(9, now)
+  rt.inject_text("Z", now)
+  now = @task_queue.monotonic_time_us()
+  match rt.render_frame(now, 1) {
+    Err(e) => sm_expect(false, "worksheet editor render failed: " + e)
+    Ok(true) => ()
+    Ok(false) => sm_expect(false, "worksheet editor frame skipped")
+  }
+  let sig4 = rt.last_signature()
+  sm_expect(sig4 != sig3, "worksheet editor edit did not change content")
+  // Resize.
+  let old_w = rt.window_width_px()
+  match rt.resize_window(800.0, 600.0) {
+    Err(e) => sm_expect(false, "worksheet resize failed: " + e)
+    Ok(_) => ()
+  }
+  @task_queue.sleep_us(30_000L)
+  now = @task_queue.monotonic_time_us()
+  match rt.render_frame(now, 1) {
+    Err(e) => sm_expect(false, "worksheet resize render failed: " + e)
+    Ok(_) => ()
+  }
+  sm_expect(rt.window_width_px() != old_w, "worksheet window did not resize")
+  let records = rt.trace_records()
+  sm_expect(records.length() >= 12, "worksheet trace record count too small")
+  let mut all_presented = true
+  for r in records {
+    if !r.present_returned || r.presented_seq != r.frame_seq {
+      all_presented = false
+    }
+  }
+  sm_expect(all_presented, "worksheet trace missing presented ids")
+  println(rt.worksheet_info_line())
+  println(
+    "R4_WORKSHEET PASS frames=\{rt.frames_rendered()} records=\{records.length()} signals=\{sig0},\{sig1},\{sig2},\{sig3},\{sig4}",
+  )
+  rt.close()
+  exit(0)
 }

@@ -310,6 +310,15 @@ pub fn R4FrameTracer::note_device_lost(self : R4FrameTracer) -> Int32 {
 }
 
 ///|
+fn r4_ticks_to_us(ticks : Int64, freq : Int64) -> Int64 {
+  if freq <= 0L || ticks <= 0L {
+    0L
+  } else {
+    (ticks / freq) * 1000000L + (ticks % freq) * 1000000L / freq
+  }
+}
+
+///|
 /// Records presentation feedback. `swapchain_ptr` is the borrowed
 /// IDXGISwapChain1 pointer (0 when unavailable). DXGI frame statistics are
 /// queried first; when the driver does not return them, DWM composition timing
@@ -327,30 +336,31 @@ pub fn R4FrameTracer::note_present(
   let freq = @tracing.qpc_frequency()
   let stats : FixedArray[Int64] = FixedArray::make(5, 0L)
   let hr = r4_swapchain_frame_stats_ffi(swapchain_ptr, stats)
-  if hr == 0 && stats[2] > 0L {
-    self.display_source = "dxgi_frame_statistics"
-    self.display_refresh_count = stats[2]
-    if freq > 0L {
-      self.display_qpc_us = stats[3] * 1000000L / freq
-    }
-    if stats[4] == 0L {
-      self.display_missing = "SyncDisplayTime=0"
-    } else {
-      self.display_missing = ""
-    }
+  let now_ticks = @tracing.qpc_now_ticks()
+  let dwm : FixedArray[Int64] = FixedArray::make(4, 0L)
+  let hr_dwm = r4_dwm_timing_ffi(dwm)
+  let dwm_sane = hr_dwm == 0 && freq > 0L && dwm[1] > 0L &&
+    dwm[1] <= now_ticks + freq / 2L && now_ticks - dwm[1] < freq * 5L
+  if dwm_sane {
+    // DWM composition timing gives the current vblank clock per frame; on this
+    // windowed flip swapchain GetFrameStatistics kept SyncQPCTime/SyncRefresh
+    // constant across frames, so it is not used as a per-frame display clock.
+    self.display_source = "dwm_vblank"
+    self.display_refresh_count = dwm[0]
+    self.display_qpc_us = r4_ticks_to_us(dwm[1], freq)
+    self.display_missing = "SyncDisplayTime unavailable; dxgi_frame_statistics per-frame sync not used"
   } else {
-    let dwm : FixedArray[Int64] = FixedArray::make(4, 0L)
-    let hr_dwm = r4_dwm_timing_ffi(dwm)
-    if hr_dwm == 0 && dwm[1] > 0L {
-      self.display_source = "dwm_vblank"
-      self.display_refresh_count = dwm[0]
-      if freq > 0L {
-        self.display_qpc_us = dwm[1] * 1000000L / freq
-      }
-      self.display_missing = "dxgi_frame_statistics hr=\{hr}"
+    let dxgi_sane = hr == 0 && freq > 0L && stats[2] > 0L && stats[3] > 0L &&
+      stats[3] <= now_ticks + freq / 2L && now_ticks - stats[3] < freq * 5L
+    if dxgi_sane {
+      self.display_source = "dxgi_frame_statistics"
+      self.display_refresh_count = stats[2]
+      self.display_qpc_us = r4_ticks_to_us(stats[3], freq)
+      self.display_missing = "SyncDisplayTime=0; dwm_timing hr=\{hr_dwm}"
     } else {
       self.display_source = "unavailable"
       self.display_missing = "dxgi_frame_statistics hr=\{hr}; dwm_timing hr=\{hr_dwm}"
+      self.display_qpc_us = 0L
     }
   }
 }
@@ -421,6 +431,11 @@ pub fn R4FrameTracer::finish_frame(
   self.records.push(rec)
   self.frame_active = false
   Some(rec)
+}
+
+///|
+pub fn R4FrameTracer::reset_records(self : R4FrameTracer) -> Unit {
+  self.records.clear()
 }
 
 ///|
@@ -550,4 +565,46 @@ pub fn r4_check_replacement_queue(
     )
   }
   Ok(())
+}
+
+///|
+#borrow(out)
+extern "C" fn r4_screen_metrics_ffi(out : FixedArray[Int64]) -> Int32 = "cairn_r4_screen_metrics"
+
+///|
+/// Primary display native resolution and system DPI.
+pub fn r4_screen_metrics() -> (Int32, Int32, Int32) {
+  let out : FixedArray[Int64] = FixedArray::make(3, 0L)
+  let hr = r4_screen_metrics_ffi(out)
+  if hr == 0 && out[0] > 0L && out[1] > 0L && out[2] > 0L {
+    (out[0].to_int(), out[1].to_int(), out[2].to_int())
+  } else {
+    (0, 0, 0)
+  }
+}
+
+///|
+/// Observed display refresh period in microseconds from DWM composition
+/// timing (0 when unavailable).
+pub fn r4_display_refresh_period_us() -> Int64 {
+  let out : FixedArray[Int64] = FixedArray::make(4, 0L)
+  let hr = r4_dwm_timing_ffi(out)
+  if hr != 0 || out[2] <= 0L {
+    return 0L
+  }
+  let freq = @tracing.qpc_frequency()
+  if freq <= 0L {
+    return 0L
+  }
+  out[2] * 1000000L / freq
+}
+
+///|
+pub fn R4FrameTracer::last_record(self : R4FrameTracer) -> R4FrameRecord? {
+  let n = self.records.length()
+  if n == 0 {
+    None
+  } else {
+    Some(self.records[n - 1])
+  }
 }

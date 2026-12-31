@@ -908,3 +908,19 @@ pub fn R4VirtualView::row_rect(self : R4VirtualView, key : Int64) -> @c.Rect? {
     None => None
   }
 }
+
+///|
+/// Sets one row height without anchor adjustment (initial construction).
+pub fn R4VirtualView::set_row_height_raw(
+  self : R4VirtualView,
+  index : Int32,
+  height : Double,
+) -> Result[Unit, String] {
+  match self.list.set_height(index, height) {
+    Err(e) => Err(e)
+    Ok(_) => {
+      self.sync_scroll_bounds()
+      Ok(())
+    }
+  }
+}

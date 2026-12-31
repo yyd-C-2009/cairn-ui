@@ -5,14 +5,17 @@ import {
   "moonbitlang/core/debug",
   "yyd-C-2009/cairn-ui/contracts",
   "yyd-C-2009/cairn-ui/modules/animation",
+  "yyd-C-2009/cairn-ui/modules/charts",
   "yyd-C-2009/cairn-ui/modules/containers",
   "yyd-C-2009/cairn-ui/modules/controls",
   "yyd-C-2009/cairn-ui/modules/directwrite",
+  "yyd-C-2009/cairn-ui/modules/downsampling",
   "yyd-C-2009/cairn-ui/modules/dxgi_device",
   "yyd-C-2009/cairn-ui/modules/editor",
   "yyd-C-2009/cairn-ui/modules/frame_stats",
   "yyd-C-2009/cairn-ui/modules/input",
   "yyd-C-2009/cairn-ui/modules/layout",
+  "yyd-C-2009/cairn-ui/modules/math_layout",
   "yyd-C-2009/cairn-ui/modules/system_services",
   "yyd-C-2009/cairn-ui/modules/texture_pool",
   "yyd-C-2009/cairn-ui/modules/theme",
@@ -25,11 +28,19 @@ pub fn decode_frame_snapshot(Bytes) -> Result[@contracts.FrameSnapshot, String]
 
 pub fn encode_frame_snapshot(@contracts.FrameSnapshot) -> Bytes
 
+pub fn r4_chart_stats_zero() -> R4ChartStats
+
 pub fn r4_check_ordinary_queue(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
 
 pub fn r4_check_replacement_queue(Int64, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
 
 pub fn r4_current_thread_id() -> Int32
+
+pub fn r4_display_refresh_period_us() -> Int64
+
+pub fn r4_sample_formula() -> @math_layout.MathExpr
+
+pub fn r4_screen_metrics() -> (Int32, Int32, Int32)
 
 pub fn validate_queue_final(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64) -> Result[Unit, String]
 
@@ -180,11 +191,54 @@ pub(all) struct PresentResult {
   occluded : Bool
 }
 
+pub(all) enum R4BlockKind {
+  TextBlock
+  FormulaBlock
+  ChartBlock
+  EditorBlock
+}
+pub fn R4BlockKind::label(Self) -> String
+
+pub struct R4ChartModel {
+  // private fields
+}
+pub fn R4ChartModel::build(Self, &@contracts.Measure, Double) -> Result[Array[@contracts.DrawOp], String]
+pub fn R4ChartModel::last_ops(Self) -> Array[@contracts.DrawOp]
+pub fn R4ChartModel::last_stats(Self) -> R4ChartStats
+pub fn R4ChartModel::new(Array[@downsampling.Sample], @charts.ChartDomain, @charts.ChartViewport, Int32, @downsampling.DownsampleStrategy) -> Result[Self, String]
+pub fn R4ChartModel::note_device_generation(Self, Int32) -> Unit
+pub fn R4ChartModel::pan_pixels(Self, Double, Double) -> Result[Unit, String]
+pub fn R4ChartModel::set_viewport(Self, @charts.ChartViewport) -> Unit
+pub fn R4ChartModel::transform(Self) -> @charts.ChartTransform
+pub fn R4ChartModel::zoom_at(Self, Double, Double, Double) -> Result[Unit, String]
+
+pub(all) struct R4ChartStats {
+  raw_points : Int32
+  visible_points : Int32
+  sampled_points : Int32
+  drawn_points : Int32
+  drawn_segments : Int32
+  segment_breaks : Int32
+  min_index : Int32
+  max_index : Int32
+  min_y : Double
+  max_y : Double
+  canvas_batches : Int32
+  canvas_lines : Int32
+  cache_hits : Int32
+  uploads : Int32
+  resource_generation : Int32
+  data_version : Int64
+}
+
 pub struct R4ClipboardAdapter {
   // private fields
 }
 pub fn R4ClipboardAdapter::new(&@system_services.SystemProvider) -> Self
 pub impl @contracts.Clipboard for R4ClipboardAdapter
+
+type R4CountMeasure
+pub impl @contracts.Measure for R4CountMeasure
 
 pub struct R4DwriteHitTester {
   // private fields
@@ -222,6 +276,9 @@ pub fn R4EditorSession::key(Self, Int32, Bool, Bool, Int64) -> @editor.EditorOut
 pub fn R4EditorSession::last_export_chars(Self) -> Int32
 pub fn R4EditorSession::last_export_nodes(Self) -> Int32
 pub fn R4EditorSession::line_count(Self) -> Int32
+pub fn R4EditorSession::line_end(Self, Int32) -> Int32
+pub fn R4EditorSession::line_start(Self, Int32) -> Int32
+pub fn R4EditorSession::measure_calls(Self) -> Int32
 pub fn R4EditorSession::new(String, @directwrite.TextEngine, &@contracts.Clipboard, Double, Double, Double, Int32) -> Result[Self, String]
 pub fn R4EditorSession::open_ime_host(Self, String, Double, Double, Bool) -> Result[Unit, String]
 pub fn R4EditorSession::pointer_down(Self, Double, Double) -> Unit
@@ -230,6 +287,8 @@ pub fn R4EditorSession::pump_ime(Self) -> Result[Int32, String]
 pub fn R4EditorSession::read_line(Self, Int32) -> Result[String, @contracts.TextError]
 pub fn R4EditorSession::read_range(Self, Int32, Int32) -> Result[String, @contracts.TextError]
 pub fn R4EditorSession::replace_range(Self, Int32, Int32, String) -> Result[Int32, String]
+pub fn R4EditorSession::reset_measure_calls(Self) -> Unit
+pub fn R4EditorSession::scroll_offset(Self) -> Double
 pub fn R4EditorSession::selection_text(Self) -> String
 pub fn R4EditorSession::set_caret_offset_for_test(Self, Int32) -> Result[Unit, String]
 pub fn R4EditorSession::set_viewport(Self, Double, Int32, Double) -> Result[Unit, String]
@@ -280,6 +339,7 @@ pub fn R4FrameTracer::export_jsonl(Self) -> String
 pub fn R4FrameTracer::finish_frame(Self, Int64) -> R4FrameRecord?
 pub fn R4FrameTracer::gpu_ring_available(Self) -> Bool
 pub fn R4FrameTracer::gpu_ring_counters(Self) -> @tracing.GpuRingCounters?
+pub fn R4FrameTracer::last_record(Self) -> R4FrameRecord?
 pub fn R4FrameTracer::new(Bool) -> Self
 pub fn R4FrameTracer::note_device_lost(Self) -> Int32
 pub fn R4FrameTracer::note_present(Self, UInt64, Int64, Int64) -> Unit
@@ -287,6 +347,7 @@ pub fn R4FrameTracer::note_queue(Self, Int64, Int64, Int64, Int64, Int64, Int64,
 pub fn R4FrameTracer::poll_gpu(Self) -> Int32
 pub fn R4FrameTracer::record_phase(Self, String, Int64, Int64) -> Result[Unit, String]
 pub fn R4FrameTracer::records(Self) -> Array[R4FrameRecord]
+pub fn R4FrameTracer::reset_records(Self) -> Unit
 pub fn R4FrameTracer::trace_counters(Self) -> @tracing.TraceCounters
 
 pub(all) struct R4LayoutReport {
@@ -298,6 +359,13 @@ pub(all) struct R4LayoutReport {
   width : Double
   height : Double
 }
+
+pub struct R4MathBlock {
+  // private fields
+}
+pub fn R4MathBlock::append_ops(Self, Double, Double, &@contracts.Measure, Array[@contracts.DrawOp]) -> Result[@math_layout.MathBox, String]
+pub fn R4MathBlock::layout_with(Self, Double, Double, &@contracts.Measure) -> Result[@math_layout.MathBox, String]
+pub fn R4MathBlock::new(@math_layout.MathExpr) -> Self
 
 pub(all) struct R4ReuseReport {
   first : Int32
@@ -439,6 +507,7 @@ pub fn R4VirtualView::row_texture_of(Self, Int64) -> (Int32, Int32, Bool)?
 pub fn R4VirtualView::scroll_offset(Self) -> Double
 pub fn R4VirtualView::set_count(Self, Int32) -> Unit
 pub fn R4VirtualView::set_dpi(Self, Int32) -> Result[Unit, String]
+pub fn R4VirtualView::set_row_height_raw(Self, Int32, Double) -> Result[Unit, String]
 pub fn R4VirtualView::set_smooth_inertia(Self, Bool, Bool, Double) -> Result[Unit, String]
 pub fn R4VirtualView::set_viewport(Self, Double, Double) -> Result[Unit, String]
 pub fn R4VirtualView::spatial_len(Self) -> Int32
@@ -452,6 +521,84 @@ pub fn R4VirtualView::total_height(Self) -> Double
 pub fn R4VirtualView::tree_live_nodes(Self) -> Int32
 pub fn R4VirtualView::wheel(Self, Double, Int64) -> Result[R4ScrollReport, String]
 pub fn R4VirtualView::wheel_step_dip(Self) -> Double
+
+pub struct R4Worksheet {
+  // private fields
+}
+pub fn R4Worksheet::build_snapshot(Self, Int64, Double, &@contracts.Measure, Int64) -> Result[@contracts.FrameSnapshot, String]
+pub fn R4Worksheet::clear_dirty(Self) -> Unit
+pub fn R4Worksheet::command_count(Self) -> Int32
+pub fn R4Worksheet::content_updates(Self) -> Int32
+pub fn R4Worksheet::dispose(Self) -> Unit
+pub fn R4Worksheet::info(Self) -> R4WorksheetInfo
+pub fn R4Worksheet::is_dark(Self) -> Bool
+pub fn R4Worksheet::is_dirty(Self) -> Bool
+pub fn R4Worksheet::jump_to_offset(Self, Double) -> Result[Unit, String]
+pub fn R4Worksheet::key_event(Self, Int32, Bool, Bool, Int64) -> Unit
+pub fn R4Worksheet::last_signature(Self) -> Int64
+pub fn R4Worksheet::last_state_us(Self) -> Int64
+pub fn R4Worksheet::layout_pass(Self) -> Result[Unit, String]
+pub fn R4Worksheet::max_scroll_offset(Self) -> Double
+pub fn R4Worksheet::new(@directwrite.TextEngine, Double, Double, Int32, Int32) -> Result[Self, String]
+pub fn R4Worksheet::pan_chart(Self, Double, Double) -> Result[Unit, String]
+pub fn R4Worksheet::scroll_offset(Self) -> Double
+pub fn R4Worksheet::set_viewport(Self, Double, Double, Int32) -> Result[Unit, String]
+pub fn R4Worksheet::text_input(Self, String, Int64) -> Unit
+pub fn R4Worksheet::toggle_theme(Self) -> Unit
+pub fn R4Worksheet::wheel(Self, Double, Int64) -> Result[Double, String]
+pub fn R4Worksheet::zoom_chart(Self, Double) -> Result[Unit, String]
+
+pub(all) struct R4WorksheetInfo {
+  blocks : Int32
+  visible_blocks : Int32
+  command_count : Int32
+  signature : Int64
+  theme_dark : Bool
+  scroll_offset : Double
+  zoom : Double
+  content_updates : Int32
+}
+
+pub struct R4WorksheetRuntime {
+  // private fields
+}
+pub fn R4WorksheetRuntime::close(Self) -> Unit
+pub fn R4WorksheetRuntime::create(Bool, String, Double, Double, Bool, Int32, Int32) -> Result[Self, String]
+pub fn R4WorksheetRuntime::device_info(Self) -> @dxgi_device.DeviceInfo
+pub fn R4WorksheetRuntime::frames_rendered(Self) -> Int64
+pub fn R4WorksheetRuntime::info(Self) -> R4WorksheetInfo
+pub fn R4WorksheetRuntime::info_dirty(Self) -> Bool
+pub fn R4WorksheetRuntime::inject_key(Self, Int32, Int64) -> Unit
+pub fn R4WorksheetRuntime::inject_text(Self, String, Int64) -> Unit
+pub fn R4WorksheetRuntime::inject_wheel(Self, Double, Int64) -> Result[Double, String]
+pub fn R4WorksheetRuntime::is_dark(Self) -> Bool
+pub fn R4WorksheetRuntime::is_warp(Self) -> Bool
+pub fn R4WorksheetRuntime::jump_to_offset(Self, Double) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::last_record(Self) -> R4FrameRecord?
+pub fn R4WorksheetRuntime::last_signature(Self) -> Int64
+pub fn R4WorksheetRuntime::mark_dirty(Self) -> Unit
+pub fn R4WorksheetRuntime::max_scroll_offset(Self) -> Double
+pub fn R4WorksheetRuntime::minimize_for_test(Self) -> Unit
+pub fn R4WorksheetRuntime::pump_and_dispatch(Self, Int64) -> Result[Int64, String]
+pub fn R4WorksheetRuntime::render_frame(Self, Int64, Int32) -> Result[Bool, String]
+pub fn R4WorksheetRuntime::request_close(Self) -> Unit
+pub fn R4WorksheetRuntime::reset_trace_records(Self) -> Unit
+pub fn R4WorksheetRuntime::resize_client_px(Self, Int32, Int32) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::resize_window(Self, Double, Double) -> Result[Unit, String]
+pub fn R4WorksheetRuntime::scroll_offset(Self) -> Double
+pub fn R4WorksheetRuntime::should_close(Self) -> Bool
+pub fn R4WorksheetRuntime::step(Self, Int64, Int32) -> Result[(Int64, Bool), String]
+pub fn R4WorksheetRuntime::toggle_theme(Self) -> Unit
+pub fn R4WorksheetRuntime::trace_etw_enabled(Self) -> Bool
+pub fn R4WorksheetRuntime::trace_gpu_ring_available(Self) -> Bool
+pub fn R4WorksheetRuntime::trace_jsonl(Self) -> String
+pub fn R4WorksheetRuntime::trace_records(Self) -> Array[R4FrameRecord]
+pub fn R4WorksheetRuntime::wait_for_message(Self) -> Unit
+pub fn R4WorksheetRuntime::window_height_px(Self) -> Int32
+pub fn R4WorksheetRuntime::window_width_px(Self) -> Int32
+pub fn R4WorksheetRuntime::worksheet_info_line(Self) -> String
+pub fn R4WorksheetRuntime::worksheet_update_sequence(Self) -> Int32
+pub fn R4WorksheetRuntime::zoom_chart(Self, Double) -> Result[Unit, String]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RecoveryCategory {

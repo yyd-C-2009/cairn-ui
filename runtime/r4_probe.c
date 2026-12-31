@@ -18,6 +18,18 @@ int32_t cairn_r4_current_thread_id(void) {
 
 /* out[0]=cRefresh, out[1]=qpcVBlank, out[2]=qpcRefreshPeriod,
  * out[3]=rateRefresh. Returns HRESULT (0 success). */
+/* out[0]=screen width px, out[1]=screen height px, out[2]=system dpi. */
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_screen_metrics(int64_t *out) {
+  if (out == NULL) {
+    return -2147467261;
+  }
+  out[0] = (int64_t)GetSystemMetrics(SM_CXSCREEN);
+  out[1] = (int64_t)GetSystemMetrics(SM_CYSCREEN);
+  out[2] = (int64_t)GetDpiForSystem();
+  return 0;
+}
+
 MOONBIT_FFI_EXPORT
 int32_t cairn_r4_dwm_timing(int64_t *out) {
   if (out == NULL) {
@@ -87,6 +99,16 @@ int32_t cairn_r4_swapchain_frame_stats(void *swapchain, int64_t *out) {
 
 MOONBIT_FFI_EXPORT
 int32_t cairn_r4_current_thread_id(void) { return 0; }
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_r4_screen_metrics(int64_t *out) {
+  if (out != NULL) {
+    for (int i = 0; i < 3; i++) {
+      out[i] = 0;
+    }
+  }
+  return -2147467263;
+}
 
 MOONBIT_FFI_EXPORT
 int32_t cairn_r4_dwm_timing(int64_t *out) {
