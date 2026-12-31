@@ -1408,3 +1408,38 @@ fn r4_style_changed(cur : @layout.NodeStyle?, want : @layout.NodeStyle) -> Bool 
       s.pref_h != want.pref_h
   }
 }
+
+///|
+pub fn R4UiSurface::control_label(self : R4UiSurface, id : Int32) -> String {
+  match self.entry_index(id) {
+    Some(i) => self.entries[i].label
+    None => ""
+  }
+}
+
+///|
+pub fn R4UiSurface::control_kind(self : R4UiSurface, id : Int32) -> @controls.ControlKind? {
+  match self.entry_index(id) {
+    Some(i) => if self.entries[i].active {
+      Some(self.entries[i].kind)
+    } else {
+      None
+    }
+    None => None
+  }
+}
+
+///|
+/// Activates a control (keyboard Enter on the focused control). Used by the
+/// UIA provider action path so accessible Invoke reaches the real control.
+pub fn R4UiSurface::activate_control(self : R4UiSurface, id : Int32) -> String {
+  match self.entry_index(id) {
+    Some(i) => if self.entries[i].active {
+      self.set_focus(id, 0L)
+      self.deliver_control_event(id, @controls.ControlEvent::KeyDown(13))
+    } else {
+      ""
+    }
+    None => ""
+  }
+}

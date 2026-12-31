@@ -20,7 +20,7 @@ import {
   "yyd-C-2009/cairn-ui/modules/virtual_list" @virtual_list,
   "yyd-C-2009/cairn-ui/modules/scrolling" @scrolling,
   "yyd-C-2009/cairn-ui/modules/text_buffer" @text_buffer,
-  "yyd-C-2009/cairn-ui/modules/editor" @editor,
+  "yyd-C-2009/cairn-ui/modules/editor" @ed,
   "yyd-C-2009/cairn-ui/modules/ime" @ime,
   "yyd-C-2009/cairn-ui/modules/system_services" @system_services,
   "yyd-C-2009/cairn-ui/modules/accessibility" @accessibility,

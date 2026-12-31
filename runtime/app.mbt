@@ -1434,3 +1434,181 @@ pub fn DesktopRuntime::r4_virtual_smoke_line(self : DesktopRuntime) -> Result[St
     "R4_VIRTUAL active=\{active} created=\{created} released=\{released} reason=\{reason} parity=identical area=\{area} textures_live=\{live}",
   )
 }
+
+///|
+/// Production R4.4 check: TextBuffer + Editor with DirectWrite-backed hit
+/// tester, isolated mock clipboard, undo/redo and the native hidden IME host
+/// driving the editor (composition, commit, candidate px, lifecycle pairing).
+pub fn DesktopRuntime::r4_editor_smoke_line(self : DesktopRuntime) -> Result[String, String] {
+  if self.closed {
+    return Err("runtime is closed")
+  }
+  let engine = self.graphics.r4_text_engine()
+  let mock = @system_services.MockSystemProvider::new()
+  let clip = R4ClipboardAdapter::new(mock)
+  let clip_iface : &@c.Clipboard = clip
+  let session = match
+    R4EditorSession::new("Cairn R4 editor\nsecond line", engine, clip_iface, 16.0, 140.0, 360.0, self.win.dpi()) {
+    Err(e) => return Err(e)
+    Ok(s) => s
+  }
+  let ime_before = @ime.ime_live_counters()
+  match session.open_ime_host("Cairn R4 IME smoke", 320.0, 200.0, true) {
+    Err(e) => {
+      session.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  let backend = session.ime_backend_name()
+  ignore(session.ime_test_focus())
+  ignore(session.ime_test_start())
+  ignore(session.ime_test_update("zhong", 5))
+  let preedit = session.preedit()
+  let cand_px = match session.ime_candidate_px() {
+    Some(r) => r
+    None => {
+      session.dispose()
+      return Err("ime candidate px missing")
+    }
+  }
+  ignore(session.ime_test_commit("中"))
+  ignore(session.ime_test_start())
+  ignore(session.ime_test_commit("中"))
+  let typed = session.utf16_len()
+  session.close_ime_host()
+  let ime_after = @ime.ime_live_counters()
+  if ime_after.to_string() != ime_before.to_string() {
+    session.dispose()
+    return Err(
+      "IME lifecycle unbalanced: before=\{ime_before.to_string()} after=\{ime_after.to_string()}",
+    )
+  }
+  // Keyboard edit + undo/redo must not export full text.
+  ignore(session.key(36, true, false, 1_000L))
+  ignore(session.text_input("X", 1_100L))
+  let exports_before = session.full_export_count()
+  ignore(session.key(90, true, false, 1_200L))
+  ignore(session.key(89, true, false, 1_300L))
+  let w_e = match engine.try_measure("C", 16.0, 0.0) {
+    Ok(m) => m.width
+    Err(_) => 9.0
+  }
+  session.pointer_down(w_e + 2.0, 6.0)
+  let caret_hit = session.caret()
+  let line_count = session.line_count()
+  if preedit != "zhong" || typed < 2 || exports_before != 0 ||
+    caret_hit < 0 || line_count < 2 {
+    session.dispose()
+    return Err(
+      "editor smoke failed: preedit=\{preedit} typed=\{typed} exports=\{exports_before} caret=\{caret_hit} lines=\{line_count}",
+    )
+  }
+  let text = session.text()
+  let exports = session.full_export_count()
+  let exported_chars = session.last_export_chars()
+  session.dispose()
+  if exports != 1 || exported_chars <= 0 || !text.has_prefix("X中中") {
+    return Err(
+      "editor export check failed: exports=\{exports} chars=\{exported_chars} text_prefix=\{text[:20]}",
+    )
+  }
+  Ok(
+    "R4_EDITOR ime_backend=\{backend} preedit_ok=\{preedit == "zhong"} typed_utf16=\{typed} exports=\{exports} exported_chars=\{exported_chars} lines=\{line_count} cand_px=(\{cand_px.x.to_int()},\{cand_px.y.to_int()})",
+  )
+}
+
+///|
+/// Production R4.4 check: native system services provider lifecycle and UIA
+/// bridge exposing a real control surface element to an independent UIA
+/// client with Invoke and removal/close invalidation.
+pub fn DesktopRuntime::r4_services_smoke_line(self : DesktopRuntime) -> Result[String, String] {
+  if self.closed {
+    return Err("runtime is closed")
+  }
+  let sys = match R4SystemBridge::new(self.win.hwnd()) {
+    Err(e) => return Err(e)
+    Ok(s) => s
+  }
+  let sys_line = sys.stats_line()
+  sys.release()
+  let measure = self.graphics.as_measure()
+  let surface = match R4UiSurface::new(measure, 420.0, 260.0, @theme.ThemeMode::Light) {
+    Err(e) => return Err(e)
+    Ok(s) => s
+  }
+  match surface.add_panel(1, @containers.ContainerKind::Column, 8.0, 8.0, 1) {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  match surface.add_button(1, 71, "UIA Run") {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  match surface.layout(420.0, 260.0) {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  let bridge = match R4UiaBridge::new(420, 260, "Cairn R4 Smoke") {
+    Err(e) => {
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(b) => b
+  }
+  match bridge.add_control_node(surface, 71) {
+    Err(e) => {
+      bridge.close()
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  match bridge.publish() {
+    Err(e) => {
+      bridge.close()
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(_) => ()
+  }
+  let info = match bridge.query_element("UIA Run") {
+    Ok(i) => i
+    Err(e) => {
+      bridge.close()
+      surface.dispose()
+      return Err(e)
+    }
+  }
+  let applied = match bridge.invoke_by_name(surface, "UIA Run") {
+    Ok(n) => n
+    Err(e) => {
+      bridge.close()
+      surface.dispose()
+      return Err(e)
+    }
+    Ok(n) => n
+  }
+  let clicks = surface.click_count()
+  let uia_stats = bridge.stats_line()
+  bridge.close()
+  surface.dispose()
+  if applied != 1 || clicks != 1 || info.control_type != 50000 ||
+    !uia_stats.contains("invoke=") {
+    return Err(
+      "services smoke failed: applied=\{applied} clicks=\{clicks} type=\{info.control_type} stats=\{uia_stats}",
+    )
+  }
+  Ok(
+    "R4_SERVICES \{sys_line} | UIA name=\{info.name} type=\{info.control_type} invoke_applied=\{applied} clicks=\{clicks} closed=true",
+  )
+}

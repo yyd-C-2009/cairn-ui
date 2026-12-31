@@ -6,10 +6,14 @@ import {
   "yyd-C-2009/cairn-ui/contracts",
   "yyd-C-2009/cairn-ui/modules/animation",
   "yyd-C-2009/cairn-ui/modules/containers",
+  "yyd-C-2009/cairn-ui/modules/controls",
+  "yyd-C-2009/cairn-ui/modules/directwrite",
   "yyd-C-2009/cairn-ui/modules/dxgi_device",
+  "yyd-C-2009/cairn-ui/modules/editor",
   "yyd-C-2009/cairn-ui/modules/frame_stats",
   "yyd-C-2009/cairn-ui/modules/input",
   "yyd-C-2009/cairn-ui/modules/layout",
+  "yyd-C-2009/cairn-ui/modules/system_services",
   "yyd-C-2009/cairn-ui/modules/texture_pool",
   "yyd-C-2009/cairn-ui/modules/theme",
   "yyd-C-2009/cairn-ui/modules/tracing",
@@ -75,6 +79,8 @@ pub fn DesktopRuntime::queue_checksum_mismatches(Self) -> Int64
 pub fn DesktopRuntime::queue_completed_count(Self) -> Int64
 pub fn DesktopRuntime::queue_submitted_count(Self) -> Int64
 pub fn DesktopRuntime::queue_validation_errors(Self) -> Int64
+pub fn DesktopRuntime::r4_editor_smoke_line(Self) -> Result[String, String]
+pub fn DesktopRuntime::r4_services_smoke_line(Self) -> Result[String, String]
 pub fn DesktopRuntime::r4_trace_enable(Self, Bool, Bool) -> Result[Unit, String]
 pub fn DesktopRuntime::r4_trace_etw_enabled(Self) -> Bool
 pub fn DesktopRuntime::r4_trace_gpu_ring_available(Self) -> Bool
@@ -153,6 +159,7 @@ pub fn GraphicsStack::measure_text(Self, String, Double, Double) -> Result[@cont
 pub fn GraphicsStack::pool_live_count(Self) -> Int32
 pub fn GraphicsStack::present(Self, Int32) -> Result[PresentResult, String]
 pub fn GraphicsStack::present_detailed(Self, Int32) -> Result[PresentResult, GraphicsError]
+pub fn GraphicsStack::r4_text_engine(Self) -> @directwrite.TextEngine
 pub fn GraphicsStack::read_backbuffer_pixel(Self, Int32, Int32) -> Result[UInt32, String]
 pub fn GraphicsStack::read_offscreen_pixel(Self, Int32, Int32) -> Result[UInt32, String]
 pub fn GraphicsStack::rebuild_after_loss(Self) -> Result[@dxgi_device.DeviceInfo, String]
@@ -172,6 +179,63 @@ pub(all) struct PresentResult {
   elapsed_us : Int64
   occluded : Bool
 }
+
+pub struct R4ClipboardAdapter {
+  // private fields
+}
+pub fn R4ClipboardAdapter::new(&@system_services.SystemProvider) -> Self
+pub impl @contracts.Clipboard for R4ClipboardAdapter
+
+pub struct R4DwriteHitTester {
+  // private fields
+}
+pub fn R4DwriteHitTester::new(@directwrite.TextEngine) -> Self
+pub impl @contracts.LineHitTester for R4DwriteHitTester
+
+pub struct R4EditorSession {
+  // private fields
+}
+pub fn R4EditorSession::caret(Self) -> Int32
+pub fn R4EditorSession::close_ime_host(Self) -> Unit
+pub fn R4EditorSession::cursor_rect(Self) -> @contracts.Rect
+pub fn R4EditorSession::dispose(Self) -> Unit
+pub fn R4EditorSession::focus(Self, Bool) -> Unit
+pub fn R4EditorSession::full_export_count(Self) -> Int32
+pub fn R4EditorSession::geometry_invalidations(Self) -> Int32
+pub fn R4EditorSession::has_ime_host(Self) -> Bool
+pub fn R4EditorSession::ime_backend_name(Self) -> String
+pub fn R4EditorSession::ime_candidate_dip(Self) -> @contracts.Rect?
+pub fn R4EditorSession::ime_candidate_px(Self) -> @contracts.Rect?
+pub fn R4EditorSession::ime_candidate_updates(Self) -> Int32
+pub fn R4EditorSession::ime_event_count(Self) -> Int32
+pub fn R4EditorSession::ime_test_blur(Self) -> Result[Unit, String]
+pub fn R4EditorSession::ime_test_cancel(Self) -> Result[Unit, String]
+pub fn R4EditorSession::ime_test_char(Self, Int32, Bool) -> Result[Unit, String]
+pub fn R4EditorSession::ime_test_commit(Self, String) -> Result[Unit, String]
+pub fn R4EditorSession::ime_test_dpi_change(Self, Int32) -> Result[Unit, String]
+pub fn R4EditorSession::ime_test_focus(Self) -> Result[Unit, String]
+pub fn R4EditorSession::ime_test_key(Self, Int32) -> Result[Unit, String]
+pub fn R4EditorSession::ime_test_start(Self) -> Result[Unit, String]
+pub fn R4EditorSession::ime_test_update(Self, String, Int32) -> Result[Unit, String]
+pub fn R4EditorSession::is_composing(Self) -> Bool
+pub fn R4EditorSession::key(Self, Int32, Bool, Bool, Int64) -> @editor.EditorOutcome
+pub fn R4EditorSession::last_export_chars(Self) -> Int32
+pub fn R4EditorSession::last_export_nodes(Self) -> Int32
+pub fn R4EditorSession::line_count(Self) -> Int32
+pub fn R4EditorSession::new(String, @directwrite.TextEngine, &@contracts.Clipboard, Double, Double, Double, Int32) -> Result[Self, String]
+pub fn R4EditorSession::open_ime_host(Self, String, Double, Double, Bool) -> Result[Unit, String]
+pub fn R4EditorSession::pointer_down(Self, Double, Double) -> Unit
+pub fn R4EditorSession::preedit(Self) -> String
+pub fn R4EditorSession::pump_ime(Self) -> Result[Int32, String]
+pub fn R4EditorSession::read_line(Self, Int32) -> Result[String, @contracts.TextError]
+pub fn R4EditorSession::read_range(Self, Int32, Int32) -> Result[String, @contracts.TextError]
+pub fn R4EditorSession::replace_range(Self, Int32, Int32, String) -> Result[Int32, String]
+pub fn R4EditorSession::selection_text(Self) -> String
+pub fn R4EditorSession::set_caret_offset_for_test(Self, Int32) -> Result[Unit, String]
+pub fn R4EditorSession::set_viewport(Self, Double, Int32, Double) -> Result[Unit, String]
+pub fn R4EditorSession::text(Self) -> String
+pub fn R4EditorSession::text_input(Self, String, Int64) -> @editor.EditorOutcome
+pub fn R4EditorSession::utf16_len(Self) -> Int32
 
 pub(all) struct R4FrameRecord {
   frame_seq : Int64
@@ -260,6 +324,20 @@ pub(all) struct R4ScrollReport {
   needs_next_frame : Bool
 }
 
+pub struct R4SystemBridge {
+  // private fields
+}
+pub fn R4SystemBridge::clipboard_get(Self) -> Result[String, String]
+pub fn R4SystemBridge::clipboard_set(Self, String) -> Result[Unit, String]
+pub fn R4SystemBridge::handle_drop(Self, UInt64) -> Result[@system_services.DropEvent, String]
+pub fn R4SystemBridge::is_released(Self) -> Bool
+pub fn R4SystemBridge::new(UInt64) -> Result[Self, String]
+pub fn R4SystemBridge::open_files(Self, @system_services.FileDialogRequest) -> Result[@system_services.FileDialogResult, String]
+pub fn R4SystemBridge::release(Self) -> Unit
+pub fn R4SystemBridge::save_file(Self, String) -> Result[@system_services.FileDialogResult, String]
+pub fn R4SystemBridge::set_owner_hwnd(Self, UInt64) -> Bool
+pub fn R4SystemBridge::stats_line(Self) -> String
+
 pub(all) struct R4ThemeReport {
   invalidation : String
   relayout_required : Bool
@@ -271,6 +349,7 @@ pub struct R4UiSurface {
   // private fields
 }
 pub fn R4UiSurface::accessed_nodes(Self) -> Int32
+pub fn R4UiSurface::activate_control(Self, Int32) -> String
 pub fn R4UiSurface::add_button(Self, Int32, Int32, String) -> Result[Unit, String]
 pub fn R4UiSurface::add_checkbox(Self, Int32, Int32, String, Bool) -> Result[Unit, String]
 pub fn R4UiSurface::add_label(Self, Int32, Int32, String) -> Result[Unit, String]
@@ -281,6 +360,8 @@ pub fn R4UiSurface::captured_id(Self) -> Int32
 pub fn R4UiSurface::checked(Self) -> Bool
 pub fn R4UiSurface::click_count(Self) -> Int32
 pub fn R4UiSurface::control_focused(Self, Int32) -> Bool
+pub fn R4UiSurface::control_kind(Self, Int32) -> @controls.ControlKind?
+pub fn R4UiSurface::control_label(Self, Int32) -> String
 pub fn R4UiSurface::dispose(Self) -> Unit
 pub fn R4UiSurface::draw(Self) -> Array[@contracts.DrawOp]
 pub fn R4UiSurface::focus_id(Self) -> Int32
@@ -307,6 +388,26 @@ pub fn R4UiSurface::set_theme_token(Self, String, @theme.TokenValue) -> Unit
 pub fn R4UiSurface::slider_value(Self) -> Int32
 pub fn R4UiSurface::theme_mode_name(Self) -> String
 pub fn R4UiSurface::widget_bounds(Self, Int32) -> @contracts.Rect?
+
+pub struct R4UiaBridge {
+  // private fields
+}
+pub fn R4UiaBridge::add_control_node(Self, R4UiSurface, Int32) -> Result[Int32, String]
+pub fn R4UiaBridge::close(Self) -> Unit
+pub fn R4UiaBridge::control_node(Self, Int32) -> Int32?
+pub fn R4UiaBridge::hwnd(Self) -> UInt64
+pub fn R4UiaBridge::invoke_by_name(Self, R4UiSurface, String) -> Result[Int32, String]
+pub fn R4UiaBridge::new(Int32, Int32, String) -> Result[Self, String]
+pub fn R4UiaBridge::publish(Self) -> Result[Unit, String]
+pub fn R4UiaBridge::query_element(Self, String) -> Result[R4UiaElementInfo, String]
+pub fn R4UiaBridge::remove_control_node(Self, Int32) -> Result[Bool, String]
+pub fn R4UiaBridge::stats_line(Self) -> String
+
+pub(all) struct R4UiaElementInfo {
+  name : String
+  control_type : Int32
+  focusable : Bool
+}
 
 pub struct R4VirtualView {
   // private fields

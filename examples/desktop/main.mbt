@@ -154,6 +154,20 @@ fn run_smoke(force_warp : Bool) -> Unit {
     }
     Err(e) => sm_expect(false, "r4 virtual smoke failed: " + e)
   }
+  match rt.r4_editor_smoke_line() {
+    Ok(line) => {
+      println(line)
+      sm_expect(line.contains("exports=1"), "r4 editor export count wrong")
+    }
+    Err(e) => sm_expect(false, "r4 editor smoke failed: " + e)
+  }
+  match rt.r4_services_smoke_line() {
+    Ok(line) => {
+      println(line)
+      sm_expect(line.contains("invoke_applied=1"), "r4 uia invoke mismatch")
+    }
+    Err(e) => sm_expect(false, "r4 services smoke failed: " + e)
+  }
   sm_expect(rt.window_hwnd() != 0UL, "window HWND is null")
   sm_expect(rt.window_width_px() > 0, "window width is zero")
   let mut now = @task_queue.monotonic_time_us()
