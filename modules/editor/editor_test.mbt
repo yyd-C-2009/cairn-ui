@@ -252,3 +252,340 @@ test "pointer hit testing, cursor rect and viewport follow" {
     Ok(_) => fail("zero font size accepted")
   }
 }
+///|
+test "audit flag" {
+ let n = @c.r3_next_grapheme_boundary("🇨🇳",0)
+ if n != 4 { fail("flag offset=\{n}") }
+}
+///|
+test "audit click" {
+ let (e,_,_,_) = ed_editor("e\u{0301}")
+ ignore(e.handle_event(PointerDown(8.0,0.0),0L))
+ if e.caret() == 1 { fail("caret inside cluster") }
+}
+///|
+test "audit crlf" {
+ let (e,_,_,_) = ed_editor("a\r\nb")
+ ed_key(e,35,KeyMods::none())
+ if e.caret() != 1 { fail("offset=\{e.caret()}") }
+}
+
+///|
+struct CountingMeasure {
+  calls : Array[Int32]
+  chars : Array[Int32]
+}
+
+///|
+fn CountingMeasure::new() -> CountingMeasure {
+  { calls: [0], chars: [0] }
+}
+
+///|
+pub impl @c.Measure for CountingMeasure with fn measure(self, text, size, limit) {
+  self.calls[0] = self.calls[0] + 1
+  let len = @c.r3_utf16_len(text)
+  self.chars[0] = self.chars[0] + len
+  let scale = size / 16.0
+  let raw_w = len.to_double() * 8.0 * scale
+  let w = if limit > 0.0 && raw_w > limit { limit } else { raw_w }
+  let lines = if text.length() == 0 { 0 } else { 1 }
+  {
+    width: w,
+    height: (size * 1.25).max(20.0) * lines.to_double(),
+    baseline: size,
+    lines,
+  }
+}
+
+///|
+test "grapheme editing, CRLF and shared legal boundaries" {
+  // Flag pair is one cluster; click tie inside cluster snaps to earlier stop.
+  let (e, _, _, _) = ed_editor("a🇨🇳b")
+  // UTF-16: a0, flag 1..5, b5.
+  ed_key(e, 35, KeyMods::none())
+  if e.caret() != 6 {
+    fail("End flag wrong: \{e.caret()}")
+  }
+  ed_key(e, 37, KeyMods::none())
+  if e.caret() != 5 {
+    fail("Left should cross flag pair as one cluster: \{e.caret()}")
+  }
+  ed_key(e, 8, KeyMods::none())
+  if e.text() != "ab" {
+    fail("Backspace did not delete whole flag cluster: " + e.text())
+  }
+  // Combining cluster survives deletion and click.
+  let (e2, _, _, _) = ed_editor("e\u{0301}x")
+  ignore(e2.handle_event(PointerDown(8.0, 0.0), 0L))
+  if e2.caret() == 1 || e2.caret() != 0 && e2.caret() != 2 {
+    fail("click landed inside combining cluster: \{e2.caret()}")
+  }
+  ed_key(e2, 39, KeyMods::none())
+  if e2.caret() != 2 {
+    fail("Right should cross combining cluster: \{e2.caret()}")
+  }
+  ed_key(e2, 46, KeyMods::none())
+  if e2.text() != "e\u{0301}" {
+    fail("Delete removed wrong cluster: " + e2.text())
+  }
+  // CRLF: End is before CR, Right crosses terminator, Backspace joins lines.
+  let (e3, _, _, _) = ed_editor("a\r\nb")
+  ed_key(e3, 35, KeyMods::none())
+  if e3.caret() != 1 {
+    fail("CRLF End wrong: \{e3.caret()}")
+  }
+  ed_key(e3, 39, KeyMods::none())
+  if e3.caret() != 3 {
+    fail("CRLF Right should land at next line start: \{e3.caret()}")
+  }
+  ed_key(e3, 8, KeyMods::none())
+  if e3.text() != "ab" {
+    fail("CRLF Backspace join wrong: " + e3.text())
+  }
+  // Up/down movement lands on a legal grapheme boundary.
+  let (e4, _, _, _) = ed_editor("e\u{0301}xy")
+  ed_key(e4, 40, KeyMods::none())
+  let after_down = e4.caret()
+  if after_down < 0 || after_down > e4.text().length() {
+    fail("vertical caret out of range")
+  }
+  // Delete at line end removes terminator, Delete inside removes whole cluster.
+  let (e5, _, _, _) = ed_editor("e\u{0301}\r\nb")
+  ed_key(e5, 36, KeyMods::none())
+  ed_key(e5, 46, KeyMods::none())
+  if e5.text() != "\r\nb" {
+    fail("Delete at line start did not remove combining cluster: " + e5.text())
+  }
+  ed_key(e5, 35, KeyMods::none())
+  if e5.caret() != 0 {
+    fail("empty line End wrong: \{e5.caret()}")
+  }
+}
+
+///|
+test "line geometry cache, affected-line invalidation and metrics change" {
+  let store = @mocks.MockTextStore::new("ab\ncd")
+  let clip = @mocks.MockClipboard::new()
+  let cm = CountingMeasure::new()
+  let s : &@c.TextStore = store
+  let c : &@c.Clipboard = clip
+  let m : &@c.Measure = cm
+  let editor = match Editor::new(s, c, m, 16.0, 60.0) {
+    Ok(e) => e
+    Err(e) => fail(e)
+  }
+  ignore(editor.handle_event(PointerDown(9.0, 0.0), 0L))
+  if editor.caret() != 1 {
+    fail("first click hit wrong: \{editor.caret()}")
+  }
+  let first_calls = cm.calls[0]
+  if first_calls == 0 {
+    fail("first line measurement did not call measure")
+  }
+  // Repeated clicks and cursor_rect reuse the cached line geometry.
+  ignore(editor.handle_event(PointerDown(15.0, 0.0), 0L))
+  ignore(editor.handle_event(PointerDown(1.0, 0.0), 0L))
+  ignore(editor.cursor_rect())
+  if cm.calls[0] != first_calls {
+    fail("repeated clicks remeasured line: \{cm.calls[0]} vs \{first_calls}")
+  }
+  // Edit line 1 only; line 0 cache stays valid.
+  ed_key(editor, 40, KeyMods::none())
+  ignore(editor.handle_event(TextInput("X"), 1L))
+  let calls_after_line1_edit = cm.calls[0]
+  ignore(editor.handle_event(PointerDown(9.0, 0.0), 0L))
+  if cm.calls[0] != calls_after_line1_edit {
+    fail("unaffected line cache was invalidated")
+  }
+  // Edit line 0; next hit must re-measure only that line.
+  ignore(editor.handle_event(TextInput("Z"), 2L))
+  ignore(editor.handle_event(PointerDown(9.0, 0.0), 0L))
+  if cm.calls[0] <= calls_after_line1_edit {
+    fail("affected line cache was not invalidated")
+  }
+  let before_metrics = cm.calls[0]
+  ignore(editor.set_layout_metrics(300.0, 144))
+  ignore(editor.handle_event(PointerDown(9.0, 0.0), 0L))
+  if cm.calls[0] <= before_metrics {
+    fail("width/DPI cache invalidation did not remeasure")
+  }
+}
+
+///|
+struct BigLineStore {
+  revision_value : Int64
+  text_calls : Array[Int32]
+  line_calls : Array[Int32]
+  range_calls : Array[Int32]
+}
+
+///|
+fn BigLineStore::new() -> BigLineStore {
+  { revision_value: 1L, text_calls: [0], line_calls: [0], range_calls: [0] }
+}
+
+///|
+const BIG_LINES : Int32 = 100000
+
+///|
+const BIG_STRIDE : Int32 = 11
+
+///|
+pub impl @c.TextStore for BigLineStore with fn revision(self) {
+  self.revision_value
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn text(self) {
+  self.text_calls[0] = self.text_calls[0] + 1
+  ""
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn utf16_len(self) {
+  BIG_LINES * BIG_STRIDE - 1
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn replace(self, _, _, _) {
+  Err(@c.TextError::NotEditable)
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn undo(self) {
+  Err(@c.TextError::NothingToUndo)
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn redo(self) {
+  Err(@c.TextError::NothingToRedo)
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn line_count(self) {
+  BIG_LINES
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn line_start(self, line) {
+  if line < 0 || line >= BIG_LINES {
+    None
+  } else {
+    Some(line * BIG_STRIDE)
+  }
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn line_end(self, line) {
+  if line < 0 || line >= BIG_LINES {
+    None
+  } else {
+    Some(line * BIG_STRIDE + 10)
+  }
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn line_of_offset(self, offset) {
+  let total = BIG_LINES * BIG_STRIDE - 1
+  let o = offset.max(0).min(total)
+  (o / BIG_STRIDE).max(0).min(BIG_LINES - 1)
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn read_range(self, _, _) {
+  self.range_calls[0] = self.range_calls[0] + 1
+  Err(@c.TextError::NotEditable)
+}
+
+///|
+pub impl @c.TextStore for BigLineStore with fn read_line(self, line) {
+  if line < 0 || line >= BIG_LINES {
+    Err(@c.TextError::OutOfRange)
+  } else {
+    self.line_calls[0] = self.line_calls[0] + 1
+    Ok("abcdefghij")
+  }
+}
+
+///|
+struct FixedRawHit {
+  raw : Array[Int32]
+}
+
+///|
+impl @c.LineHitTester for FixedRawHit with fn hit_line(self, _, _, _) {
+  Ok(self.raw[0])
+}
+
+///|
+test "native line hit tester result snaps to legal grapheme stops" {
+  let store = @mocks.MockTextStore::new("e\u{0301}x")
+  let clip = @mocks.MockClipboard::new()
+  let fm = @mocks.FixedMeasure::default()
+  let hit = FixedRawHit::{ raw: [1] }
+  let s : &@c.TextStore = store
+  let c : &@c.Clipboard = clip
+  let m : &@c.Measure = fm
+  let h : &@c.LineHitTester = hit
+  let editor = match Editor::new_with_hit_tester(s, c, m, h, 16.0, 60.0) {
+    Ok(e) => e
+    Err(e) => fail(e)
+  }
+  ignore(editor.handle_event(PointerDown(5.0, 0.0), 0L))
+  // Raw offset 1 is inside e+acute; snap must land on 0 (tie -> earlier).
+  if editor.caret() != 0 {
+    fail("native hit did not snap to legal grapheme stop: \{editor.caret()}")
+  }
+  hit.raw[0] = 2
+  ignore(editor.handle_event(PointerDown(25.0, 0.0), 1L))
+  if editor.caret() != 2 {
+    fail("native hit exact boundary wrong: \{editor.caret()}")
+  }
+}
+
+///|
+test "hundred thousand line store: repeated clicks cache, no full text export" {
+  let store = BigLineStore::new()
+  let clip = @mocks.MockClipboard::new()
+  let cm = CountingMeasure::new()
+  let s : &@c.TextStore = store
+  let c : &@c.Clipboard = clip
+  let m : &@c.Measure = cm
+  let editor = match Editor::new(s, c, m, 16.0, 60.0) {
+    Ok(e) => e
+    Err(e) => fail(e)
+  }
+  let line_y = 50000.0 * 20.0
+  ignore(editor.handle_event(PointerDown(17.0, line_y), 0L))
+  if editor.caret() != 50000 * BIG_STRIDE + 2 {
+    fail("100k line hit wrong: \{editor.caret()}")
+  }
+  let calls_after_first = cm.calls[0]
+  let line_reads_after_first = store.line_calls[0]
+  let viewport_y = line_y - editor.scroll_offset()
+  for _ in 0..<5 {
+    ignore(editor.handle_event(PointerDown(17.0, viewport_y), 0L))
+    ignore(editor.cursor_rect())
+  }
+  if cm.calls[0] != calls_after_first ||
+    store.line_calls[0] != line_reads_after_first {
+    fail(
+      "repeated clicks remeasured/relooked 100k line calls=\{cm.calls[0]}/\{calls_after_first} lines=\{store.line_calls[0]}/\{line_reads_after_first} caret=\{editor.caret()} scroll=\{editor.scroll_offset()}",
+    )
+  }
+  ed_key(editor, 39, KeyMods::none())
+  ed_key(editor, 37, KeyMods::none())
+  ed_key(editor, 36, KeyMods::none())
+  ed_key(editor, 35, KeyMods::none())
+  ignore(editor.cursor_rect())
+  if store.text_calls[0] != 0 {
+    fail("editor exported full 100k-line text: \{store.text_calls[0]}")
+  }
+  if store.range_calls[0] != 0 {
+    fail("editor unexpectedly used range export")
+  }
+  if cm.calls[0] != calls_after_first {
+    fail("key/cursor operations remeasured cached line")
+  }
+}

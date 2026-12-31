@@ -21,11 +21,13 @@ pub fn Editor::handle_event(Self, EditorEvent, Int64) -> EditorOutcome
 pub fn Editor::history_tokens(Self) -> Int32
 pub fn Editor::is_composing(Self) -> Bool
 pub fn Editor::new(&@contracts.TextStore, &@contracts.Clipboard, &@contracts.Measure, Double, Double) -> Result[Self, String]
+pub fn Editor::new_with_hit_tester(&@contracts.TextStore, &@contracts.Clipboard, &@contracts.Measure, &@contracts.LineHitTester, Double, Double) -> Result[Self, String]
 pub fn Editor::preedit(Self) -> String
 pub fn Editor::preedit_cursor(Self) -> Int32
 pub fn Editor::scroll_offset(Self) -> Double
 pub fn Editor::selection(Self) -> @contracts.TextRange
 pub fn Editor::selection_text(Self) -> String
+pub fn Editor::set_layout_metrics(Self, Double, Int32) -> Result[Unit, String]
 pub fn Editor::set_viewport_height(Self, Double) -> Result[Unit, String]
 pub fn Editor::text(Self) -> String
 
