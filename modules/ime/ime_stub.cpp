@@ -129,16 +129,30 @@ static const GUID CAIRN_IID_IUNKNOWN = {
     0x00000000u, 0x0000u, 0x0000u,
     {0xc0u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x46u}};
 
-static int32_t g_live_hosts = 0;
-static int32_t g_live_windows = 0;
-static int32_t g_live_himc = 0;
-static int32_t g_live_tsf_thread_mgrs = 0;
-static int32_t g_live_tsf_doc_mgrs = 0;
-static int32_t g_live_tsf_contexts = 0;
-static int32_t g_live_tsf_sinks = 0;
-static int32_t g_live_com_inits = 0;
+/* Live native resource counters are shared by every host in the process and
+ * may be inspected while another test thread creates/closes a host, so every
+ * update is an interlocked operation. */
+static volatile LONG g_live_hosts = 0;
+static volatile LONG g_live_windows = 0;
+static volatile LONG g_live_himc = 0;
+static volatile LONG g_live_tsf_thread_mgrs = 0;
+static volatile LONG g_live_tsf_doc_mgrs = 0;
+static volatile LONG g_live_tsf_contexts = 0;
+static volatile LONG g_live_tsf_sinks = 0;
+static volatile LONG g_live_com_inits = 0;
 
-static int32_t g_class_registered = 0;
+static void cairn_ime_live_inc(volatile LONG *counter) {
+  InterlockedIncrement(counter);
+}
+
+static void cairn_ime_live_dec(volatile LONG *counter) {
+  if (InterlockedDecrement(counter) < 0) {
+    InterlockedIncrement(counter);
+  }
+}
+
+static volatile LONG g_class_registered = 0;
+static SRWLOCK g_class_register_lock = SRWLOCK_INIT;
 
 #if defined(_MSC_VER)
 static __declspec(thread) int32_t g_last_stage = CAIRN_IME_STAGE_NONE;
@@ -380,10 +394,10 @@ class CairnTsfSink : public ITfThreadMgrEventSink {
   CairnImeHost *host;
 
   explicit CairnTsfSink(CairnImeHost *h) : ref_count(1), host(h) {
-    g_live_tsf_sinks += 1;
+    cairn_ime_live_inc(&g_live_tsf_sinks);
   }
 
-  ~CairnTsfSink() { g_live_tsf_sinks -= 1; }
+  ~CairnTsfSink() { cairn_ime_live_dec(&g_live_tsf_sinks); }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
     if (!ppv) {
@@ -699,9 +713,7 @@ static int32_t cairn_ime_release_himc(CairnImeHost *h) {
     h->last_imm_error = static_cast<int32_t>(err);
   }
   h->himc = nullptr;
-  if (g_live_himc > 0) {
-    g_live_himc -= 1;
-  }
+  cairn_ime_live_dec(&g_live_himc);
   return ok ? 1 : 0;
 }
 
@@ -761,7 +773,7 @@ static int32_t cairn_ime_acquire_himc(CairnImeHost *h) {
           (h->himc_private_associated && h->himc_private == c)
               ? CAIRN_IME_HIMC_PRIVATE
               : CAIRN_IME_HIMC_BORROWED;
-      g_live_himc += 1;
+      cairn_ime_live_inc(&g_live_himc);
       h->himc_last_acquire_ok = 1;
       h->himc_create_in_progress = 0;
       return 1;
@@ -832,7 +844,7 @@ static int32_t cairn_ime_acquire_himc(CairnImeHost *h) {
   h->himc_source = CAIRN_IME_HIMC_PRIVATE;
   h->himc_owns_private = 1;
   h->himc_last_acquire_ok = 1;
-  g_live_himc += 1;
+  cairn_ime_live_inc(&g_live_himc);
   h->himc_create_in_progress = 0;
   return 1;
 }
@@ -1118,30 +1130,22 @@ static void cairn_ime_destroy_tsf(CairnImeHost *h) {
     if (h->tf_context) {
       h->tf_context->Release();
       h->tf_context = nullptr;
-      if (g_live_tsf_contexts > 0) {
-        g_live_tsf_contexts -= 1;
-      }
+      cairn_ime_live_dec(&g_live_tsf_contexts);
     }
     h->tf_doc_mgr->Release();
     h->tf_doc_mgr = nullptr;
-    if (g_live_tsf_doc_mgrs > 0) {
-      g_live_tsf_doc_mgrs -= 1;
-    }
+    cairn_ime_live_dec(&g_live_tsf_doc_mgrs);
   } else if (h->tf_context) {
     h->tf_context->Release();
     h->tf_context = nullptr;
-    if (g_live_tsf_contexts > 0) {
-      g_live_tsf_contexts -= 1;
-    }
+    cairn_ime_live_dec(&g_live_tsf_contexts);
   }
   if (h->tf_thread_mgr) {
     h->tf_thread_mgr->SetFocus(nullptr);
     h->tf_thread_mgr->Deactivate();
     h->tf_thread_mgr->Release();
     h->tf_thread_mgr = nullptr;
-    if (g_live_tsf_thread_mgrs > 0) {
-      g_live_tsf_thread_mgrs -= 1;
-    }
+    cairn_ime_live_dec(&g_live_tsf_thread_mgrs);
   }
   if (h->msctf_module) {
     FreeLibrary(h->msctf_module);
@@ -1150,9 +1154,7 @@ static void cairn_ime_destroy_tsf(CairnImeHost *h) {
   if (h->com_init) {
     CoUninitialize();
     h->com_init = 0;
-    if (g_live_com_inits > 0) {
-      g_live_com_inits -= 1;
-    }
+    cairn_ime_live_dec(&g_live_com_inits);
   }
   h->tsf_released = h->tsf_attempted ? 1 : 0;
 }
@@ -1183,7 +1185,7 @@ static int32_t cairn_ime_init_tsf(CairnImeHost *h, int32_t *out_code) {
     HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (co_hr == S_OK || co_hr == S_FALSE) {
       h->com_init = 1;
-      g_live_com_inits += 1;
+      cairn_ime_live_inc(&g_live_com_inits);
     }
   }
   mod = LoadLibraryW(L"msctf.dll");
@@ -1216,7 +1218,7 @@ static int32_t cairn_ime_init_tsf(CairnImeHost *h, int32_t *out_code) {
     return CAIRN_IME_STAGE_TSF_CREATE;
   }
   h->tf_thread_mgr = tm;
-  g_live_tsf_thread_mgrs += 1;
+  cairn_ime_live_inc(&g_live_tsf_thread_mgrs);
   hr = tm->Activate(&tid);
   h->tsf_activate_hr = static_cast<int32_t>(hr);
   if (SUCCEEDED(hr)) {
@@ -1240,13 +1242,13 @@ static int32_t cairn_ime_init_tsf(CairnImeHost *h, int32_t *out_code) {
     return CAIRN_IME_STAGE_TSF_DOCMGR;
   }
   h->tf_doc_mgr = dm;
-  g_live_tsf_doc_mgrs += 1;
+  cairn_ime_live_inc(&g_live_tsf_doc_mgrs);
   hr = dm->CreateContext(tid, 0, nullptr, &ctx, &ec);
   h->tsf_context_hr = static_cast<int32_t>(hr);
   if (SUCCEEDED(hr) && ctx) {
     h->tf_context = ctx;
     h->tsf_context_created = 1;
-    g_live_tsf_contexts += 1;
+    cairn_ime_live_inc(&g_live_tsf_contexts);
     hr = dm->Push(ctx);
     if (SUCCEEDED(hr)) {
       h->tsf_context_pushed = 1;
@@ -1693,7 +1695,9 @@ static int32_t cairn_ime_init_dpi_awareness(void) {
 
 static int32_t cairn_ime_register_class(HINSTANCE instance) {
   WNDCLASSEXW wc;
-  if (g_class_registered) {
+  AcquireSRWLockExclusive(&g_class_register_lock);
+  if (InterlockedCompareExchange(&g_class_registered, 1, 1) == 1) {
+    ReleaseSRWLockExclusive(&g_class_register_lock);
     return 1;
   }
   memset(&wc, 0, sizeof(wc));
@@ -1708,10 +1712,12 @@ static int32_t cairn_ime_register_class(HINSTANCE instance) {
     if (GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
       cairn_ime_set_error(
           CAIRN_IME_STAGE_REGISTER_CLASS, static_cast<int32_t>(GetLastError()));
+      ReleaseSRWLockExclusive(&g_class_register_lock);
       return 0;
     }
   }
-  g_class_registered = 1;
+  InterlockedExchange(&g_class_registered, 1);
+  ReleaseSRWLockExclusive(&g_class_register_lock);
   return 1;
 }
 
@@ -1903,9 +1909,7 @@ static int32_t cairn_ime_destroy_host_window(CairnImeHost *h) {
     return 0;
   }
   h->hwnd = nullptr;
-  if (g_live_windows > 0) {
-    g_live_windows -= 1;
-  }
+  cairn_ime_live_dec(&g_live_windows);
   return 1;
 }
 
@@ -2044,12 +2048,10 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
   // 4 window created, 8 diagnostics collected, 16 control probe ran,
   // 32 backend/path selected, 64 input context acquired and released.
   h->init_order_mask = dpi_aware ? 1 : 0;
-  g_live_hosts += 1;
+  cairn_ime_live_inc(&g_live_hosts);
   if (!cairn_ime_register_class(instance)) {
     h->magic = 0;
-    if (g_live_hosts > 0) {
-      g_live_hosts -= 1;
-    }
+    cairn_ime_live_dec(&g_live_hosts);
     free(h);
     return 0;
   }
@@ -2082,13 +2084,11 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
   if (!h->hwnd) {
     cairn_ime_set_error(CAIRN_IME_STAGE_CREATE_WINDOW, static_cast<int32_t>(GetLastError()));
     h->magic = 0;
-    if (g_live_hosts > 0) {
-      g_live_hosts -= 1;
-    }
+    cairn_ime_live_dec(&g_live_hosts);
     free(h);
     return 0;
   }
-  g_live_windows += 1;
+  cairn_ime_live_inc(&g_live_windows);
   h->init_order_mask |= 4;
   if (GetClientRect(h->hwnd, &client)) {
     h->width_px = client.right - client.left;
@@ -2154,9 +2154,7 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
     cairn_ime_destroy_tsf(h);
     cairn_ime_destroy_host_window(h);
     h->magic = 0;
-    if (g_live_hosts > 0) {
-      g_live_hosts -= 1;
-    }
+    cairn_ime_live_dec(&g_live_hosts);
     free(h);
     return 0;
   } else {
@@ -2818,10 +2816,53 @@ extern "C" MOONBIT_FFI_EXPORT void cairn_ime_host_release(uint64_t handle) {
   cairn_ime_release_himc_ownership(h);
   cairn_ime_destroy_tsf(h);
   h->magic = 0;
-  if (g_live_hosts > 0) {
-    g_live_hosts -= 1;
-  }
+  cairn_ime_live_dec(&g_live_hosts);
   free(h);
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_environment_probe(int32_t *out) {
+  int32_t probe[12];
+  int32_t winsta;
+  int32_t desktop;
+  int32_t input_ok;
+  int32_t input_err = 0;
+  HDESK in_desktop;
+  DWORD session = 0;
+  if (!out) {
+    return 0;
+  }
+  memset(out, 0, sizeof(int32_t) * 16);
+  winsta = cairn_ime_user_object_visible(GetProcessWindowStation());
+  desktop =
+      cairn_ime_user_object_visible(GetThreadDesktop(GetCurrentThreadId()));
+  SetLastError(0);
+  in_desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+  input_ok = in_desktop ? 1 : 0;
+  if (!in_desktop) {
+    input_err = static_cast<int32_t>(GetLastError());
+  } else {
+    CloseDesktop(in_desktop);
+  }
+  memset(probe, 0, sizeof(probe));
+  cairn_ime_run_control_probe(probe);
+  out[0] = (winsta == 1 && desktop == 1 && input_ok) ? 1 : 0;
+  out[1] = winsta;
+  out[2] = desktop;
+  out[3] = input_ok;
+  out[4] = input_err;
+  out[5] = ProcessIdToSessionId(GetCurrentProcessId(), &session)
+               ? static_cast<int32_t>(session)
+               : -1;
+  out[6] = GetSystemMetrics(SM_REMOTESESSION) ? 1 : 0;
+  out[7] = probe[0];
+  out[8] = probe[4];
+  out[9] = probe[5];
+  out[10] = probe[6];
+  out[11] = probe[7];
+  out[12] = probe[8];
+  out[13] = probe[9];
+  out[14] = probe[10];
+  return 1;
 }
 
 #else /* !_WIN32 */
@@ -2895,6 +2936,14 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_probe_control_window(int32_t *ou
   if (out) {
     memset(out, 0, sizeof(int32_t) * 12);
     out[5] = 120;
+  }
+  return 0;
+}
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_environment_probe(int32_t *out) {
+  if (out) {
+    memset(out, 0, sizeof(int32_t) * 16);
+    out[5] = -1;
+    out[9] = 120;
   }
   return 0;
 }

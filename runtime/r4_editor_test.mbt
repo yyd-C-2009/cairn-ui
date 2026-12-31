@@ -105,6 +105,15 @@ test "r4 editor ime host composition, dedupe, candidate px and lifecycle" {
   if backend == "none" {
     fail("ime host reported no backend")
   }
+  let cap = @ime.ime_environment_capability()
+  let imm32_usable = cap.himc_supported()
+  println("R4_EDITOR_IME_CAPABILITY " + cap.to_string())
+  if !imm32_usable {
+    println(
+      "R4_EDITOR_IME_BLOCKED candidate placement reason=session_has_no_imm32_context probe=" +
+      cap.to_string(),
+    )
+  }
   match session.ime_test_focus() {
     Ok(_) => ()
     Err(e) => fail("ime focus failed: " + e)
@@ -120,22 +129,24 @@ test "r4 editor ime host composition, dedupe, candidate px and lifecycle" {
   if session.preedit() != "zhong" || !session.is_composing() {
     fail("preedit not applied to editor: '\{session.preedit()}'")
   }
-  let cand_dip = match session.ime_candidate_dip() {
-    Some(r) => r
-    None => fail("candidate dip missing")
-  }
-  let cand_px = match session.ime_candidate_px() {
-    Some(r) => r
-    None => fail("candidate px missing")
-  }
-  let dpi = 144
-  if (cand_px.x - @c.r3_dip_to_px(cand_dip.x, dpi)).abs() > 0.001 ||
-    (cand_px.y - @c.r3_dip_to_px(cand_dip.y, dpi)).abs() > 0.001 ||
-    (cand_px.w - @c.r3_dip_to_px(cand_dip.w, dpi)).abs() > 0.001 ||
-    (cand_px.h - @c.r3_dip_to_px(cand_dip.h, dpi)).abs() > 0.001 {
-    fail(
-      "candidate px is not a single DIP->px conversion: dip=(\{cand_dip.x},\{cand_dip.y},\{cand_dip.w},\{cand_dip.h}) px=(\{cand_px.x},\{cand_px.y},\{cand_px.w},\{cand_px.h})",
-    )
+  if imm32_usable {
+    let cand_dip = match session.ime_candidate_dip() {
+      Some(r) => r
+      None => fail("candidate dip missing")
+    }
+    let cand_px = match session.ime_candidate_px() {
+      Some(r) => r
+      None => fail("candidate px missing")
+    }
+    let dpi = 144
+    if (cand_px.x - @c.r3_dip_to_px(cand_dip.x, dpi)).abs() > 0.001 ||
+      (cand_px.y - @c.r3_dip_to_px(cand_dip.y, dpi)).abs() > 0.001 ||
+      (cand_px.w - @c.r3_dip_to_px(cand_dip.w, dpi)).abs() > 0.001 ||
+      (cand_px.h - @c.r3_dip_to_px(cand_dip.h, dpi)).abs() > 0.001 {
+      fail(
+        "candidate px is not a single DIP->px conversion: dip=(\{cand_dip.x},\{cand_dip.y},\{cand_dip.w},\{cand_dip.h}) px=(\{cand_px.x},\{cand_px.y},\{cand_px.w},\{cand_px.h})",
+      )
+    }
   }
   match session.ime_test_commit("中") {
     Ok(_) => ()
@@ -253,19 +264,21 @@ test "r4 editor ime host composition, dedupe, candidate px and lifecycle" {
     Ok(_) => ()
     Err(e) => fail("dpi change failed: " + e)
   }
-  let cand_px2 = match session.ime_candidate_px() {
-    Some(r) => r
-    None => fail("candidate px missing after dpi change")
-  }
-  let cand_dip2 = match session.ime_candidate_dip() {
-    Some(r) => r
-    None => fail("candidate dip missing after dpi change")
-  }
-  if (cand_px2.y - @c.r3_dip_to_px(cand_dip2.y, 192)).abs() > 0.001 {
-    fail("candidate px not updated for new dpi")
-  }
-  if session.ime_candidate_updates() < 5 {
-    fail("candidate was not followed on each pump: \{session.ime_candidate_updates()}")
+  if imm32_usable {
+    let cand_px2 = match session.ime_candidate_px() {
+      Some(r) => r
+      None => fail("candidate px missing after dpi change")
+    }
+    let cand_dip2 = match session.ime_candidate_dip() {
+      Some(r) => r
+      None => fail("candidate dip missing after dpi change")
+    }
+    if (cand_px2.y - @c.r3_dip_to_px(cand_dip2.y, 192)).abs() > 0.001 {
+      fail("candidate px not updated for new dpi")
+    }
+    if session.ime_candidate_updates() < 5 {
+      fail("candidate was not followed on each pump: \{session.ime_candidate_updates()}")
+    }
   }
   session.close_ime_host()
   let after = @ime.ime_live_counters()

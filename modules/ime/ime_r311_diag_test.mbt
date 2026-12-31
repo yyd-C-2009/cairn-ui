@@ -13,6 +13,23 @@ fn r311_expect(cond : Bool, msg : String) -> Unit raise {
 }
 
 ///|
+fn r311_capability_blocked(what : String) -> Bool {
+  let cap = ime_environment_capability()
+  println("D01_IME_CAPABILITY " + cap.to_string())
+  if !cap.himc_supported() {
+    println(
+      "D01_IME_BLOCKED " +
+      what +
+      " reason=session_has_no_imm32_context probe=" +
+      cap.to_string(),
+    )
+    true
+  } else {
+    false
+  }
+}
+
+///|
 fn r311_rect(x : Double, y : Double, w : Double, h : Double) -> @c.Rect {
   { x, y, w, h, }
 }
@@ -311,6 +328,9 @@ test "ime r311 diag: creation-thread identity, locale, desktop, control probe" {
 
 ///|
 test "ime r311 diag: HIMC borrow lifecycle, blur, repeated close" {
+  if r311_capability_blocked("HIMC borrow lifecycle") {
+    return
+  }
   let before = @ime.ime_live_counters()
   let host = r311_open(
     @ime.ImeWindowHost::open_hidden_forced(
@@ -780,6 +800,9 @@ fn r311_check_forms(
 
 ///|
 test "ime r311 diag: captured IMM structures are client physical pixels" {
+  if r311_capability_blocked("captured IMM structures") {
+    return
+  }
   let before = @ime.ime_live_counters()
   let host = r311_open(
     @ime.ImeWindowHost::open_hidden_forced(

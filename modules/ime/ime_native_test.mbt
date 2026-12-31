@@ -32,6 +32,23 @@ fn expect_ime(cond : Bool, msg : String) -> Unit raise {
 }
 
 ///|
+fn r31n_capability_blocked(what : String) -> Bool {
+  let cap = ime_environment_capability()
+  println("D01_IME_CAPABILITY " + cap.to_string())
+  if !cap.himc_supported() {
+    println(
+      "D01_IME_BLOCKED " +
+      what +
+      " reason=session_has_no_imm32_context probe=" +
+      cap.to_string(),
+    )
+    true
+  } else {
+    false
+  }
+}
+
+///|
 fn expect_unit(r : Result[Unit, ImeHostError], what : String) -> Unit raise {
   match r {
     Ok(_) => ()
@@ -778,6 +795,9 @@ fn r31n_run_flow(host : ImeWindowHost, label : String) -> Unit raise {
 
 ///|
 test "ime native host runs TSF and IMM32 flows separately" {
+  if r31n_capability_blocked("native TSF and IMM32 flows") {
+    return
+  }
   let before = ime_live_counters()
   // Auto-preferring TSF, with honest IMM32 fallback if TSF is unavailable.
   let auto = open_ok(
@@ -869,6 +889,9 @@ test "ime native host runs TSF and IMM32 flows separately" {
 
 ///|
 test "ime native candidate DPI conversion cross-screen and handle returns" {
+  if r31n_capability_blocked("candidate DPI conversion") {
+    return
+  }
   let before = ime_live_counters()
   let host = open_ok(
     ImeWindowHost::open_hidden_forced(

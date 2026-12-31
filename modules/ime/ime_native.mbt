@@ -1333,6 +1333,68 @@ pub fn ImeControlProbe::to_string(self : ImeControlProbe) -> String {
 }
 
 ///|
+#borrow(out)
+extern "C" fn c_ime_environment_probe(out : FixedArray[Int32]) -> Int32 = "cairn_ime_environment_probe"
+
+///|
+/// Environment capability probe. It records whether the current session has a
+/// visible window station / input desktop and whether an independent same-thread
+/// control window received a default HIMC from the OS (and, when not, whether a
+/// private context could be created). Integration tests use this recorded fact
+/// to report BLOCKED instead of guessing when IMM32 contexts are unavailable.
+pub(all) struct ImeEnvironmentCapability {
+  interactive_desktop : Bool
+  winsta_visible : Int32
+  desktop_visible : Int32
+  input_desktop_ok : Bool
+  input_desktop_error : Int32
+  session_id : Int32
+  remote_session : Bool
+  control_created : Bool
+  control_himc_available : Bool
+  control_himc_error : Int32
+  control_release_ok : Bool
+  control_private_attempted : Bool
+  control_private_ok : Bool
+  control_private_error : Int32
+  control_destroyed : Bool
+}
+
+///|
+pub fn ImeEnvironmentCapability::himc_supported(self : ImeEnvironmentCapability) -> Bool {
+  self.control_himc_available || self.control_private_ok
+}
+
+///|
+pub fn ImeEnvironmentCapability::to_string(self : ImeEnvironmentCapability) -> String {
+  "interactive_desktop=\{self.interactive_desktop} winsta_visible=\{self.winsta_visible} desktop_visible=\{self.desktop_visible} input_desktop_ok=\{self.input_desktop_ok} input_desktop_error=\{self.input_desktop_error} session=\{self.session_id} remote=\{self.remote_session} control_created=\{self.control_created} control_himc=\{self.control_himc_available} control_himc_error=\{self.control_himc_error} control_release_ok=\{self.control_release_ok} control_private_attempted=\{self.control_private_attempted} control_private_ok=\{self.control_private_ok} control_private_error=\{self.control_private_error} control_destroyed=\{self.control_destroyed}"
+}
+
+///|
+/// Probes the current desktop session and an independent control window.
+pub fn ime_environment_capability() -> ImeEnvironmentCapability {
+  let out : FixedArray[Int32] = FixedArray::make(16, 0)
+  ignore(c_ime_environment_probe(out))
+  {
+    interactive_desktop: out[0] != 0,
+    winsta_visible: out[1],
+    desktop_visible: out[2],
+    input_desktop_ok: out[3] != 0,
+    input_desktop_error: out[4],
+    session_id: out[5],
+    remote_session: out[6] != 0,
+    control_created: out[7] != 0,
+    control_himc_available: out[8] != 0,
+    control_himc_error: out[9],
+    control_release_ok: out[10] != 0,
+    control_private_attempted: out[11] != 0,
+    control_private_ok: out[12] != 0,
+    control_private_error: out[13],
+    control_destroyed: out[14] != 0,
+  }
+}
+
+///|
 /// Runs the control-window probe on its own (independent of any host).
 pub fn ime_probe_control_window() -> ImeControlProbe {
   let out : FixedArray[Int32] = FixedArray::make(12, 0)
