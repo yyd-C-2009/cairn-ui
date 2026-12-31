@@ -1,0 +1,200 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/math_typeset"
+
+import {
+  "moonbitlang/core/debug",
+  "yyd-C-2009/cairn-ui/contracts",
+  "yyd-C-2009/cairn-ui/modules/vector_graphics",
+}
+
+// Values
+pub const MATH_MAX_COMMANDS : Int32 = 60000
+
+pub fn math_block_x_offset(Double, Double, MathAlign) -> Double
+
+pub fn math_diagnostics_to_string(Array[MathDiagnostic]) -> String
+
+pub fn math_engine_build_scene(MathLayout) -> @vector_graphics.VectorScene
+
+pub fn math_engine_layout(MathSource, MathRenderOptions, &@contracts.Measure) -> MathLayout
+
+pub fn math_engine_measure(MathLayout) -> MathMetrics
+
+pub fn math_engine_parse(MathSource) -> Result[MathExpression, Array[MathDiagnostic]]
+
+pub fn math_engine_supported_commands() -> Array[String]
+
+pub fn math_inline_metrics(Double, Double, MathLayout) -> MathInlineMetrics
+
+pub fn math_parse_latex(String, Int32, Int32) -> Result[MathExpression, Array[MathDiagnostic]]
+
+pub fn math_supported_commands() -> Array[String]
+
+// Errors
+
+// Types and methods
+pub(all) enum MathAlign {
+  AlignLeft
+  AlignCenter
+  AlignRight
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MathAtomClass {
+  AtomOrd
+  AtomOp
+  AtomBin
+  AtomRel
+  AtomOpen
+  AtomClose
+  AtomPunct
+  AtomInner
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MathBigOpKind {
+  BigSum
+  BigProd
+  BigIntegral
+  BigLim
+  BigOperatorName
+  BigPlain
+}
+
+pub struct MathBlockState {
+  mut source : String
+  mut layout : MathLayout?
+  mut diagnostics : Array[MathDiagnostic]
+  mut last_good_layout : MathLayout?
+}
+pub fn MathBlockState::error_status(Self) -> String
+pub fn MathBlockState::new(String) -> Self
+pub fn MathBlockState::set_source(Self, String) -> Unit
+pub fn MathBlockState::update(Self, MathRenderOptions, &@contracts.Measure) -> Result[MathLayout, Array[MathDiagnostic]]
+pub fn MathBlockState::visible_layout(Self) -> MathLayout?
+
+pub(all) struct MathDiagnostic {
+  code : String
+  message : String
+  offset : Int32
+}
+pub fn MathDiagnostic::to_string(Self) -> String
+
+pub struct MathEngine {
+  // private fields
+}
+pub fn MathEngine::build_scene(Self, MathLayout) -> @vector_graphics.VectorScene
+pub fn MathEngine::layout(Self, MathSource, MathRenderOptions, &@contracts.Measure) -> MathLayout
+pub fn MathEngine::layout_expression(Self, MathExpression, MathRenderOptions, &@contracts.Measure) -> MathLayout
+pub fn MathEngine::measure(Self, MathLayout) -> MathMetrics
+pub fn MathEngine::new() -> Self
+pub fn MathEngine::parse(Self, MathSource) -> Result[MathExpression, Array[MathDiagnostic]]
+pub fn MathEngine::release(Self) -> Unit
+pub fn MathEngine::supported_commands(Self) -> Array[String]
+pub fn MathEngine::version(Self) -> Int32
+
+pub(all) enum MathExprNode {
+  MathEmpty
+  MathRow(Array[MathExprNode])
+  MathAtom(String, MathAtomClass, MathFontStyle)
+  MathFrac(MathExprNode, MathExprNode)
+  MathSqrt(MathExprNode, MathExprNode?)
+  MathScripts(MathExprNode, MathExprNode?, MathExprNode?)
+  MathLeftRight(String, String, MathExprNode)
+  MathStyle(MathFontStyle, MathExprNode)
+  MathAccent(String, MathExprNode)
+  MathSpace(Double)
+  MathMatrix(MathMatrixKind, Array[Array[MathExprNode]])
+  MathText(String)
+  MathBigOp(String, MathBigOpKind, Double)
+}
+
+pub(all) struct MathExpression {
+  root : MathExprNode
+  source : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MathFontStyle {
+  MathItalic
+  MathRoman
+  MathBold
+  MathBoldItalic
+  MathText
+}
+
+pub(all) struct MathInlineMetrics {
+  ascent : Double
+  descent : Double
+  height : Double
+  baseline_shift : Double
+}
+
+pub(all) struct MathLayout {
+  width : Double
+  height : Double
+  ascent : Double
+  descent : Double
+  baseline : Double
+  math_axis : Double
+  ink_bounds : @vector_graphics.VectorBounds
+  logical_bounds : @vector_graphics.VectorBounds
+  vector_scene : @vector_graphics.VectorScene
+  diagnostics : Array[MathDiagnostic]
+  horizontal_overflow : Bool
+  effective_font_size : Double
+}
+pub fn MathLayout::diagnostics_line(Self) -> String
+pub fn MathLayout::has_errors(Self) -> Bool
+pub fn MathLayout::metrics(Self) -> MathMetrics
+pub fn MathLayout::to_svg(Self, @vector_graphics.VectorSvgOptions) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MathMatrixKind {
+  MatrixPlain
+  MatrixParen
+  MatrixBracket
+  MatrixCases
+  MatrixAligned
+}
+
+pub(all) struct MathMetrics {
+  width : Double
+  height : Double
+  ascent : Double
+  descent : Double
+  baseline : Double
+  math_axis : Double
+}
+
+pub(all) struct MathRenderOptions {
+  font_size_dip : Double
+  available_width_dip : Double?
+  layout_scale : Double
+  device_dpi : Double
+  device_scale : Double
+  zoom : Double
+  display_style : Bool
+  color : @vector_graphics.VectorBrush
+  font_family : String
+  shrink_policy : MathShrinkPolicy
+  max_nesting_depth : Int32
+  max_source_length : Int32
+}
+pub fn MathRenderOptions::default(Bool) -> Self
+pub fn MathRenderOptions::with_width(Self, Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MathShrinkPolicy {
+  ShrinkToFit
+  HorizontalScroll
+}
+
+pub(all) enum MathSource {
+  Latex(String)
+  Ast(MathExprNode)
+}
+
+// Type aliases
+
+// Traits

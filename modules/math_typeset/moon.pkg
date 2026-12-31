@@ -1,0 +1,7 @@
+// R4.3 math typesetting contracts and LaTeX layout engine.
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/vector_graphics" @vg,
+  "yyd-C-2009/cairn-ui/mocks" @mocks,
+  "moonbitlang/core/math",
+}
