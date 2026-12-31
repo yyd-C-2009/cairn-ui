@@ -284,10 +284,13 @@ pub(open) trait LineHitTester {
 }
 
 ///|
-/// Build line geometry in one pass over legal grapheme clusters: each cluster
-/// is measured once and accumulated, so first-time line measurement is O(L)
-/// in line length (plus one full-line metric call), not repeated prefix
-/// measurement. No global monotonicity is assumed; `monotonic` records it.
+/// Build line geometry with precomputed grapheme boundaries, one linear
+/// character scan and a reusable StringBuilder: the current cluster is
+/// accumulated incrementally and measured (then the builder cleared) when a
+/// precomputed boundary is reached. No r3_slice_utf16 loop is used. Each source
+/// char is visited O(1) times by this function; summed cluster text passed to
+/// `measure` plus the one full-line call is O(n) for linear measures. No global
+/// monotonicity is assumed; `monotonic` records it.
 pub fn r3_measure_line_geometry(
   line : Int32,
   start_utf16 : Int32,
@@ -297,16 +300,22 @@ pub fn r3_measure_line_geometry(
   font_size : Double,
 ) -> LineGeometry {
   let offsets = r3_grapheme_boundaries(text)
-  let xs : Array[Double] = []
-  xs.push(0.0)
+  let xs : Array[Double] = [0.0]
   let mut x = 0.0
-  for i in 1..<offsets.length() {
-    let cluster = match r3_slice_utf16(text, offsets[i - 1], offsets[i]) {
-      Some(v) => v
-      None => ""
+  let sb = StringBuilder()
+  let mut next = 1
+  let mut pos = 0
+  for c in text {
+    sb.write_char(c)
+    let cp = c.to_int()
+    pos = pos + (if cp > 0xFFFF { 2 } else { 1 })
+    if next < offsets.length() && pos >= offsets[next] {
+      let cluster = sb.to_string()
+      sb.reset(keep_capacity=true)
+      x = x + measure.measure(cluster, font_size, 0.0).width
+      xs.push(x)
+      next = next + 1
     }
-    x = x + measure.measure(cluster, font_size, 0.0).width
-    xs.push(x)
   }
   let full = measure.measure(text, font_size, 0.0)
   let mut monotonic = true
