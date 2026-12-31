@@ -1989,3 +1989,17 @@ pub fn ImeWindowHost::set_inject_borrow_unavailable(
       )
   }
 }
+///|
+/// Last native operation failure recorded on this thread as
+/// (stage API name, HRESULT/Win32 code).
+pub fn ImeWindowHost::last_error_info(self : ImeWindowHost) -> (String, Int32) {
+  let e = last_ime_host_error()
+  (e.stage.name(), e.code)
+}
+
+///|
+/// Last native operation failure recorded on this thread as
+/// (stage code, HRESULT/Win32 code), without error text.
+pub fn ImeWindowHost::last_error_codes(self : ImeWindowHost) -> (Int32, Int32) {
+  (c_ime_host_last_error_stage(), c_ime_host_last_error_code())
+}

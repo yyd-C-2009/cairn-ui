@@ -1715,6 +1715,8 @@ static void cairn_ime_detach_subclass(CairnImeHost *h) {
   h->attached_old_proc = nullptr;
 }
 
+static void cairn_ime_collect_diagnostics(CairnImeHost *h);
+
 static LRESULT cairn_ime_attached_process(
     CairnImeHost *h,
     HWND hwnd,
@@ -1729,8 +1731,27 @@ static LRESULT cairn_ime_attached_process(
       if (wparam) {
         cairn_ime_acquire_himc(h);
       }
-      *handled = 1;
-      return DefWindowProcW(hwnd, msg, wparam, lparam);
+      // Let the original window proc / DefWindowProc handle the lParam bits.
+      return 0;
+    }
+    case WM_IME_NOTIFY: {
+      h->wm_ime_notify_count += 1;
+      // Forward to the original window proc for default IME notifications.
+      return 0;
+    }
+    case WM_IME_REQUEST: {
+      return 0;
+    }
+    case WM_INPUTLANGCHANGE: {
+      cairn_ime_release_himc(h);
+      cairn_ime_acquire_himc(h);
+      cairn_ime_collect_diagnostics(h);
+      return 0;
+    }
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN: {
+      h->wm_keydown_count += 1;
+      return 0;
     }
     case WM_IME_STARTCOMPOSITION: {
       h->wm_ime_start_count += 1;
@@ -2633,24 +2654,13 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create_attached(
     return 0;
   } else {
     if (prefer_tsf) {
-      tsf_stage = cairn_ime_init_tsf(h, &tsf_code);
-      if (tsf_stage == 0) {
-        cairn_ime_probe_default_himc(
-            h->hwnd,
-            &h->host_himc_after_tsf,
-            &h->host_himc_after_tsf_error,
-            &h->host_himc_after_tsf_release_ok);
-        h->host_himc_after_tsf_probed = 1;
-        h->host_himc_changed_by_tsf =
-            (h->host_himc_before_tsf != h->host_himc_after_tsf) ? 1 : 0;
-        cairn_ime_destroy_tsf(h);
-        h->imm32_fallback_used = 1;
-        h->auto_select_reason = CAIRN_IME_AUTO_TSF_NOT_COMPOSABLE;
-      } else {
-        cairn_ime_destroy_tsf(h);
-        h->imm32_fallback_used = 1;
-        h->auto_select_reason = CAIRN_IME_AUTO_TSF_UNAVAILABLE;
-      }
+      /* Attached production host: it has no TSF text store, and activating
+       * then deactivating a TSF thread manager on the application's UI thread
+       * would disable TSF-only input methods (e.g. Microsoft Pinyin) for that
+       * window. Leave the thread's TSF state untouched and let Windows route
+       * IME input through the standard IMM32 compatibility messages. */
+      h->imm32_fallback_used = 1;
+      h->auto_select_reason = CAIRN_IME_AUTO_TSF_NOT_COMPOSABLE;
       h->actual_path = CAIRN_IME_PATH_IMM32;
     } else {
       h->auto_select_reason = CAIRN_IME_AUTO_IMM32_ONLY;

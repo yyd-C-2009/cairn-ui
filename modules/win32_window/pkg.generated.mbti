@@ -135,6 +135,7 @@ pub struct Win32Window {
 pub fn Win32Window::close(Self) -> Unit
 pub fn Win32Window::dpi(Self) -> Int32
 pub fn Win32Window::dropped_events(Self) -> Int32
+pub fn Win32Window::focus(Self) -> Bool
 pub fn Win32Window::height_dip(Self) -> Double
 pub fn Win32Window::height_px(Self) -> Int32
 pub fn Win32Window::hwnd(Self) -> UInt64

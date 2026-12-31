@@ -367,6 +367,14 @@ pub fn Win32Window::wait_for_message(self : Win32Window) -> Unit {
 }
 
 ///|
+/// Gives OS keyboard focus to this window when it is visible. Returns true
+/// when the window holds focus afterwards. Used by the IME/editor focus path
+/// so IMM32 receives keyboard input on the focused editor surface.
+pub fn Win32Window::focus(self : Win32Window) -> Bool {
+  self.handle != 0UL && c_window_focus(self.handle) == 1
+}
+
+///|
 /// Posts WM_CLOSE to the OS window. The request is observed as
 /// `should_close()` after pumping; the owner still calls `close` to destroy.
 pub fn Win32Window::request_close(self : Win32Window) -> Unit {

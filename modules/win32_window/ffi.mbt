@@ -158,6 +158,9 @@ extern "C" fn c_window_should_close(handle : UInt64) -> Int32 = "cairn_window_sh
 extern "C" fn c_window_is_destroyed(handle : UInt64) -> Int32 = "cairn_window_is_destroyed"
 
 ///|
+extern "C" fn c_window_focus(handle : UInt64) -> Int32 = "cairn_window_focus"
+
+///|
 extern "C" fn c_window_is_minimized(handle : UInt64) -> Int32 = "cairn_window_is_minimized"
 
 ///|

@@ -387,6 +387,8 @@ pub fn ImeWindowHost::is_composing(Self) -> Bool
 pub fn ImeWindowHost::is_destroyed(Self) -> Bool
 pub fn ImeWindowHost::key_consumed(Self, Int32) -> Bool
 pub fn ImeWindowHost::last_commit_source(Self) -> ImeSource?
+pub fn ImeWindowHost::last_error_codes(Self) -> (Int32, Int32)
+pub fn ImeWindowHost::last_error_info(Self) -> (String, Int32)
 pub fn ImeWindowHost::notify_blur(Self) -> Unit
 pub fn ImeWindowHost::notify_focus(Self) -> Unit
 pub fn ImeWindowHost::open_attached(UInt64, Bool, ImeBackend?) -> Result[Self, ImeHostError]

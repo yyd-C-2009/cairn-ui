@@ -822,6 +822,20 @@ int32_t cairn_window_wait_message(uint64_t handle_u64) {
 }
 
 MOONBIT_FFI_EXPORT
+int32_t cairn_window_focus(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  cairn_window_clear_error();
+  if (!ctx || !ctx->hwnd)
+    return 0;
+  if (!IsWindowVisible(ctx->hwnd))
+    return 0;
+  if (GetFocus() == ctx->hwnd)
+    return 1;
+  SetFocus(ctx->hwnd);
+  return GetFocus() == ctx->hwnd ? 1 : 0;
+}
+
+MOONBIT_FFI_EXPORT
 int32_t cairn_window_request_close(uint64_t handle_u64) {
   CairnWindowWindow *ctx;
   cairn_window_clear_error();
