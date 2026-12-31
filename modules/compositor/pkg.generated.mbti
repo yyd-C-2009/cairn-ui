@@ -6,15 +6,42 @@ import {
 }
 
 // Values
+pub fn compare_pixels(Array[UInt32], Array[UInt32], Int32) -> PixelDiff
+
+pub fn gpu_live_device_count() -> Int32
+
+pub fn gpu_live_texture_count() -> Int32
+
+pub fn gpu_render_full(GpuDevice, GpuTexture, Array[Layer], Int32, Int32, Double, Double, UInt32) -> Result[Unit, CompositorGpuError]
+
+pub fn gpu_render_incremental(GpuDevice, GpuTexture, GpuTexture, Array[Layer], CompositorPlan, Int32, Int32, Double, Double, Double, Double, UInt32) -> Result[GpuIncrementalReport, CompositorGpuError]
+
+pub fn plan_frame_scroll(Array[Layer], Double, Double, Double, Double, Double, Double, MockTexturePool, Int32) -> CompositorPlan
+
 pub fn plan_scroll(Layer, Double, Double, Double, Double, Double, Double, MockTexturePool, Int32) -> CompositorPlan
+
+pub fn plan_scroll_resident(Layer, Double, Double, Double, Double, Double, Double, MockTexturePool, Int32) -> CompositorPlan
 
 pub fn render_full(Array[Layer], Int32, Int32, Double, Double, UInt32) -> Array[UInt32]
 
 pub fn render_incremental(Array[UInt32], Double, Double, Array[Layer], CompositorPlan, Int32, Int32, Double, Double, UInt32) -> Array[UInt32]
 
+pub fn render_region(Array[Layer], Double, Double, @contracts.Rect, UInt32) -> Array[UInt32]
+
 // Errors
 
 // Types and methods
+pub(all) enum CompositorAdapter {
+  CompositorHardware
+  CompositorWarp
+}
+
+pub(all) struct CompositorGpuError {
+  hresult : Int32
+  stage : String
+}
+pub fn CompositorGpuError::to_string(Self) -> String
+
 pub(all) struct CompositorPlan {
   reuse : Bool
   full_redraw : Bool
@@ -23,6 +50,69 @@ pub(all) struct CompositorPlan {
   strips : Array[@contracts.Rect]
   reason : String
 }
+
+pub(all) struct GpuAdapterInfo {
+  adapter : CompositorAdapter
+  name : String
+  vendor_id : UInt32
+  device_id : UInt32
+  dedicated_video_memory_bytes : UInt64
+  feature_level : Int32
+}
+pub fn GpuAdapterInfo::describe(Self) -> String
+
+pub(all) struct GpuCompositorStats {
+  upload_calls : Int32
+  upload_pixels : Int64
+  copy_calls : Int32
+  copy_pixels : Int64
+  update_calls : Int32
+  update_pixels : Int64
+  readback_calls : Int32
+  staging_created : Int32
+  staging_released : Int32
+  live_textures : Int32
+}
+pub fn GpuCompositorStats::describe(Self) -> String
+
+pub struct GpuDevice {
+  // private fields
+}
+pub fn GpuDevice::adapter_info(Self) -> GpuAdapterInfo
+pub fn GpuDevice::copy_region(Self, GpuTexture, GpuTexture, Int32, Int32, Int32, Int32, Int32, Int32) -> Result[Unit, CompositorGpuError]
+pub fn GpuDevice::create_hardware() -> Result[Self, CompositorGpuError]
+pub fn GpuDevice::create_texture(Self, Int32, Int32) -> Result[GpuTexture, CompositorGpuError]
+pub fn GpuDevice::create_warp() -> Result[Self, CompositorGpuError]
+pub fn GpuDevice::device_removed_reason(Self) -> Int32
+pub fn GpuDevice::is_released(Self) -> Bool
+pub fn GpuDevice::kind(Self) -> CompositorAdapter
+pub fn GpuDevice::raw_handle(Self) -> UInt64
+pub fn GpuDevice::readback(Self, GpuTexture) -> Result[Array[UInt32], CompositorGpuError]
+pub fn GpuDevice::release(Self) -> Result[Unit, CompositorGpuError]
+pub fn GpuDevice::release_texture(Self, GpuTexture) -> Result[Unit, CompositorGpuError]
+pub fn GpuDevice::stats(Self) -> GpuCompositorStats
+pub fn GpuDevice::update_region(Self, GpuTexture, Int32, Int32, Int32, Int32, Array[UInt32]) -> Result[Unit, CompositorGpuError]
+pub fn GpuDevice::upload_full(Self, GpuTexture, Array[UInt32]) -> Result[Unit, CompositorGpuError]
+
+pub(all) struct GpuIncrementalReport {
+  full_redraw : Bool
+  redraw_area : Double
+  upload_calls : Int32
+  upload_pixels : Int64
+  copy_calls : Int32
+  copy_pixels : Int64
+  update_calls : Int32
+  update_pixels : Int64
+  reason : String
+}
+pub fn GpuIncrementalReport::describe(Self) -> String
+
+pub struct GpuTexture {
+  // private fields
+}
+pub fn GpuTexture::height(Self) -> Int32
+pub fn GpuTexture::is_released(Self) -> Bool
+pub fn GpuTexture::width(Self) -> Int32
 
 pub(all) struct Layer {
   id : Int32
@@ -40,10 +130,22 @@ pub(all) struct Layer {
 pub struct MockTexturePool {
   // private fields
 }
+pub fn MockTexturePool::contains(Self, Int32) -> Bool
 pub fn MockTexturePool::device_lost(Self) -> Int32
 pub fn MockTexturePool::ensure(Self, Int32, Int32) -> Bool
 pub fn MockTexturePool::new(Int32, Int32) -> Result[Self, String]
 pub fn MockTexturePool::stats(Self) -> PoolStats
+
+pub(all) struct PixelDiff {
+  different : Bool
+  x : Int32
+  y : Int32
+  index : Int32
+  expected : UInt32
+  actual : UInt32
+  mismatch_count : Int32
+}
+pub fn PixelDiff::describe(Self) -> String
 
 pub(all) struct PoolStats {
   live : Int32

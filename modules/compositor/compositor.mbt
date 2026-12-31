@@ -46,7 +46,10 @@ pub struct MockTexturePool {
 }
 
 ///|
-pub fn MockTexturePool::new(capacity : Int32, generation : Int32) -> Result[MockTexturePool, String] {
+pub fn MockTexturePool::new(
+  capacity : Int32,
+  generation : Int32,
+) -> Result[MockTexturePool, String] {
   if capacity <= 0 || generation <= 0 {
     return Err("pool capacity/generation must be positive")
   }
@@ -61,7 +64,11 @@ pub fn MockTexturePool::new(capacity : Int32, generation : Int32) -> Result[Mock
 }
 
 ///|
-pub fn MockTexturePool::ensure(self : MockTexturePool, layer_id : Int32, generation : Int32) -> Bool {
+pub fn MockTexturePool::ensure(
+  self : MockTexturePool,
+  layer_id : Int32,
+  generation : Int32,
+) -> Bool {
   if generation != self.generation {
     self.entries = []
     return false
@@ -84,6 +91,21 @@ pub fn MockTexturePool::ensure(self : MockTexturePool, layer_id : Int32, generat
   self.entries.push((layer_id, generation))
   self.allocations = self.allocations + 1
   true
+}
+
+///|
+/// Whether `layer_id` currently has a resident texture in this pool at the
+/// current device generation.
+pub fn MockTexturePool::contains(
+  self : MockTexturePool,
+  layer_id : Int32,
+) -> Bool {
+  for i in 0..<self.entries.length() {
+    if self.entries[i].0 == layer_id && self.entries[i].1 == self.generation {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -111,39 +133,69 @@ fn comp_full_plan(w : Double, h : Double, reason : String) -> CompositorPlan {
     full_redraw: true,
     redraw_area: w * h,
     retained_pixels: 0,
-    strips: [{ x: 0.0, y: 0.0, w, h }],
+    strips: [{ x: 0.0, y: 0.0, w, h, }],
     reason,
   }
 }
 
 ///|
-/// Plan a scroll update for one cached layer texture. Integer pixel scrolls
-/// with unchanged scale/generation reuse the texture and redraw exposed strips;
-/// reverse scrolls behave symmetrically; fractional offsets, scale changes,
-/// generation changes or pool eviction fall back to full redraw.
-pub fn plan_scroll(
-  layer : Layer,
+fn comp_valid_viewport(viewport_w : Double, viewport_h : Double) -> Bool {
+  viewport_w.is_finite() &&
+  viewport_h.is_finite() &&
+  viewport_w > 0.0 &&
+  viewport_h > 0.0
+}
+
+///|
+fn comp_viewport_fallback(
+  viewport_w : Double,
+  viewport_h : Double,
+  reason : String,
+) -> CompositorPlan {
+  let w = if viewport_w.is_finite() && viewport_w > 0.0 {
+    viewport_w
+  } else {
+    0.0
+  }
+  let h = if viewport_h.is_finite() && viewport_h > 0.0 {
+    viewport_h
+  } else {
+    0.0
+  }
+  comp_full_plan(w, h, reason)
+}
+
+///|
+/// A semi-transparent overlay cannot be shifted through an opaque texture copy
+/// with guaranteed correctness, so it forces a full redraw. Fully opaque and
+/// fully transparent layers are safe.
+fn comp_layer_overlay(layer : Layer) -> Bool {
+  let a = layer.alpha
+  a.is_nan() || (a > 0.0 && a < 1.0)
+}
+
+///|
+fn comp_layers_overlay(layers : Array[Layer]) -> Bool {
+  for layer in layers {
+    if comp_layer_overlay(layer) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Integer scroll delta planner. Intersection copy covers
+/// [0, w - |dx|) x [0, h - |dy|) in the destination; the exposed strips below
+/// tile the exact complement without overlap, so the corner is painted once.
+fn comp_delta_plan(
+  viewport_w : Double,
+  viewport_h : Double,
   old_scroll_x : Double,
   old_scroll_y : Double,
   new_scroll_x : Double,
   new_scroll_y : Double,
-  viewport_w : Double,
-  viewport_h : Double,
-  pool : MockTexturePool,
-  old_generation : Int32,
 ) -> CompositorPlan {
-  if viewport_w <= 0.0 || viewport_h <= 0.0 {
-    return comp_full_plan(viewport_w.max(0.0), viewport_h.max(0.0), "zero viewport")
-  }
-  if layer.scale != 1.0 {
-    return comp_full_plan(viewport_w, viewport_h, "scale changed")
-  }
-  if layer.generation != old_generation || layer.generation != pool.generation {
-    return comp_full_plan(viewport_w, viewport_h, "device generation")
-  }
-  if !pool.ensure(layer.id, layer.generation) {
-    return comp_full_plan(viewport_w, viewport_h, "texture missing/evicted")
-  }
   let dx = new_scroll_x - old_scroll_x
   let dy = new_scroll_y - old_scroll_y
   if dx == 0.0 && dy == 0.0 {
@@ -156,7 +208,13 @@ pub fn plan_scroll(
       reason: "unchanged",
     }
   }
-  if dx != dx.round() || dy != dy.round() || dx.abs() >= viewport_w ||
+  if !new_scroll_x.is_finite() ||
+    !new_scroll_y.is_finite() ||
+    !dx.is_finite() ||
+    !dy.is_finite() ||
+    dx != dx.round() ||
+    dy != dy.round() ||
+    dx.abs() >= viewport_w ||
     dy.abs() >= viewport_h {
     return comp_full_plan(viewport_w, viewport_h, "fractional/large scroll")
   }
@@ -165,23 +223,20 @@ pub fn plan_scroll(
   let strips : Array[@c.Rect] = []
   if ady > 0.0 {
     let strip_h = ady.min(viewport_h)
-    if dy > 0.0 {
-      strips.push({ x: 0.0, y: 0.0, w: viewport_w, h: strip_h })
-    } else {
-      strips.push({ x: 0.0, y: viewport_h - strip_h, w: viewport_w, h: strip_h })
-    }
+    // Positive scroll shows lower world rows, exposing the bottom strip.
+    let sy = if dy > 0.0 { viewport_h - strip_h } else { 0.0 }
+    strips.push({ x: 0.0, y: sy, w: viewport_w, h: strip_h, })
   }
   if adx > 0.0 {
     let strip_w = adx.min(viewport_w)
-    let y0 = if dy > 0.0 { ady.min(viewport_h) } else { 0.0 }
-    let hh = (viewport_h - ady.abs()).max(0.0)
-    if dx > 0.0 {
-      strips.push({ x: 0.0, y: y0, w: strip_w, h: hh })
-    } else {
-      strips.push({ x: viewport_w - strip_w, y: y0, w: strip_w, h: hh })
-    }
+    // Horizontal strip excludes the vertical strip band to avoid repainting
+    // the corner twice on diagonal scrolls.
+    let y0 = if dy > 0.0 { 0.0 } else { ady.min(viewport_h) }
+    let hh = (viewport_h - ady).max(0.0)
+    let sx = if dx > 0.0 { viewport_w - strip_w } else { 0.0 }
+    strips.push({ x: sx, y: y0, w: strip_w, h: hh, })
   }
-  let redraw_area = ady * viewport_w + adx * (viewport_h - ady)
+  let redraw_area = ady * viewport_w + adx * (viewport_h - ady).max(0.0)
   let retained = ((viewport_w - adx).max(0.0) * (viewport_h - ady).max(0.0)).to_int()
   {
     reuse: true,
@@ -191,6 +246,130 @@ pub fn plan_scroll(
     strips,
     reason: "reuse",
   }
+}
+
+///|
+/// Plan a scroll update for one cached layer texture. Integer pixel scrolls
+/// with unchanged scale/generation reuse the texture and redraw exposed strips;
+/// reverse scrolls behave symmetrically; fractional offsets, scale changes,
+/// transparent overlays, generation changes or pool eviction fall back to full
+/// redraw. This compatibility entry point registers a missing texture as the
+/// legacy software path did; use `plan_scroll_resident` or `plan_frame_scroll`
+/// when a missing/evicted texture must force a full redraw.
+pub fn plan_scroll(
+  layer : Layer,
+  old_scroll_x : Double,
+  old_scroll_y : Double,
+  new_scroll_x : Double,
+  new_scroll_y : Double,
+  viewport_w : Double,
+  viewport_h : Double,
+  pool : MockTexturePool,
+  old_generation : Int32,
+) -> CompositorPlan {
+  if !comp_valid_viewport(viewport_w, viewport_h) {
+    return comp_viewport_fallback(viewport_w, viewport_h, "zero viewport")
+  }
+  if !layer.scale.is_finite() || layer.scale != 1.0 {
+    return comp_full_plan(viewport_w, viewport_h, "scale changed")
+  }
+  if layer.generation != old_generation || layer.generation != pool.generation {
+    return comp_full_plan(viewport_w, viewport_h, "device generation")
+  }
+  if comp_layer_overlay(layer) {
+    return comp_full_plan(viewport_w, viewport_h, "transparent overlay")
+  }
+  if !pool.ensure(layer.id, layer.generation) {
+    return comp_full_plan(viewport_w, viewport_h, "texture missing/evicted")
+  }
+  comp_delta_plan(
+    viewport_w, viewport_h, old_scroll_x, old_scroll_y, new_scroll_x, new_scroll_y,
+  )
+}
+
+///|
+/// Strict single-layer scroll plan: the layer texture must already be resident
+/// in the pool (missing or evicted textures force a full redraw).
+pub fn plan_scroll_resident(
+  layer : Layer,
+  old_scroll_x : Double,
+  old_scroll_y : Double,
+  new_scroll_x : Double,
+  new_scroll_y : Double,
+  viewport_w : Double,
+  viewport_h : Double,
+  pool : MockTexturePool,
+  old_generation : Int32,
+) -> CompositorPlan {
+  if !comp_valid_viewport(viewport_w, viewport_h) {
+    return comp_viewport_fallback(viewport_w, viewport_h, "zero viewport")
+  }
+  if !layer.scale.is_finite() || layer.scale != 1.0 {
+    return comp_full_plan(viewport_w, viewport_h, "scale changed")
+  }
+  if layer.generation != old_generation || layer.generation != pool.generation {
+    return comp_full_plan(viewport_w, viewport_h, "device generation")
+  }
+  if comp_layer_overlay(layer) {
+    return comp_full_plan(viewport_w, viewport_h, "transparent overlay")
+  }
+  if !pool.contains(layer.id) {
+    return comp_full_plan(viewport_w, viewport_h, "texture missing/evicted")
+  }
+  if !pool.ensure(layer.id, layer.generation) {
+    return comp_full_plan(viewport_w, viewport_h, "texture missing/evicted")
+  }
+  comp_delta_plan(
+    viewport_w, viewport_h, old_scroll_x, old_scroll_y, new_scroll_x, new_scroll_y,
+  )
+}
+
+///|
+/// Frame-level scroll plan for a layer tree. Every layer's scale, generation,
+/// residency and transparency is checked: any semi-transparent overlay, scale
+/// change, generation mismatch, missing/evicted texture or non-integer/large
+/// displacement forces a full redraw. Integer scrolls return exposed strips
+/// whose area excludes the corner exactly once.
+pub fn plan_frame_scroll(
+  layers : Array[Layer],
+  old_scroll_x : Double,
+  old_scroll_y : Double,
+  new_scroll_x : Double,
+  new_scroll_y : Double,
+  viewport_w : Double,
+  viewport_h : Double,
+  pool : MockTexturePool,
+  old_generation : Int32,
+) -> CompositorPlan {
+  if !comp_valid_viewport(viewport_w, viewport_h) {
+    return comp_viewport_fallback(viewport_w, viewport_h, "zero viewport")
+  }
+  for layer in layers {
+    if !layer.scale.is_finite() || layer.scale != 1.0 {
+      return comp_full_plan(viewport_w, viewport_h, "scale changed")
+    }
+  }
+  for layer in layers {
+    if layer.generation != old_generation || layer.generation != pool.generation {
+      return comp_full_plan(viewport_w, viewport_h, "device generation")
+    }
+  }
+  if comp_layers_overlay(layers) {
+    return comp_full_plan(viewport_w, viewport_h, "transparent overlay")
+  }
+  for layer in layers {
+    if !pool.contains(layer.id) {
+      return comp_full_plan(viewport_w, viewport_h, "texture missing/evicted")
+    }
+  }
+  for layer in layers {
+    if !pool.ensure(layer.id, layer.generation) {
+      return comp_full_plan(viewport_w, viewport_h, "texture missing/evicted")
+    }
+  }
+  comp_delta_plan(
+    viewport_w, viewport_h, old_scroll_x, old_scroll_y, new_scroll_x, new_scroll_y,
+  )
 }
 
 ///|
@@ -209,9 +388,28 @@ fn comp_blend(dst : UInt32, src : UInt32, src_a : Double) -> UInt32 {
     let sc = ((src >> shift) & 0xFFU).to_double()
     let dc = ((dst >> shift) & 0xFFU).to_double()
     let c = (sc * sa + dc * da * (1.0 - sa)) / out_a
-    out = out | ((c.round().to_int().max(0).min(255).to_uint()) << shift)
+    out = out | (c.round().to_int().max(0).min(255).to_uint() << shift)
   }
   out | ((out_a * 255.0).round().to_int().max(0).min(255).to_uint() << 24)
+}
+
+///|
+fn comp_sample_pixel(
+  layers : Array[Layer],
+  wx : Double,
+  wy : Double,
+  bg : UInt32,
+) -> UInt32 {
+  let mut color = bg
+  for layer in layers {
+    if wx >= layer.x &&
+      wx < layer.x + layer.w &&
+      wy >= layer.y &&
+      wy < layer.y + layer.h {
+      color = comp_blend(color, layer.color, layer.alpha.max(0.0).min(1.0))
+    }
+  }
+  color
 }
 
 ///|
@@ -235,18 +433,43 @@ fn comp_paint_region(
     while px < x1 {
       let wx = px.to_double() + scroll_x
       let wy = py.to_double() + scroll_y
-      let mut color = bg
-      for layer in layers {
-        if wx >= layer.x && wx < layer.x + layer.w && wy >= layer.y &&
-          wy < layer.y + layer.h {
-          color = comp_blend(color, layer.color, layer.alpha.max(0.0).min(1.0))
-        }
-      }
-      buf[py * w + px] = color
+      buf[py * w + px] = comp_sample_pixel(layers, wx, wy, bg)
       px = px + 1
     }
     py = py + 1
   }
+}
+
+///|
+/// Render one pixel-aligned rectangle into a tightly packed buffer of size
+/// ceil(w) x ceil(h). Exposed strips use this to upload only the damaged region
+/// to a GPU texture.
+pub fn render_region(
+  layers : Array[Layer],
+  scroll_x : Double,
+  scroll_y : Double,
+  region : @c.Rect,
+  bg : UInt32,
+) -> Array[UInt32] {
+  let x0 = region.x.floor().to_int()
+  let y0 = region.y.floor().to_int()
+  let x1 = (region.x + region.w).ceil().to_int()
+  let y1 = (region.y + region.h).ceil().to_int()
+  let rw = (x1 - x0).max(0)
+  let rh = (y1 - y0).max(0)
+  let out : Array[UInt32] = Array::make(rw * rh, bg)
+  let mut ly = 0
+  while ly < rh {
+    let mut lx = 0
+    while lx < rw {
+      let wx = (x0 + lx).to_double() + scroll_x
+      let wy = (y0 + ly).to_double() + scroll_y
+      out[ly * rw + lx] = comp_sample_pixel(layers, wx, wy, bg)
+      lx = lx + 1
+    }
+    ly = ly + 1
+  }
+  out
 }
 
 ///|
@@ -266,7 +489,7 @@ pub fn render_full(
     layers,
     scroll_x,
     scroll_y,
-    { x: 0.0, y: 0.0, w: w.to_double(), h: h.to_double() },
+    { x: 0.0, y: 0.0, w: w.to_double(), h: h.to_double(), },
     bg,
   )
   buf
@@ -310,4 +533,77 @@ pub fn render_incremental(
     comp_paint_region(out, w, h, layers, scroll_x, scroll_y, r, bg)
   }
   out
+}
+
+///|
+/// First-pixel comparison result used by software and GPU parity checks. When
+/// `different` is true, `x`/`y` locate the first mismatch (in `width`-wide row
+/// order), `expected`/`actual` hold the two ARGB values there, and
+/// `mismatch_count` counts all differing pixels.
+pub(all) struct PixelDiff {
+  different : Bool
+  x : Int32
+  y : Int32
+  index : Int32
+  expected : UInt32
+  actual : UInt32
+  mismatch_count : Int32
+}
+
+///|
+pub fn PixelDiff::describe(self : PixelDiff) -> String {
+  if !self.different {
+    return "identical"
+  }
+  "first diff at (\{self.x},\{self.y}) index=\{self.index} expected=0x\{self.expected.to_string(radix=16)} actual=0x\{self.actual.to_string(radix=16)} mismatches=\{self.mismatch_count}"
+}
+
+///|
+pub fn compare_pixels(
+  expected : Array[UInt32],
+  actual : Array[UInt32],
+  width : Int32,
+) -> PixelDiff {
+  let n = expected.length().min(actual.length())
+  let mut first = -1
+  let mut mismatches = 0
+  for i in 0..<n {
+    if expected[i] != actual[i] {
+      if first < 0 {
+        first = i
+      }
+      mismatches = mismatches + 1
+    }
+  }
+  let length_diff = expected.length() != actual.length()
+  if first >= 0 || length_diff {
+    let idx = if first >= 0 { first } else { n }
+    let ex = if idx < expected.length() { expected[idx] } else { 0U }
+    let ac = if idx < actual.length() { actual[idx] } else { 0U }
+    let x = if width > 0 { idx % width } else { -1 }
+    let y = if width > 0 { idx / width } else { -1 }
+    {
+      different: true,
+      x,
+      y,
+      index: idx,
+      expected: ex,
+      actual: ac,
+      mismatch_count: if mismatches > 0 {
+        mismatches
+      } else {
+        1
+      },
+    }
+  } else {
+    {
+      different: false,
+      x: -1,
+      y: -1,
+      index: -1,
+      expected: 0U,
+      actual: 0U,
+      mismatch_count: 0,
+    }
+  }
 }
