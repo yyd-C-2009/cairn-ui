@@ -16,9 +16,11 @@
 #define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
+#include <shellapi.h>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "shell32.lib")
 
 #define CAIRN_WINDOW_CLASS_NAME L"CairnWindowWindowClass"
 #define CAIRN_WINDOW_MAGIC 0x43414952u
@@ -67,6 +69,8 @@ typedef struct CairnWindowEvent {
   int32_t y_px;
   int32_t delta_raw;
   int32_t dpi;
+  int32_t modifiers;
+  int32_t utf16;
   int64_t time_us;
 } CairnWindowEvent;
 
@@ -94,6 +98,9 @@ typedef struct CairnWindowWindow {
   int32_t size_move_timer_ticks;
   int32_t coalesced_width_px;
   int32_t coalesced_height_px;
+  void *pending_drop;
+  int32_t drop_count;
+  int32_t test_mods_forced;
   CairnWindowEvent staged;
   CairnWindowEvent queue[CAIRN_WINDOW_QUEUE_CAPACITY];
 } CairnWindowWindow;
@@ -282,6 +289,55 @@ static void cairn_window_push_event(
   ev->y_px = y_px;
   ev->delta_raw = delta_raw;
   ev->dpi = ctx->dpi > 0 ? ctx->dpi : 96;
+  ev->modifiers = 0;
+  if (ctx->test_mods_forced >= 0) {
+    ev->modifiers = ctx->test_mods_forced;
+  } else {
+    if (GetKeyState(VK_CONTROL) < 0)
+      ev->modifiers |= 1;
+    if (GetKeyState(VK_SHIFT) < 0)
+      ev->modifiers |= 2;
+    if (GetKeyState(VK_MENU) < 0)
+      ev->modifiers |= 4;
+  }
+  ev->utf16 = 0;
+  ev->time_us = cairn_window_now_us();
+  ctx->queue_count += 1;
+}
+
+static void cairn_window_push_text_event(
+  CairnWindowWindow *ctx,
+  int32_t kind,
+  int32_t code_utf16
+) {
+  int32_t index;
+  CairnWindowEvent *ev;
+  if (!ctx)
+    return;
+  if (ctx->queue_count >= CAIRN_WINDOW_QUEUE_CAPACITY) {
+    ctx->dropped += 1;
+    return;
+  }
+  index = (ctx->queue_head + ctx->queue_count) % CAIRN_WINDOW_QUEUE_CAPACITY;
+  ev = &ctx->queue[index];
+  ev->kind = kind;
+  ev->code = code_utf16;
+  ev->x_px = 0;
+  ev->y_px = 0;
+  ev->delta_raw = 0;
+  ev->dpi = ctx->dpi > 0 ? ctx->dpi : 96;
+  ev->modifiers = 0;
+  if (ctx->test_mods_forced >= 0) {
+    ev->modifiers = ctx->test_mods_forced;
+  } else {
+    if (GetKeyState(VK_CONTROL) < 0)
+      ev->modifiers |= 1;
+    if (GetKeyState(VK_SHIFT) < 0)
+      ev->modifiers |= 2;
+    if (GetKeyState(VK_MENU) < 0)
+      ev->modifiers |= 4;
+  }
+  ev->utf16 = code_utf16;
   ev->time_us = cairn_window_now_us();
   ctx->queue_count += 1;
 }
@@ -397,6 +453,7 @@ static LRESULT CALLBACK cairn_window_wnd_proc(
       );
       return 0;
     case WM_LBUTTONDOWN:
+      SetCapture(hwnd);
       cairn_window_push_event(
         ctx,
         1,
@@ -407,6 +464,8 @@ static LRESULT CALLBACK cairn_window_wnd_proc(
       );
       return 0;
     case WM_LBUTTONUP:
+      if (GetCapture() == hwnd)
+        ReleaseCapture();
       cairn_window_push_event(
         ctx,
         2,
@@ -415,6 +474,17 @@ static LRESULT CALLBACK cairn_window_wnd_proc(
         GET_Y_LPARAM(lparam),
         0
       );
+      return 0;
+    case WM_CAPTURECHANGED:
+      cairn_window_push_event(ctx, 9, 0, 0, 0, 0);
+      return 0;
+    case WM_CHAR:
+    case WM_IME_CHAR:
+      cairn_window_push_text_event(ctx, 8, (int32_t)(wparam & 0xFFFFu));
+      return 0;
+    case WM_DROPFILES:
+      ctx->pending_drop = (void *)(uintptr_t)wparam;
+      ctx->drop_count += 1;
       return 0;
     case WM_RBUTTONDOWN:
       cairn_window_push_event(
@@ -544,6 +614,7 @@ uint64_t cairn_window_create_window(
     return 0;
   }
   ctx->magic = CAIRN_WINDOW_MAGIC;
+  ctx->test_mods_forced = -1;
   ctx->visible = visible ? 1 : 0;
   instance = GetModuleHandleW(NULL);
 
@@ -650,6 +721,7 @@ uint64_t cairn_window_create_window(
     wtitle = NULL;
   }
   if (visible) {
+    DragAcceptFiles(hwnd, TRUE);
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
   }
@@ -971,6 +1043,124 @@ int64_t cairn_window_event_time_us(uint64_t handle_u64) {
   return ctx && ctx->has_staged ? ctx->staged.time_us : 0;
 }
 
+/* Extended message poll: fills kind/code/x/y/delta/dpi/modifiers/utf16 in
+ * out_i[0..7] and time_us in out_t[0]. Returns 1 when a message was popped. */
+MOONBIT_FFI_EXPORT
+void cairn_window_test_set_modifiers(uint64_t handle_u64, int32_t mods) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  if (ctx) {
+    ctx->test_mods_forced = mods;
+  }
+}
+
+/* Test hook: sends a real Win32 message through the window procedure. kind:
+ * 0 char, 1 lbutton down, 2 mouse move, 3 lbutton up, 4 key down, 5 key up,
+ * 6 wheel (a,b client px, c raw delta), 7 focus, 8 blur, 9 ime char. */
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_test_send_message(
+  uint64_t handle_u64,
+  int32_t kind,
+  int32_t a,
+  int32_t b,
+  int32_t c
+) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  if (!ctx || !ctx->hwnd) {
+    return 0;
+  }
+  switch (kind) {
+    case 0:
+      SendMessageW(ctx->hwnd, WM_CHAR, (WPARAM)(a & 0xFFFF), 0);
+      return 1;
+    case 1:
+      SendMessageW(
+        ctx->hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+        MAKELPARAM((short)a, (short)b));
+      return 1;
+    case 2:
+      SendMessageW(
+        ctx->hwnd, WM_MOUSEMOVE, MK_LBUTTON,
+        MAKELPARAM((short)a, (short)b));
+      return 1;
+    case 3:
+      SendMessageW(
+        ctx->hwnd, WM_LBUTTONUP, 0,
+        MAKELPARAM((short)a, (short)b));
+      return 1;
+    case 4:
+      SendMessageW(ctx->hwnd, WM_KEYDOWN, (WPARAM)a, 0);
+      return 1;
+    case 5:
+      SendMessageW(ctx->hwnd, WM_KEYUP, (WPARAM)a, 0);
+      return 1;
+    case 6: {
+      POINT pt;
+      pt.x = a;
+      pt.y = b;
+      ClientToScreen(ctx->hwnd, &pt);
+      SendMessageW(
+        ctx->hwnd, WM_MOUSEWHEEL,
+        MAKEWPARAM(0, (short)c),
+        MAKELPARAM((short)pt.x, (short)pt.y));
+      return 1;
+    }
+    case 7:
+      SendMessageW(ctx->hwnd, WM_SETFOCUS, 0, 0);
+      return 1;
+    case 8:
+      SendMessageW(ctx->hwnd, WM_KILLFOCUS, 0, 0);
+      return 1;
+    case 9:
+      SendMessageW(ctx->hwnd, WM_IME_CHAR, (WPARAM)(a & 0xFFFF), 0);
+      return 1;
+    case 10:
+      SendMessageW(ctx->hwnd, WM_CAPTURECHANGED, 0, 0);
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+MOONBIT_FFI_EXPORT
+uint64_t cairn_window_take_drop(uint64_t handle_u64) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  void *drop;
+  if (!ctx) {
+    return 0;
+  }
+  drop = ctx->pending_drop;
+  ctx->pending_drop = NULL;
+  return (uint64_t)(uintptr_t)drop;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_poll_message(
+  uint64_t handle_u64,
+  int32_t *out_i,
+  int64_t *out_t
+) {
+  CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
+  if (!ctx || !out_i || !out_t)
+    return 0;
+  ctx->has_staged = 0;
+  if (ctx->queue_count <= 0)
+    return 0;
+  ctx->staged = ctx->queue[ctx->queue_head];
+  ctx->queue_head = (ctx->queue_head + 1) % CAIRN_WINDOW_QUEUE_CAPACITY;
+  ctx->queue_count -= 1;
+  ctx->has_staged = 1;
+  out_i[0] = ctx->staged.kind;
+  out_i[1] = ctx->staged.code;
+  out_i[2] = ctx->staged.x_px;
+  out_i[3] = ctx->staged.y_px;
+  out_i[4] = ctx->staged.delta_raw;
+  out_i[5] = ctx->staged.dpi;
+  out_i[6] = ctx->staged.modifiers;
+  out_i[7] = ctx->staged.utf16;
+  out_t[0] = ctx->staged.time_us;
+  return 1;
+}
+
 MOONBIT_FFI_EXPORT
 int32_t cairn_window_size_move_active(uint64_t handle_u64) {
   CairnWindowWindow *ctx = cairn_window_get_ctx(handle_u64);
@@ -1215,6 +1405,33 @@ int32_t cairn_window_event_dpi(uint64_t handle_u64) {
 MOONBIT_FFI_EXPORT
 int64_t cairn_window_event_time_us(uint64_t handle_u64) {
   (void)handle_u64;
+  return 0;
+}
+MOONBIT_FFI_EXPORT
+void cairn_window_test_set_modifiers(uint64_t handle_u64, int32_t mods) {
+  (void)handle_u64;
+  (void)mods;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_test_send_message(
+  uint64_t handle_u64, int32_t kind, int32_t a, int32_t b, int32_t c) {
+  (void)handle_u64; (void)kind; (void)a; (void)b; (void)c;
+  return 0;
+}
+MOONBIT_FFI_EXPORT
+uint64_t cairn_window_take_drop(uint64_t handle_u64) {
+  (void)handle_u64;
+  return 0;
+}
+MOONBIT_FFI_EXPORT
+int32_t cairn_window_poll_message(
+  uint64_t handle_u64,
+  int32_t *out_i,
+  int64_t *out_t
+) {
+  (void)handle_u64;
+  (void)out_i;
+  (void)out_t;
   return 0;
 }
 MOONBIT_FFI_EXPORT

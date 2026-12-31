@@ -194,6 +194,29 @@ extern "C" fn c_event_dpi(handle : UInt64) -> Int32 = "cairn_window_event_dpi"
 extern "C" fn c_event_time_us(handle : UInt64) -> Int64 = "cairn_window_event_time_us"
 
 ///|
+extern "C" fn c_window_take_drop(handle : UInt64) -> UInt64 = "cairn_window_take_drop"
+
+///|
+extern "C" fn c_window_test_set_modifiers(handle : UInt64, mods : Int32) -> Unit = "cairn_window_test_set_modifiers"
+
+///|
+extern "C" fn c_window_test_send_message(
+  handle : UInt64,
+  kind : Int32,
+  a : Int32,
+  b : Int32,
+  c : Int32,
+) -> Int32 = "cairn_window_test_send_message"
+
+///|
+#borrow(out_i, out_t)
+extern "C" fn c_window_poll_message(
+  handle : UInt64,
+  out_i : FixedArray[Int32],
+  out_t : FixedArray[Int64],
+) -> Int32 = "cairn_window_poll_message"
+
+///|
 extern "C" fn c_init_dpi_awareness() -> Int32 = "cairn_window_init_dpi_awareness"
 
 ///|

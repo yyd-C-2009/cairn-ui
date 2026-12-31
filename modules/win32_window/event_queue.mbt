@@ -42,6 +42,77 @@ pub fn RawEventKind::from_code(code : Int32) -> RawEventKind? {
 }
 
 ///|
+/// Extended Win32 input message carrying modifier state, Unicode UTF-16 code
+/// unit (for WM_CHAR/WM_IME_CHAR) and the event timestamp. `kind` uses the
+/// numeric mapping 0..9 (0..7 = RawEventKind, 8 = Char, 9 = CaptureLost).
+pub(all) struct Win32InputMessage {
+  kind : Int32
+  code : Int32
+  x_px : Int32
+  y_px : Int32
+  delta_raw : Int32
+  dpi : Int32
+  modifiers : Int32
+  utf16 : Int32
+  time_us : Int64
+}
+
+///|
+pub fn Win32InputMessage::ctrl(self : Win32InputMessage) -> Bool {
+  (self.modifiers & 1) != 0
+}
+
+///|
+pub fn Win32InputMessage::shift(self : Win32InputMessage) -> Bool {
+  (self.modifiers & 2) != 0
+}
+
+///|
+pub fn Win32InputMessage::alt(self : Win32InputMessage) -> Bool {
+  (self.modifiers & 4) != 0
+}
+
+///|
+pub fn Win32InputMessage::is_char(self : Win32InputMessage) -> Bool {
+  self.kind == 8
+}
+
+///|
+pub fn Win32InputMessage::is_capture_lost(self : Win32InputMessage) -> Bool {
+  self.kind == 9
+}
+
+///|
+pub fn Win32InputMessage::x_dip(self : Win32InputMessage) -> Double {
+  let dpi = if self.dpi > 0 { self.dpi } else { 96 }
+  self.x_px.to_double() / scale_for_dpi(dpi)
+}
+
+///|
+pub fn Win32InputMessage::y_dip(self : Win32InputMessage) -> Double {
+  let dpi = if self.dpi > 0 { self.dpi } else { 96 }
+  self.y_px.to_double() / scale_for_dpi(dpi)
+}
+
+///|
+/// Converts an extended message to the legacy contract event where representable.
+pub fn Win32InputMessage::to_contract_event(
+  self : Win32InputMessage,
+) -> @c.InputEvent? {
+  match self.kind {
+    0 => Some({ target: { value: 0 }, kind: @c.EventKind::Move, x: self.x_dip(), y: self.y_dip(), delta: 0.0, code: self.code, time_us: self.time_us })
+    1 => Some({ target: { value: 0 }, kind: @c.EventKind::Down, x: self.x_dip(), y: self.y_dip(), delta: 0.0, code: self.code, time_us: self.time_us })
+    2 => Some({ target: { value: 0 }, kind: @c.EventKind::Up, x: self.x_dip(), y: self.y_dip(), delta: 0.0, code: self.code, time_us: self.time_us })
+    3 => Some({ target: { value: 0 }, kind: @c.EventKind::Wheel, x: self.x_dip(), y: self.y_dip(), delta: wheel_delta_notches(self.delta_raw), code: self.code, time_us: self.time_us })
+    4 => Some({ target: { value: 0 }, kind: @c.EventKind::KeyDown, x: 0.0, y: 0.0, delta: 0.0, code: self.code, time_us: self.time_us })
+    5 => Some({ target: { value: 0 }, kind: @c.EventKind::KeyUp, x: 0.0, y: 0.0, delta: 0.0, code: self.code, time_us: self.time_us })
+    6 => Some({ target: { value: 0 }, kind: @c.EventKind::Focus, x: 0.0, y: 0.0, delta: 0.0, code: 0, time_us: self.time_us })
+    7 => Some({ target: { value: 0 }, kind: @c.EventKind::Blur, x: 0.0, y: 0.0, delta: 0.0, code: 0, time_us: self.time_us })
+    _ => None
+  }
+}
+
+///|
 /// A backend event in physical client pixels and raw wheel units. Conversion
 /// into contract DIPs happens in `input_event_from_raw`.
 pub(all) struct RawEvent {

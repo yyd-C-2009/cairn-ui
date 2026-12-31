@@ -5,6 +5,8 @@
 pub struct Win32Window {
   mut handle : UInt64
   model : WindowModel
+  priv pending : Array[Win32InputMessage]
+  priv mut pending_head : Int32
 }
 
 ///|
@@ -56,7 +58,7 @@ fn create_window_impl(
   if c_window_is_destroyed(handle) != 0 {
     model.mark_destroyed()
   }
-  Ok({ handle, model, })
+  Ok({ handle, model, pending: [], pending_head: 0 })
 }
 
 ///|
@@ -208,14 +210,144 @@ pub fn Win32Window::pump(self : Win32Window) -> Int32 {
     return 0
   }
   self.sync_from_ffi()
-  while c_pop_raw_event(self.handle) == 1 {
-    match raw_event_from_ffi(self.handle) {
-      Some(raw) => ignore(self.model.enqueue_raw(raw))
+  while true {
+    let out_i : FixedArray[Int32] = FixedArray::make(8, 0)
+    let out_t : FixedArray[Int64] = FixedArray::make(1, 0L)
+    if c_window_poll_message(self.handle, out_i, out_t) == 0 {
+      break
+    }
+    let msg : Win32InputMessage = {
+      kind: out_i[0],
+      code: out_i[1],
+      x_px: out_i[2],
+      y_px: out_i[3],
+      delta_raw: out_i[4],
+      dpi: out_i[5],
+      modifiers: out_i[6],
+      utf16: out_i[7],
+      time_us: out_t[0],
+    }
+    self.pending.push(msg)
+    match msg.to_contract_event() {
+      Some(ev) => ignore(self.model.enqueue(ev))
       None => ()
     }
   }
   self.sync_from_ffi()
   dispatched
+}
+
+///|
+/// Pumps OS messages and returns the next extended input message, preserving
+/// modifier state, UTF-16 characters from WM_CHAR/WM_IME_CHAR and capture loss.
+pub fn Win32Window::poll_input_message(self : Win32Window) -> Win32InputMessage? {
+  ignore(self.pump())
+  if self.pending_head < self.pending.length() {
+    let msg = self.pending[self.pending_head]
+    self.pending_head += 1
+    Some(msg)
+  } else {
+    None
+  }
+}
+
+///|
+/// Number of extended messages waiting after the last pump.
+pub fn Win32Window::pending_input_messages(self : Win32Window) -> Int32 {
+  self.pending.length() - self.pending_head
+}
+
+///|
+/// Takes the pending WM_DROPFILES HDROP handle (0 when none). Ownership of the
+/// HDROP transfers to the caller, which must finish it through the system
+/// services provider.
+pub fn Win32Window::take_drop_hdrop(self : Win32Window) -> UInt64 {
+  if self.handle == 0UL {
+    0UL
+  } else {
+    c_window_take_drop(self.handle)
+  }
+}
+
+///|
+/// Test hook: sends a real Win32 message through this window's WndProc.
+fn Win32Window::test_send_raw(
+  self : Win32Window,
+  kind : Int32,
+  a : Int32,
+  b : Int32,
+  c : Int32,
+) -> Bool {
+  self.handle != 0UL && c_window_test_send_message(self.handle, kind, a, b, c) == 1
+}
+
+///|
+pub fn Win32Window::test_send_char(self : Win32Window, code_utf16 : Int32) -> Bool {
+  self.test_send_raw(0, code_utf16, 0, 0)
+}
+
+///|
+pub fn Win32Window::test_send_ime_char(self : Win32Window, code_utf16 : Int32) -> Bool {
+  self.test_send_raw(9, code_utf16, 0, 0)
+}
+
+///|
+pub fn Win32Window::test_send_pointer_down(
+  self : Win32Window,
+  x_px : Int32,
+  y_px : Int32,
+) -> Bool {
+  self.test_send_raw(1, x_px, y_px, 0)
+}
+
+///|
+pub fn Win32Window::test_send_pointer_move(
+  self : Win32Window,
+  x_px : Int32,
+  y_px : Int32,
+) -> Bool {
+  self.test_send_raw(2, x_px, y_px, 0)
+}
+
+///|
+pub fn Win32Window::test_send_pointer_up(
+  self : Win32Window,
+  x_px : Int32,
+  y_px : Int32,
+) -> Bool {
+  self.test_send_raw(3, x_px, y_px, 0)
+}
+
+///|
+pub fn Win32Window::test_send_key(self : Win32Window, vk : Int32, down : Bool) -> Bool {
+  self.test_send_raw(if down { 4 } else { 5 }, vk, 0, 0)
+}
+
+///|
+pub fn Win32Window::test_send_wheel(
+  self : Win32Window,
+  delta_raw : Int32,
+  x_px : Int32,
+  y_px : Int32,
+) -> Bool {
+  self.test_send_raw(6, x_px, y_px, delta_raw)
+}
+
+///|
+pub fn Win32Window::test_send_window_focus(self : Win32Window, focused : Bool) -> Bool {
+  self.test_send_raw(if focused { 7 } else { 8 }, 0, 0, 0)
+}
+
+///|
+pub fn Win32Window::test_send_capture_lost(self : Win32Window) -> Bool {
+  self.test_send_raw(10, 0, 0, 0)
+}
+
+///|
+pub fn Win32Window::test_force_modifiers(self : Win32Window, mods : Int32) -> Unit {
+  if self.handle != 0UL {
+    c_window_test_set_modifiers(self.handle, mods)
+  }
 }
 
 ///|
