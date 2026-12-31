@@ -319,3 +319,20 @@ pub fn AccessibilityModel::stats(self : AccessibilityModel) -> ProviderStats {
     },
   }
 }
+
+///|
+/// Deep-copied immutable snapshot of the current semantic tree for provider
+/// publication (R4 integration entry).
+pub fn AccessibilityModel::snapshot(self : AccessibilityModel) -> Array[SemanticNode] {
+  let out : Array[SemanticNode] = []
+  for n in self.nodes {
+    out.push({ ..n, children: n.children.copy(), patterns: n.patterns.copy() })
+  }
+  out
+}
+
+///|
+/// Current focused semantic node id (0 when none).
+pub fn AccessibilityModel::focused_id(self : AccessibilityModel) -> Int32 {
+  self.focused
+}

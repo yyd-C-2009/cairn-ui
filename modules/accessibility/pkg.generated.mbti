@@ -7,6 +7,23 @@ import {
 }
 
 // Values
+pub const UIA_BUTTON_CONTROL_TYPE : Int32 = 50000
+
+pub const UIA_E_ELEMENTNOTAVAILABLE : Int32 = -2147220991
+
+pub const UIA_E_ELEMENTNOTENABLED : Int32 = -2147220992
+
+pub const UIA_E_NOTSUPPORTED : Int32 = -2147220988
+
+pub const UIA_E_TIMEOUT : Int32 = -2146233083
+
+pub const UIA_TEXT_CONTROL_TYPE : Int32 = 50020
+
+pub const UIA_WINDOW_CONTROL_TYPE : Int32 = 50032
+
+pub fn uia_global_stats() -> UiaGlobalStats
+
+pub fn uia_test_wait_live_zero(Int32) -> Int32
 
 // Errors
 
@@ -33,6 +50,7 @@ pub struct AccessibilityModel {
 pub fn AccessibilityModel::add_node(Self, AriaRole, String, @contracts.Rect, Int32, Array[String]) -> Result[Int32, String]
 pub fn AccessibilityModel::close(Self) -> Unit
 pub fn AccessibilityModel::events(Self) -> Array[AccessibilityEvent]
+pub fn AccessibilityModel::focused_id(Self) -> Int32
 pub fn AccessibilityModel::invoke(Self, Int32) -> Result[String, String]
 pub fn AccessibilityModel::new(Int64) -> Self
 pub fn AccessibilityModel::provider_add_ref(Self, Int64) -> Int32
@@ -42,6 +60,7 @@ pub fn AccessibilityModel::query_node(Self, Int64, Int32) -> Result[SemanticNode
 pub fn AccessibilityModel::remove_node(Self, Int32) -> Bool
 pub fn AccessibilityModel::set_focus(Self, Int32) -> Bool
 pub fn AccessibilityModel::set_name(Self, Int32, String) -> Bool
+pub fn AccessibilityModel::snapshot(Self) -> Array[SemanticNode]
 pub fn AccessibilityModel::stats(Self) -> ProviderStats
 
 #derive(Eq, @debug.Debug)
@@ -76,6 +95,139 @@ pub(all) struct SemanticNode {
   parent : Int32
   children : Array[Int32]
   patterns : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UiaActionKind {
+  InvokeAction
+  FocusAction
+  OtherAction
+}
+
+pub(all) struct UiaActionRecord {
+  kind : UiaActionKind
+  node_id : Int32
+  on_ui_thread : Bool
+  success : Bool
+  name : String
+}
+
+pub struct UiaClient {
+  // private fields
+}
+pub fn UiaClient::element_from_handle(Self, UInt64) -> Result[UiaElement, UiaError]
+pub fn UiaClient::new() -> Result[Self, String]
+pub fn UiaClient::release(Self) -> Unit
+
+pub struct UiaElement {
+  // private fields
+}
+pub fn UiaElement::bounding_rect(Self) -> Result[@contracts.Rect, UiaError]
+pub fn UiaElement::control_type(Self) -> Result[Int32, UiaError]
+pub fn UiaElement::find_by_name(Self, String) -> Result[Self?, UiaError]
+pub fn UiaElement::has_keyboard_focus(Self) -> Result[Bool, UiaError]
+pub fn UiaElement::invoke(Self) -> Result[Unit, UiaError]
+pub fn UiaElement::is_enabled(Self) -> Result[Bool, UiaError]
+pub fn UiaElement::is_keyboard_focusable(Self) -> Result[Bool, UiaError]
+pub fn UiaElement::name(Self) -> Result[String, UiaError]
+pub fn UiaElement::release(Self) -> Unit
+pub fn UiaElement::runtime_id(Self) -> Result[Array[Int32], UiaError]
+pub fn UiaElement::set_focus(Self) -> Result[Unit, UiaError]
+
+pub(all) struct UiaError {
+  stage : UiaStage
+  hresult : Int32
+}
+pub fn UiaError::is_element_not_available(Self) -> Bool
+pub fn UiaError::message(Self) -> String
+
+pub(all) struct UiaGlobalStats {
+  live_hosts : Int32
+  live_windows : Int32
+  live_provider_objects : Int32
+  live_client_elements : Int32
+  live_clients : Int32
+  total_com_creates : Int32
+  total_com_destroys : Int32
+  total_com_addrefs : Int32
+  total_com_release_calls : Int32
+  total_wm_getobject : Int32
+  total_action_timeouts : Int32
+  live_root_providers : Int32
+  live_child_providers : Int32
+  live_event_providers : Int32
+  live_hook_providers : Int32
+}
+
+pub(all) struct UiaHostStats {
+  ui_thread_id : Int32
+  wm_getobject_count : Int32
+  wm_getobject_on_ui_thread : Bool
+  late_calls : Int32
+  removed_calls : Int32
+  snapshot_publishes : Int32
+  cross_thread_actions : Int32
+  ui_thread_actions : Int32
+  invoke_actions : Int32
+  focus_actions : Int32
+  action_timeouts : Int32
+  action_mismatches : Int32
+  events_attempted : Int32
+  events_raised : Int32
+  last_event_hresult : Int32
+  com_creates : Int32
+  com_destroys : Int32
+  com_addrefs : Int32
+  com_release_calls : Int32
+  live_provider_objects : Int32
+  property_calls : Int32
+  pattern_calls : Int32
+  closed : Bool
+  focused_id : Int32
+}
+
+pub struct UiaNativeHost {
+  // private fields
+}
+pub fn UiaNativeHost::actions(Self) -> Array[UiaActionRecord]
+pub fn UiaNativeHost::close(Self) -> Unit
+pub fn UiaNativeHost::destroy(Self) -> Unit
+pub fn UiaNativeHost::hwnd(Self) -> UInt64
+pub fn UiaNativeHost::new(Int32, Int32) -> Result[Self, String]
+pub fn UiaNativeHost::publish(Self, Array[SemanticNode], Int32) -> Result[Unit, String]
+pub fn UiaNativeHost::publish_model(Self, AccessibilityModel) -> Result[Unit, String]
+pub fn UiaNativeHost::stats(Self) -> UiaHostStats
+pub fn UiaNativeHost::test_provider_get_name(Self, Int32) -> Result[String, UiaError]
+pub fn UiaNativeHost::test_provider_invoke(Self, Int32) -> Result[Unit, UiaError]
+pub fn UiaNativeHost::test_set_action_delay_ms(Self, Int32) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UiaStage {
+  None
+  CoInit
+  CreateClient
+  ElementFromHandle
+  FindByName
+  GetName
+  GetControlType
+  GetBool
+  GetRect
+  GetRuntimeId
+  SetFocus
+  Invoke
+  CreateWindow
+  RegisterClass
+  CreateHost
+  Thread
+  Publish
+  Close
+  Provider
+  UiaCore
+  Action
+  InvalidHandle
+  Argument
+  Result
+  Unknown
 }
 
 // Type aliases

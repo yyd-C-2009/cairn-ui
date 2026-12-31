@@ -1,4 +1,11 @@
 // D03 accessibility package imports.
 import {
   "yyd-C-2009/cairn-ui/contracts" @c,
+  "moonbitlang/core/encoding/utf8",
 }
+
+max_concurrent_tests = 1
+
+options(
+  "native-stub": [ "uia_stub.cpp" ],
+)
