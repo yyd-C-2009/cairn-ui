@@ -7,3 +7,10 @@ _build/
 *.etl
 .vs/
 .local/
+
+# R4.4 MathJax runtime: ignore installed dependencies and temp worker logs,
+# but keep hand-written .mjs bridge/worker/smoke scripts tracked.
+tools/mathjax/node_modules/
+tools/mathjax/*.log
+tools/mathjax/.cache/
+*.worker.log

@@ -1,0 +1,572 @@
+{
+  "generatedBy": "tools/mathjax/smoke.mjs",
+  "protocolVersion": 1,
+  "mathjaxVersion": "4.1.3",
+  "font": "mathjax-newcm",
+  "fontFamily": "NewComputerModern",
+  "exEm": 0.442,
+  "axisEm": 0.25,
+  "unitsPerEm": 1000,
+  "samples": [
+    {
+      "index": 0,
+      "file": "formula_00.svg",
+      "source": "y=\\frac{x^2}{a_n}",
+      "display": true,
+      "metrics": {
+        "widthEm": 3.2998000000000003,
+        "heightEm": 2.3537,
+        "depthEm": 0.8437999999999999,
+        "ascentEm": 1.5099,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 4316
+    },
+    {
+      "index": 1,
+      "file": "formula_01.svg",
+      "source": "x_i^2+y_i^2=z^2",
+      "display": true,
+      "metrics": {
+        "widthEm": 5.4448,
+        "heightEm": 1.1387,
+        "depthEm": 0.2548,
+        "ascentEm": 0.8839,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 6202
+    },
+    {
+      "index": 2,
+      "file": "formula_02.svg",
+      "source": "\\frac{1}{1+\\frac{1}{x}}",
+      "display": true,
+      "metrics": {
+        "widthEm": 3.0069,
+        "heightEm": 2.5197,
+        "depthEm": 1.1776999999999997,
+        "ascentEm": 1.342,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2834
+    },
+    {
+      "index": 3,
+      "file": "formula_03.svg",
+      "source": "\\sqrt{x^2+y^2}",
+      "display": true,
+      "metrics": {
+        "widthEm": 4.1776,
+        "heightEm": 1.26,
+        "depthEm": 0.20730000000000004,
+        "ascentEm": 1.0527,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 3619
+    },
+    {
+      "index": 4,
+      "file": "formula_04.svg",
+      "source": "\\sqrt[n]{x}",
+      "display": true,
+      "metrics": {
+        "widthEm": 1.425,
+        "heightEm": 1.06,
+        "depthEm": 0.16920000000000013,
+        "ascentEm": 0.8907999999999999,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2399
+    },
+    {
+      "index": 5,
+      "file": "formula_05.svg",
+      "source": "\\sum_{i=1}^{n}i^2",
+      "display": true,
+      "metrics": {
+        "widthEm": 2.3922,
+        "heightEm": 2.7583,
+        "depthEm": 1.1958000000000002,
+        "ascentEm": 1.5625,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 4213
+    },
+    {
+      "index": 6,
+      "file": "formula_06.svg",
+      "source": "\\prod_{k=1}^{n}k",
+      "display": true,
+      "metrics": {
+        "widthEm": 1.9657,
+        "heightEm": 2.7781,
+        "depthEm": 1.2155999999999998,
+        "ascentEm": 1.5625,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 4058
+    },
+    {
+      "index": 7,
+      "file": "formula_07.svg",
+      "source": "\\int_0^\\infty e^{-x^2}\\,dx",
+      "display": true,
+      "metrics": {
+        "widthEm": 5.0936,
+        "heightEm": 2.3125,
+        "depthEm": 0.9119000000000002,
+        "ascentEm": 1.4005999999999998,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 6133
+    },
+    {
+      "index": 8,
+      "file": "formula_08.svg",
+      "source": "\\lim_{x\\to0}\\frac{\\sin x}{x}",
+      "display": true,
+      "metrics": {
+        "widthEm": 4.0385,
+        "heightEm": 2.0865,
+        "depthEm": 0.7535000000000001,
+        "ascentEm": 1.333,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 6814
+    },
+    {
+      "index": 9,
+      "file": "formula_09.svg",
+      "source": "\\left(\\frac{x+1}{x-1}\\right)^2",
+      "display": true,
+      "metrics": {
+        "widthEm": 4.497,
+        "heightEm": 2.336,
+        "depthEm": 0.7959999999999998,
+        "ascentEm": 1.54,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 4934
+    },
+    {
+      "index": 10,
+      "file": "formula_10.svg",
+      "source": "\\alpha+\\beta=\\gamma",
+      "display": true,
+      "metrics": {
+        "widthEm": 4.313,
+        "heightEm": 0.921,
+        "depthEm": 0.21500000000000008,
+        "ascentEm": 0.706,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 3039
+    },
+    {
+      "index": 11,
+      "file": "formula_11.svg",
+      "source": "\\mathbf{A}\\mathbf{x}=\\mathbf{b}",
+      "display": true,
+      "metrics": {
+        "widthEm": 3.4486,
+        "heightEm": 0.704,
+        "depthEm": 0.006000000000000005,
+        "ascentEm": 0.698,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2069
+    },
+    {
+      "index": 12,
+      "file": "formula_12.svg",
+      "source": "\\mathbb{R}^{n\\times n}",
+      "display": true,
+      "metrics": {
+        "widthEm": 2.2037,
+        "heightEm": 0.7602000000000001,
+        "depthEm": 0,
+        "ascentEm": 0.7602000000000001,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 3499
+    },
+    {
+      "index": 13,
+      "file": "formula_13.svg",
+      "source": "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}",
+      "display": true,
+      "metrics": {
+        "widthEm": 3.521,
+        "heightEm": 2.4,
+        "depthEm": 0.95,
+        "ascentEm": 1.45,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 4066
+    },
+    {
+      "index": 14,
+      "file": "formula_14.svg",
+      "source": "\\begin{cases}x^2 & x\\geq0\\\\-x & x<0\\end{cases}",
+      "display": true,
+      "metrics": {
+        "widthEm": 5.5826,
+        "heightEm": 2.2839,
+        "depthEm": 0.8919000000000001,
+        "ascentEm": 1.392,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 6901
+    },
+    {
+      "index": 15,
+      "file": "formula_15.svg",
+      "source": "\\begin{aligned}a&=b+c\\\\d&=e+f\\end{aligned}",
+      "display": true,
+      "metrics": {
+        "widthEm": 4.103,
+        "heightEm": 2.3,
+        "depthEm": 0.8999999999999999,
+        "ascentEm": 1.4,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 5947
+    },
+    {
+      "index": 16,
+      "file": "formula_16.svg",
+      "source": "\\bar{x}=\\frac{1}{n}\\sum_{i=1}^{n}x_i",
+      "display": true,
+      "metrics": {
+        "widthEm": 5.6218,
+        "heightEm": 2.7583,
+        "depthEm": 1.1958000000000002,
+        "ascentEm": 1.5625,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 7130
+    },
+    {
+      "index": 17,
+      "file": "formula_17.svg",
+      "source": "u_A=\\sqrt{\\frac{\\sum_{i=1}^{n}(x_i-\\bar{x})^2}{n(n-1)}}",
+      "display": true,
+      "metrics": {
+        "widthEm": 10.1735,
+        "heightEm": 3.06,
+        "depthEm": 1.0914000000000001,
+        "ascentEm": 1.9686,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 12698
+    },
+    {
+      "index": 18,
+      "file": "formula_18.svg",
+      "source": "u_c^2=\\sum_{i,j}\\frac{\\partial f}{\\partial x_i}\\frac{\\partial f}{\\partial x_j}\\operatorname{cov}(x_i,x_j)",
+      "display": true,
+      "metrics": {
+        "widthEm": 12.35,
+        "heightEm": 2.7214,
+        "depthEm": 1.3294000000000001,
+        "ascentEm": 1.392,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 17849
+    },
+    {
+      "index": 19,
+      "file": "formula_19.svg",
+      "source": "y=(1.234\\pm0.005)\\,\\mathrm{m}",
+      "display": true,
+      "metrics": {
+        "widthEm": 9.38,
+        "heightEm": 0.996,
+        "depthEm": 0.248,
+        "ascentEm": 0.748,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 7583
+    },
+    {
+      "index": 20,
+      "file": "formula_20.svg",
+      "source": "\\frac{a+b}{c-d}",
+      "display": true,
+      "metrics": {
+        "widthEm": 2.6204,
+        "heightEm": 2.139,
+        "depthEm": 0.7689999999999997,
+        "ascentEm": 1.37,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 3611
+    },
+    {
+      "index": 21,
+      "file": "formula_21.svg",
+      "source": "x^{y^z}",
+      "display": true,
+      "metrics": {
+        "widthEm": 1.2937,
+        "heightEm": 0.9017000000000001,
+        "depthEm": 0.01100000000000001,
+        "ascentEm": 0.8907,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2752
+    },
+    {
+      "index": 22,
+      "file": "formula_22.svg",
+      "source": "a_{i,j}",
+      "display": true,
+      "metrics": {
+        "widthEm": 1.3439,
+        "heightEm": 0.737,
+        "depthEm": 0.295,
+        "ascentEm": 0.442,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2668
+    },
+    {
+      "index": 23,
+      "file": "formula_23.svg",
+      "source": "\\oint_C \\vec{F}\\cdot d\\vec{r}",
+      "display": true,
+      "metrics": {
+        "widthEm": 3.9775,
+        "heightEm": 2.2729,
+        "depthEm": 0.9118999999999999,
+        "ascentEm": 1.361,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 5363
+    },
+    {
+      "index": 24,
+      "file": "formula_24.svg",
+      "source": "\\sqrt[3]{\\frac{1}{x}}",
+      "display": true,
+      "metrics": {
+        "widthEm": 2.032,
+        "heightEm": 2.461,
+        "depthEm": 0.7626999999999999,
+        "ascentEm": 1.6983,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2692
+    },
+    {
+      "index": 25,
+      "file": "formula_25.svg",
+      "source": "\\begin{bmatrix}1&0\\\\0&1\\end{bmatrix}",
+      "display": true,
+      "metrics": {
+        "widthEm": 3.056,
+        "heightEm": 2.4,
+        "depthEm": 0.95,
+        "ascentEm": 1.45,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2680
+    },
+    {
+      "index": 26,
+      "file": "formula_26.svg",
+      "source": "\\mathbf{A}^{-1}",
+      "display": true,
+      "metrics": {
+        "widthEm": 1.8557000000000001,
+        "heightEm": 0.8839,
+        "depthEm": 0,
+        "ascentEm": 0.8839,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 1423
+    },
+    {
+      "index": 27,
+      "file": "formula_27.svg",
+      "source": "\\hat{x}+\\tilde{y}",
+      "display": true,
+      "metrics": {
+        "widthEm": 2.2844,
+        "heightEm": 1.031,
+        "depthEm": 0.20499999999999996,
+        "ascentEm": 0.826,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2863
+    },
+    {
+      "index": 28,
+      "file": "formula_28.svg",
+      "source": "\\overline{AB}",
+      "display": true,
+      "metrics": {
+        "widthEm": 1.509,
+        "heightEm": 1.036,
+        "depthEm": 0,
+        "ascentEm": 1.036,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2102
+    },
+    {
+      "index": 29,
+      "file": "formula_29.svg",
+      "source": "\\underline{xy}",
+      "display": true,
+      "metrics": {
+        "widthEm": 1.062,
+        "heightEm": 0.967,
+        "depthEm": 0.5249999999999999,
+        "ascentEm": 0.442,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 2225
+    },
+    {
+      "index": 30,
+      "file": "formula_30.svg",
+      "source": "\\lim_{n\\to\\infty}\\left(1+\\frac{1}{n}\\right)^n",
+      "display": true,
+      "metrics": {
+        "widthEm": 6.600899999999999,
+        "heightEm": 2.1776,
+        "depthEm": 0.796,
+        "ascentEm": 1.3816,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 7666
+    },
+    {
+      "index": 31,
+      "file": "formula_31.svg",
+      "source": "\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}",
+      "display": true,
+      "metrics": {
+        "widthEm": 8.0037,
+        "heightEm": 2.3556,
+        "depthEm": 0.9550000000000001,
+        "ascentEm": 1.4005999999999998,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 8272
+    },
+    {
+      "index": 32,
+      "file": "formula_32.svg",
+      "source": "\\prod_{p\\ \\text{prime}} \\frac{1}{1-p^{-s}}",
+      "display": true,
+      "metrics": {
+        "widthEm": 6.1572,
+        "heightEm": 2.6607,
+        "depthEm": 1.3186999999999998,
+        "ascentEm": 1.342,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 7444
+    },
+    {
+      "index": 33,
+      "file": "formula_33.svg",
+      "source": "\\left[\\sqrt{x}+\\sqrt{y}\\right]",
+      "display": true,
+      "metrics": {
+        "widthEm": 4.8244,
+        "heightEm": 1.2408,
+        "depthEm": 0.35,
+        "ascentEm": 0.8907999999999999,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 3779
+    },
+    {
+      "index": 34,
+      "file": "formula_34.svg",
+      "source": "\\begin{aligned}\\sin^2 x+\\cos^2 x&=1\\\\\\tan x&=\\frac{\\sin x}{\\cos x}\\end{aligned}",
+      "display": true,
+      "metrics": {
+        "widthEm": 9.9891,
+        "heightEm": 3.4639,
+        "depthEm": 1.4819000000000002,
+        "ascentEm": 1.982,
+        "axisEm": 0.25,
+        "exEm": 0.442,
+        "unitsPerEm": 1000
+      },
+      "svgBytes": 15237
+    }
+  ]
+}

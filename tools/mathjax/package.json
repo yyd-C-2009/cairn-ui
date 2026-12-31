@@ -1,0 +1,11 @@
+{
+  "name": "cairn-mathjax",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pinned offline MathJax 4 TeX-to-SVG runtime for Cairn UI",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "mathjax": "4.1.3"
+  }
+}
