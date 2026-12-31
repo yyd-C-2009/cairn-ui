@@ -26,15 +26,15 @@
 - 真实 ETW：`EventRegister` 成功，逐帧核对 3 个事件（layout/present CPU 与 draw GPU）帧号=10、设备代际=2、时长分别为 30us/50us/800000ns，`EventWrite` 返回 0；3 轮开关追踪每轮 300 事件、write_errors=0。
 - ETW 实时会话消费者探测：`D06_ETW_SESSION started=false error=5 blocked=true`（ERROR_ACCESS_DENIED，非管理员不能创建真实 ETW 会话并 ProcessTrace）；已实现合法 `StartTraceW` 参数并明确标 BLOCKED，不声称为真实 ETW 消费端往返。Provider 注册/写入与原生载荷导出均已实跑。
 - GPU 异步环：两种适配器均填满 16 槽并验证第 17 个被拒绝（dropped_no_slot=1、in_flight=16），随后全部回收（in_flight=0、ready=0、begin/poll/backward 错误均为 0），实际 GPU 查询完成并产生有效时长；单条完成写入 Tracer 后按帧 7 关联并生成 GPU ETW 事件（device_generation=2）。
-- 同场景开关追踪三轮（150 帧，每帧 200 次合成计算+两次 CPU 阶段与真实 ETW 写入；QPC 微秒）：
+- 同场景开关追踪三轮（150 帧，每帧 400 次合成计算+两次 CPU 阶段与真实 ETW 写入；QPC ticks 换算纳秒，Release 串行实测）：
 
-| 轮 | off P50/P95 (us) | on P50/P95 (us) | events | write_errors | dropped |
+| 轮 | off P50/P95 (ns) | on P50/P95 (ns) | events | write_errors | dropped |
 |---|---|---|---|---|---|
-| 1 | 0 / 1 | 1 / 3 | 300 | 0 | 0 |
-| 2 | 0 / 1 | 1 / 1 | 300 | 0 | 0 |
-| 3 | 0 / 1 | 1 / 1 | 300 | 0 | 0 |
+| 1 | 0 / 100 | 800 / 3100 | 300 | 0 | 0 |
+| 2 | 0 / 100 | 800 / 1000 | 300 | 0 | 0 |
+| 3 | 0 / 100 | 800 / 900 | 300 | 0 | 0 |
 
-（QPC 微秒分辨率下该短帧场景的 P50 为 0–1us；P95 1–3us，开销与丢样数为 0。GPU 查询时长 P50/P95 与错误计数见上条实测。）
+（QPC 分辨率约 100ns；该短帧场景 off P95=100ns，开启追踪+真实 EventWrite 后 P95 0.9–3.1us，三轮均 300 事件、write_errors=0、dropped=0。GPU 查询时长与错误计数见上条实测；未将 CPU/Present/GPU 时钟混减。）
 
 ## 资源释放与未测项
 

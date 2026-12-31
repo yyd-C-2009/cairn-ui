@@ -4,7 +4,7 @@
 - 负责人：MoonBit365 子会话（R3.1 D04 整改）。
 - 冻结 SHA：`2fa23bacc398c75a440c3190b589c951e350d116`。
 - 工作目录：`C:/workspace/Projects/cairnui/worktrees/r31-d04-canvas`。
-- 状态：SUBMITTED（R3.1 D04 真实 D3D11 离屏硬件/WARP 宿主演进、光标、像素与资源释放均已在本机实测）。
+- 状态：SUBMITTED（R3.1 D04 真实 D3D11 离屏硬件/WARP 宿主、像素比对与资源释放均已在本机实测）。
 
 ## 变更文件
 
