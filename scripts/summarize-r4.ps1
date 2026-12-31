@@ -87,7 +87,7 @@ $required = @(
 $newSchema = @('submission_seq','displayed_present_id','display_state','queue_mode',
   'state_version','input_received_us','input_applied_us','snapshot_created_us',
   'present_begin_us','present_return_us','display_observed_us',
-  'display_event_valid','refresh_clock_qpc_us','input_source')
+  'display_event_valid','refresh_clock_qpc_us','input_source','gpu_attached')
 
 $seenFrames = @{}
 $lastClock = $null
@@ -261,6 +261,7 @@ foreach ($line in $raw) {
     present_return_us = if ($hasNewSchema) { [double]$obj.present_return_us } else { 0.0 }
     input_source = if ($hasNewSchema -and $obj.PSObject.Properties['input_source']) { [string]$obj.input_source } else { 'legacy_unknown' }
     gpu_status = if ($obj.PSObject.Properties['gpu_status']) { [string]$obj.gpu_status } else { '' }
+    gpu_attached = if ($obj.PSObject.Properties['gpu_attached']) { [bool]$obj.gpu_attached } else { $false }
     queue_mode = if ($hasNewSchema -and $obj.PSObject.Properties['queue_mode']) { [string]$obj.queue_mode } else { 'legacy' }
     state_version = $stateVersion
     present_returned = $presentReturned
@@ -359,7 +360,7 @@ $functionalOk = ($rows.Count -gt 0)
 $frameGateOk = ($workP95 -le $budgetUs -and $cpuP95 -le $budgetUs)
 $wallGateOk = ($wallP95 -le $budgetUs)
 $gpuMeasurementValid = $false
-$gpuReady = @($rows | Where-Object { $_.gpu_status -eq 'ready' }).Count
+$gpuReady = @($rows | Where-Object { $_.gpu_status -eq 'ready' -and $_.gpu_attached -eq $true }).Count
 if ($gpuReady -gt 0 -and $rows.Count -gt 0) { $gpuMeasurementValid = $true }
 
 $displayEvidenceAvailable = ($displayTimes.Count -gt 0)

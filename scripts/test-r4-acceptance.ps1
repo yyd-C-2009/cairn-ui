@@ -104,6 +104,7 @@ function New-R4Row {
     display_missing = $(if ($DisplayValid) { '' } else { 'refresh_clock_only' })
     gpu_status = $GpuStatus
     gpu_device_generation = 1
+    gpu_attached = $true
     etw_enabled = $true
   }
   return ($row | ConvertTo-Json -Compress -Depth 4)

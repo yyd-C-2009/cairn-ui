@@ -82,6 +82,7 @@ pub(all) struct R4FrameRecord {
   display_missing : String
   gpu_status : String
   gpu_device_generation : Int32
+  gpu_attached : Bool
   etw_enabled : Bool
 }
 
@@ -260,6 +261,11 @@ pub fn R4FrameTracer::enable_gpu_ring_attached(
 ///|
 pub fn R4FrameTracer::gpu_attached(self : R4FrameTracer) -> Bool {
   self.gpu_attached
+}
+
+///|
+pub fn R4FrameTracer::device_generation(self : R4FrameTracer) -> Int32 {
+  self.tracer.device_generation()
 }
 
 ///|
@@ -878,6 +884,7 @@ pub fn R4FrameTracer::finish_frame(
     display_missing: self.display_missing,
     gpu_status,
     gpu_device_generation: self.tracer.device_generation(),
+    gpu_attached: self.gpu_attached,
     etw_enabled: self.etw_enabled(),
   }
   self.records.push(rec)
@@ -967,6 +974,7 @@ pub fn R4FrameTracer::export_jsonl(self : R4FrameTracer) -> String {
     sb.write_string(",\"display_missing\":\"\{r.display_missing}\"")
     sb.write_string(",\"gpu_status\":\"\{r.gpu_status}\"")
     sb.write_string(",\"gpu_device_generation\":\{r.gpu_device_generation}")
+    sb.write_string(",\"gpu_attached\":\{r4_json_bool(r.gpu_attached)}")
     sb.write_string(",\"etw_enabled\":\{r4_json_bool(r.etw_enabled)}}")
     sb.write_char('\n')
   }

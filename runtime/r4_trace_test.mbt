@@ -76,6 +76,9 @@ test "r4 tracing correlates ids, polls async gpu timestamps and exports jsonl" {
   if rec.display_source == "unavailable" && rec.display_missing == "" {
     fail("unavailable display feedback must state the missing reason")
   }
+  if rec.gpu_attached {
+    fail("standalone gpu ring must not claim attached device evidence")
+  }
   if rec.gpu_status != "ready" && rec.gpu_status != "pending_async" &&
     rec.gpu_status != "not_ready" {
     fail("unexpected gpu status: " + rec.gpu_status)
@@ -95,6 +98,7 @@ test "r4 tracing correlates ids, polls async gpu timestamps and exports jsonl" {
     "\"queue_mode\":\"unknown\"",
     "\"phase_layout_us\":500",
     "\"gpu_status\":\"",
+    "\"gpu_attached\":false",
     "\"etw_enabled\":false",
   ] {
     if !jsonl.contains(needle) {
