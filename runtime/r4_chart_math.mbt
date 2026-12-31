@@ -421,7 +421,19 @@ pub fn R4MathBlock::layout_with(
   max_width : Double,
   measure : &@c.Measure,
 ) -> Result[@math_layout.MathBox, String] {
-  match @math_layout.layout_math(self.expr, font_size, max_width, measure) {
+  if !@c.r3_is_finite(max_width) || max_width <= 0.0 {
+    return Err("formula width must be finite and positive")
+  }
+  // Layout is in DIP. Only shrink formulas that exceed the available width.
+  let natural = match @math_layout.layout_math(self.expr, font_size, 1.0, measure) {
+    Err(e) => return Err("math layout: " + e)
+    Ok(v) => v
+  }
+  if natural.width <= max_width {
+    return Ok(natural)
+  }
+  let scale = max_width / natural.width
+  match @math_layout.layout_math(self.expr, font_size, scale, measure) {
     Err(e) => Err("math layout: " + e)
     Ok(v) => Ok(v)
   }
@@ -468,6 +480,12 @@ pub fn r4_sample_formula() -> @math_layout.MathExpr {
 pub fn R4ChartModel::set_viewport(self : R4ChartModel, viewport : @charts.ChartViewport) -> Unit {
   let changed = self.viewport.x != viewport.x || self.viewport.y != viewport.y ||
     self.viewport.w != viewport.w || self.viewport.h != viewport.h
+  if changed {
+    match @charts.ChartTransform::new(self.transform.domain, viewport) {
+      Err(_) => return
+      Ok(next) => self.transform = next
+    }
+  }
   self.viewport = viewport
   self.cache_valid = false
   if changed {

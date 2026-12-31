@@ -792,8 +792,12 @@ fn run_worksheet_smoke(force_warp : Bool) -> Unit {
   let sig2 = rt.last_signature()
   sm_expect(rt.info().theme_dark, "worksheet theme did not switch to dark")
   sm_expect(sig2 != sig1, "worksheet theme did not change content")
-  // Chart zoom: content-derived text heights push the chart block below the
-  // first screen, so reveal it before zooming.
+  // Start far from block 7 so reveal must scroll regardless of formula height.
+  match rt.jump_to_offset(rt.max_scroll_offset()) {
+    Err(e) => sm_expect(false, "worksheet jump failed: " + e)
+    Ok(_) => ()
+  }
+  let before_reveal = rt.scroll_offset()
   match rt.reveal_block(7) {
     Err(e) => sm_expect(false, "worksheet reveal chart failed: " + e)
     Ok(_) => ()
@@ -804,6 +808,7 @@ fn run_worksheet_smoke(force_warp : Bool) -> Unit {
     Ok(true) => ()
     Ok(false) => sm_expect(false, "worksheet reveal frame skipped")
   }
+  sm_expect(rt.scroll_offset() < before_reveal, "chart reveal did not scroll back")
   let sig_chart = rt.last_signature()
   match rt.zoom_chart(1.25) {
     Err(e) => sm_expect(false, "worksheet zoom failed: " + e)

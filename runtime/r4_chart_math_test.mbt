@@ -117,6 +117,16 @@ test "r4 chart downsamples segments without cross-gap lines and caches" {
   if st3.resource_generation != 2 {
     fail("device generation not reflected: \{st3.resource_generation}")
   }
+  let prior = chart.transform().domain
+  for w in [1600.0, 320.0, 400.0] {
+    chart.set_viewport({ x: 10.0, y: 5.0, w, h: 300.0 })
+    let t = chart.transform()
+    if (t.map_x(prior.xmax) - (10.0 + w)).abs() > 0.001 ||
+      (t.map_y(prior.ymin) - 305.0).abs() > 0.001 {
+      fail("stale chart transform after resize")
+    }
+  }
+  chart.set_viewport(vp)
   match chart.zoom_at(200.0, 100.0, 1.5) {
     Ok(_) => ()
     Err(e) => fail("zoom failed: " + e)
@@ -139,6 +149,13 @@ test "r4 formula layout uses real measure and merges into draw ops" {
   let box = match block.append_ops(20.0, 400.0, measure, ops) {
     Err(e) => fail("math append failed: " + e)
     Ok(b) => b
+  }
+  let wide = match block.layout_with(20.0, 1600.0, measure) {
+    Err(e) => fail(e)
+    Ok(b) => b
+  }
+  if box.height > 100.0 || wide.height != box.height || wide.width != box.width {
+    fail("available width unexpectedly magnified formula")
   }
   if box.width <= 0.0 || box.height <= 0.0 || box.baseline <= 0.0 {
     fail(
