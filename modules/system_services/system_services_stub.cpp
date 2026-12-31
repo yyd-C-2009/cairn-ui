@@ -388,9 +388,10 @@ struct CairnClipOps {
 };
 
 static BOOL real_clip_open(void *ctx) {
-  (void)ctx;
+  CairnSysProvider *p = reinterpret_cast<CairnSysProvider *>(ctx);
+  HWND owner = (p && p->owner_hwnd) ? p->owner_hwnd : nullptr;
   for (int attempt = 0; attempt < 20; ++attempt) {
-    if (OpenClipboard(nullptr)) {
+    if (OpenClipboard(owner)) {
       return TRUE;
     }
     DWORD error = GetLastError();
@@ -1803,7 +1804,7 @@ static void real_clipboard_roundtrip_impl(CairnSysProvider *p,
       ok = false;
       return false;
     }
-    clip_set_impl(p, &g_real_clip_ops, nullptr, data, data_len, op);
+    clip_set_impl(p, &g_real_clip_ops, p, data, data_len, op);
     bool result_ok = op->ok != 0;
     if (!result_ok && ok) {
       fail_stage = op->stage;
@@ -1827,7 +1828,7 @@ static void real_clipboard_roundtrip_impl(CairnSysProvider *p,
       ok = false;
       return false;
     }
-    clip_get_impl(p, &g_real_clip_ops, nullptr, op);
+    clip_get_impl(p, &g_real_clip_ops, p, op);
     bool result_ok = op->ok != 0;
     if (result_ok) {
       if (expect_empty) {
