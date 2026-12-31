@@ -60,12 +60,22 @@ test "r4.2 block heights derive from measured text and editors isolate content f
       fail("text block \{i} still uses fixed height: \{h}")
     }
   }
-  let math = R4MathBlock::new(r4_sample_formula())
-  let box = match math.layout_with(18.0, w, measure) {
-    Err(e) => fail("math layout: " + e)
-    Ok(b) => b
+  // R4.3: the formula block now derives its height from the LaTeX math
+  // typesetting layout, not from the legacy R4MathBlock model.
+  let formula_opts = {
+    ..@math_typeset.MathRenderOptions::default(true),
+    font_size_dip: 18.0,
+    color: @vg.ThemeForeground,
+  }.with_width(w)
+  let formula_layout = @math_typeset.math_engine_layout(
+    @math_typeset.Latex(r4_latex_formula_sample()),
+    formula_opts,
+    measure,
+  )
+  if formula_layout.has_errors() {
+    fail("formula layout reported errors")
   }
-  let formula_expected = 8.0 + 12.0 + box.height + 6.0 + 18.0
+  let formula_expected = 8.0 + 12.0 + formula_layout.height + 6.0 + 18.0
   let formula_h = match ws.block_height(6) {
     Some(v) => v
     None => fail("missing formula height")

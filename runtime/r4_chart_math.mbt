@@ -458,6 +458,12 @@ pub fn R4MathBlock::append_ops(
 }
 
 ///|
+/// LaTeX source for the worksheet formula block (R4.3 math typesetter).
+pub fn r4_latex_formula_sample() -> String {
+  "y=\\frac{x^2}{a_n}"
+}
+
+///|
 /// A recursive mixed formula exercising rows, fractions and scripts.
 pub fn r4_sample_formula() -> @math_layout.MathExpr {
   @math_layout.MathExpr::Row([

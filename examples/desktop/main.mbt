@@ -542,6 +542,168 @@ fn run_perf(force_warp : Bool) -> Unit {
 }
 
 ///|
+fn run_showcase_entry(
+  mode : @runtime.R4ShowcaseMode,
+  title : String,
+  force_warp : Bool,
+  width : Double,
+  height : Double,
+) -> Unit {
+  let rt = match
+    @runtime.R4ShowcaseRuntime::create(
+      mode, true, title, width, height, force_warp,
+    ) {
+    Err(e) => {
+      println("Failed to start showcase runtime: " + e)
+      exit(1)
+      abort("showcase runtime create failed")
+    }
+    Ok(r) => r
+  }
+  println(
+    "R4_SHOWCASE START mode=" +
+    (match mode {
+      @runtime.R4ShowcaseMode::ShowcaseMath => "math-test"
+      @runtime.R4ShowcaseMode::ShowcaseVector => "vector-test"
+      @runtime.R4ShowcaseMode::ShowcaseMeasureChart => "measure-chart-test"
+    }) + " " + describe_device(rt.device_info()) +
+    " charts=" + rt.chart_count().to_string() +
+    " vector_samples=" + rt.vector_sample_count().to_string(),
+  )
+  while !rt.should_close() {
+    let now = @task_queue.monotonic_time_us()
+    match rt.step(now, 1) {
+      Err(e) => {
+        println("Showcase runtime error: " + e)
+        rt.close()
+        exit(1)
+      }
+      Ok((events, rendered)) => {
+        if rt.should_close() {
+          break
+        }
+        if !rendered && events == 0L {
+          rt.wait_for_message()
+        } else if rendered {
+          @task_queue.sleep_us(2_000L)
+        }
+      }
+    }
+  }
+  println(rt.status_line())
+  rt.close()
+}
+
+///|
+fn run_showcase_smoke(force_warp : Bool) -> Unit {
+  // Math showcase: edit source, switch theme and font, verify render state.
+  let math = match
+    @runtime.R4ShowcaseRuntime::create(
+      @runtime.R4ShowcaseMode::ShowcaseMath, false, "Cairn R4.3 Math Smoke",
+      900.0, 680.0, force_warp,
+    ) {
+    Err(e) => {
+      sm_expect(false, "math showcase create failed: " + e)
+      abort("math showcase create failed")
+    }
+    Ok(r) => r
+  }
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math first frame")
+  sm_expect(math.status_line().contains("preview=ok"), "math preview ok")
+  math.inject_math_char("+1")
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math edited frame")
+  sm_expect(math.source_text().contains("+1"), "math source edit")
+  math.inject_math_backspace()
+  math.inject_math_backspace()
+  math.set_font_size(22.0)
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math font frame")
+  math.set_theme_dark(true)
+  sm_expect(math.render_frame(0L, 1) is Ok(true), "math dark frame")
+  // Count non-background pixels in the offscreen target to prove real ink.
+  let cr = math.content_rect()
+  let mut bright = 0
+  let mut y = cr.y + 40.0
+  while y < cr.y + cr.h - 80.0 {
+    let mut x = cr.x + 10.0
+    while x < cr.x + cr.w - 10.0 {
+      match math.read_pixel_at_dip(x, y) {
+        Ok(p) =>
+          if ((p >> 16) & 0xFFU).reinterpret_as_int() > 180 {
+            bright = bright + 1
+          }
+        Err(_) => ()
+      }
+      x = x + 17.0
+    }
+    y = y + 17.0
+  }
+  sm_expect(bright > 20, "math dark frame has light formula ink")
+  let math_status = math.status_line()
+  println("SHOWCASE SMOKE MATH: " + math_status)
+  ignore(math.resize_window(760.0, 560.0))
+  ignore(math.render_frame(0L, 1))
+  math.close()
+
+  // Vector showcase: switch samples, zoom, pan, reset, export SVG string.
+  let vec = match
+    @runtime.R4ShowcaseRuntime::create(
+      @runtime.R4ShowcaseMode::ShowcaseVector, false, "Cairn R4.3 Vector Smoke",
+      900.0, 640.0, force_warp,
+    ) {
+    Err(e) => {
+      sm_expect(false, "vector showcase create failed: " + e)
+      abort("vector showcase create failed")
+    }
+    Ok(r) => r
+  }
+  sm_expect(vec.render_frame(0L, 1) is Ok(true), "vector first frame")
+  vec.select_vector_sample(1)
+  sm_expect(vec.render_frame(0L, 1) is Ok(true), "vector clip sample")
+  vec.zoom_injected(2.0, 400.0, 300.0)
+  vec.pan_injected(25.0, -12.0)
+  sm_expect(vec.render_frame(0L, 1) is Ok(true), "vector zoom/pan frame")
+  sm_expect(vec.status_line().contains("zoom=2"), "vector zoom applied")
+  vec.reset_injected()
+  vec.set_theme_dark(true)
+  sm_expect(vec.render_frame(0L, 1) is Ok(true), "vector theme frame")
+  println("SHOWCASE SMOKE VECTOR: " + vec.status_line())
+  vec.close()
+
+  // Measure chart showcase: every real fixture builds with math labels.
+  let chart = match
+    @runtime.R4ShowcaseRuntime::create(
+      @runtime.R4ShowcaseMode::ShowcaseMeasureChart, false,
+      "Cairn R4.3 Measure Chart Smoke", 960.0, 680.0, force_warp,
+    ) {
+    Err(e) => {
+      sm_expect(false, "chart showcase create failed: " + e)
+      abort("chart showcase create failed")
+    }
+    Ok(r) => r
+  }
+  sm_expect(chart.chart_count() >= 8, "chart fixtures loaded")
+  for i in 0..<chart.chart_count() {
+    chart.select_chart_index(i)
+    sm_expect(chart.render_frame(0L, 1) is Ok(true), "chart frame " + i.to_string())
+    let status = chart.status_line()
+    println("SHOWCASE SMOKE CHART[" + i.to_string() + "]: " + status)
+    sm_expect(status.contains("math_labels="), "chart math labels " + i.to_string())
+    sm_expect(!status.contains("math_labels=0 "), "chart math labels zero " + i.to_string())
+  }
+  chart.select_chart_index(4)
+  chart.set_chart_residual(true)
+  sm_expect(chart.render_frame(0L, 1) is Ok(true), "chart residual frame")
+  sm_expect(chart.status_line().contains("residual="), "chart residual status")
+  chart.zoom_injected(1.5, 480.0, 320.0)
+  chart.pan_injected(10.0, 8.0)
+  sm_expect(chart.render_frame(0L, 1) is Ok(true), "chart zoom frame")
+  println("SHOWCASE SMOKE CHART: " + chart.status_line())
+  chart.close()
+  println("R4_SHOWCASE SMOKE PASS")
+  exit(0)
+}
+
+///|
 fn main {
   let args = @env.args()
   let mut force_warp = false
@@ -565,9 +727,17 @@ fn main {
       mode = 4
     } else if a == "--interaction-test" {
       mode = 5
-    } else if a == "--help" || a == "-h" {
+    } else if a == "--math-test" {
+     mode = 6
+   } else if a == "--vector-test" {
+     mode = 7
+   } else if a == "--measure-chart-test" {
+     mode = 8
+   } else if a == "--showcase-smoke" {
+     mode = 9
+   } else if a == "--help" || a == "-h" {
       println(
-        "Usage: desktop [--warp] [--diagnostics] [--worksheet-smoke | --interaction-test | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --diagnostics: print focus/DPI/input/IME/candidate/wheel/frame/GPU display validity (no raw text)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --interaction-test: R4.2 manual acceptance window with prefilled mixed editors/chart/paragraphs\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
+        "Usage: desktop [--warp] [--diagnostics] [--worksheet-smoke | --interaction-test | --math-test | --vector-test | --measure-chart-test | --showcase-smoke | --smoke | --perf | --demo]\n  default: interactive R4 mixed worksheet window (close to exit)\n  --diagnostics: print focus/DPI/input/IME/candidate/wheel/frame/GPU display validity (no raw text)\n  --worksheet-smoke: scripted worksheet scroll/theme/zoom/edit/resize validation\n  --interaction-test: R4.2 manual acceptance window with prefilled mixed editors/chart/paragraphs\n  --math-test: R4.3 manual math typesetting entry (LaTeX samples, live edit preview, theme/font/debug guides)\n  --vector-test: R4.3 manual vector graphics entry (SVG samples, open/export, zoom/pan, clip/images)\n  --measure-chart-test: R4.3 manual Cairn-Measure chart entry (real fixtures, residual panel, math labels)\n  --showcase-smoke: scripted R4.3 math/vector/chart showcase validation\n  --smoke: legacy desktop validation with timeout-friendly exit\n  --perf: legacy 10s scripted scroll performance run + 2s idle measurement\n  --demo: legacy interactive desktop demo",
       )
       exit(0)
     }
@@ -583,6 +753,23 @@ fn main {
     run_interactive(force_warp)
   } else if mode == 5 {
     run_worksheet_interaction_test(force_warp, diagnostics)
+  } else if mode == 6 {
+    run_showcase_entry(
+      @runtime.R4ShowcaseMode::ShowcaseMath, "Cairn R4.3 Math Test",
+      force_warp, 1100.0, 780.0,
+    )
+  } else if mode == 7 {
+    run_showcase_entry(
+      @runtime.R4ShowcaseMode::ShowcaseVector, "Cairn R4.3 Vector Test",
+      force_warp, 1000.0, 720.0,
+    )
+  } else if mode == 8 {
+    run_showcase_entry(
+      @runtime.R4ShowcaseMode::ShowcaseMeasureChart,
+      "Cairn R4.3 Measure Chart Test", force_warp, 1000.0, 720.0,
+    )
+  } else if mode == 9 {
+    run_showcase_smoke(force_warp)
   } else {
     run_worksheet_interactive(force_warp, diagnostics)
   }

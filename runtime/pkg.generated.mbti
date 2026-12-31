@@ -24,6 +24,7 @@ import {
   "yyd-C-2009/cairn-ui/modules/texture_pool",
   "yyd-C-2009/cairn-ui/modules/theme",
   "yyd-C-2009/cairn-ui/modules/tracing",
+  "yyd-C-2009/cairn-ui/modules/vector_graphics",
   "yyd-C-2009/cairn-ui/modules/widget_tree",
 }
 
@@ -41,6 +42,8 @@ pub fn r4_check_replacement_queue(Int64, Int64, Int64, Int64, Int64, Int64) -> R
 pub fn r4_current_thread_id() -> Int32
 
 pub fn r4_display_refresh_period_us() -> Int64
+
+pub fn r4_latex_formula_sample() -> String
 
 pub fn r4_read_document_file(String) -> Result[R4DocumentFile, String]
 
@@ -201,6 +204,7 @@ pub fn GraphicsStack::render_and_present(Self, @contracts.FrameSnapshot, Int64, 
 pub fn GraphicsStack::render_and_present_detailed(Self, @contracts.FrameSnapshot, Int64, Int32) -> Result[@contracts.RenderStats, GraphicsError]
 pub fn GraphicsStack::render_to_backbuffer(Self, @contracts.FrameSnapshot, Int64) -> Result[@contracts.RenderStats, String]
 pub fn GraphicsStack::render_to_backbuffer_detailed(Self, @contracts.FrameSnapshot, Int64) -> Result[@contracts.RenderStats, GraphicsError]
+pub fn GraphicsStack::render_to_backbuffer_with_vectors_detailed(Self, @contracts.FrameSnapshot, Array[@vector_graphics.VectorDrawRequest], Int64) -> Result[@contracts.RenderStats, GraphicsError]
 pub fn GraphicsStack::resize(Self, Int32, Int32) -> Result[Unit, String]
 pub fn GraphicsStack::resize_detailed(Self, Int32, Int32) -> Result[Unit, GraphicsError]
 pub fn GraphicsStack::width_px(Self) -> Int32
@@ -514,6 +518,47 @@ pub(all) struct R4ScrollReport {
   needs_next_frame : Bool
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum R4ShowcaseMode {
+  ShowcaseMath
+  ShowcaseVector
+  ShowcaseMeasureChart
+}
+
+pub struct R4ShowcaseRuntime {
+  // private fields
+}
+pub fn R4ShowcaseRuntime::chart_count(Self) -> Int32
+pub fn R4ShowcaseRuntime::close(Self) -> Unit
+pub fn R4ShowcaseRuntime::content_rect(Self) -> @contracts.Rect
+pub fn R4ShowcaseRuntime::create(R4ShowcaseMode, Bool, String, Double, Double, Bool) -> Result[Self, String]
+pub fn R4ShowcaseRuntime::device_info(Self) -> @dxgi_device.DeviceInfo
+pub fn R4ShowcaseRuntime::frames_rendered(Self) -> Int64
+pub fn R4ShowcaseRuntime::inject_math_backspace(Self) -> Unit
+pub fn R4ShowcaseRuntime::inject_math_char(Self, String) -> Unit
+pub fn R4ShowcaseRuntime::is_warp(Self) -> Bool
+pub fn R4ShowcaseRuntime::pan_injected(Self, Double, Double) -> Unit
+pub fn R4ShowcaseRuntime::pump_and_dispatch(Self, Int64) -> Result[Int64, String]
+pub fn R4ShowcaseRuntime::read_pixel_at_dip(Self, Double, Double) -> Result[UInt32, String]
+pub fn R4ShowcaseRuntime::render_frame(Self, Int64, Int32) -> Result[Bool, String]
+pub fn R4ShowcaseRuntime::request_close(Self) -> Unit
+pub fn R4ShowcaseRuntime::reset_injected(Self) -> Unit
+pub fn R4ShowcaseRuntime::resize_window(Self, Double, Double) -> Result[Unit, String]
+pub fn R4ShowcaseRuntime::select_chart_index(Self, Int32) -> Unit
+pub fn R4ShowcaseRuntime::select_vector_sample(Self, Int32) -> Unit
+pub fn R4ShowcaseRuntime::set_chart_residual(Self, Bool) -> Unit
+pub fn R4ShowcaseRuntime::set_font_size(Self, Double) -> Unit
+pub fn R4ShowcaseRuntime::set_theme_dark(Self, Bool) -> Unit
+pub fn R4ShowcaseRuntime::should_close(Self) -> Bool
+pub fn R4ShowcaseRuntime::source_text(Self) -> String
+pub fn R4ShowcaseRuntime::status_line(Self) -> String
+pub fn R4ShowcaseRuntime::step(Self, Int64, Int32) -> Result[(Int64, Bool), String]
+pub fn R4ShowcaseRuntime::vector_sample_count(Self) -> Int32
+pub fn R4ShowcaseRuntime::wait_for_message(Self) -> Unit
+pub fn R4ShowcaseRuntime::window_height_px(Self) -> Int32
+pub fn R4ShowcaseRuntime::window_width_px(Self) -> Int32
+pub fn R4ShowcaseRuntime::zoom_injected(Self, Double, Double, Double) -> Unit
+
 pub struct R4SystemBridge {
   // private fields
 }
@@ -727,6 +772,7 @@ pub fn R4Worksheet::text_char_code(Self, Int32, Int64) -> Unit
 pub fn R4Worksheet::text_input(Self, String, Int64) -> Unit
 pub fn R4Worksheet::toggle_checkbox(Self) -> Unit
 pub fn R4Worksheet::toggle_theme(Self) -> Unit
+pub fn R4Worksheet::vector_requests(Self) -> Array[@vector_graphics.VectorDrawRequest]
 pub fn R4Worksheet::wheel(Self, Double, Int64) -> Result[Double, String]
 pub fn R4Worksheet::wheel_at(Self, Double, Double, Double, Bool, Int64) -> Result[Double, String]
 pub fn R4Worksheet::zoom_chart(Self, Double) -> Result[Unit, String]

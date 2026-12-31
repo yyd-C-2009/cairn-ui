@@ -750,6 +750,18 @@ pub fn GraphicsStack::render_to_backbuffer_detailed(
   frame : @c.FrameSnapshot,
   layout_us : Int64,
 ) -> Result[@c.RenderStats, GraphicsError] {
+  self.render_to_backbuffer_with_vectors_detailed(frame, [], layout_us)
+}
+
+///|
+/// Render a snapshot plus reusable vector scenes (math/SVG/chart) through the
+/// same Direct2D device/context. Vector geometry is cached by content key.
+pub fn GraphicsStack::render_to_backbuffer_with_vectors_detailed(
+  self : GraphicsStack,
+  frame : @c.FrameSnapshot,
+  vectors : Array[@vg.VectorDrawRequest],
+  layout_us : Int64,
+) -> Result[@c.RenderStats, GraphicsError] {
   if self.closed || !self.gpu_live {
     return Err({
       category: Ordinary,
@@ -802,7 +814,7 @@ pub fn GraphicsStack::render_to_backbuffer_detailed(
     None => ()
   }
   let result : Result[@c.RenderStats, GraphicsError] = match
-    self.renderer.render_frame_typed(frame) {
+    self.renderer.render_frame_with_vectors_typed(frame, vectors) {
     Err(e) =>
       Err(classify_renderer_error("draw", e, false))
     Ok(stats) =>

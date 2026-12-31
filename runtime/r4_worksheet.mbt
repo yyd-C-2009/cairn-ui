@@ -347,6 +347,7 @@ pub struct R4Worksheet {
   priv doc_bom : Map[Int32, Bool]
   priv doc_crlf : Map[Int32, Bool]
   priv mut doc_version_counter : Int64
+  priv mut vector_requests : Array[@vg.VectorDrawRequest]
 }
 
 ///|
@@ -442,9 +443,21 @@ fn R4Worksheet::compute_block_height(
     FormulaBlock => {
       let w = self.text_block_width()
       let measure : &@c.Measure = self.engine
-      match self.math.layout_with(18.0, w, measure) {
-        Ok(box) => R4_BLOCK_MARGIN_V + 12.0 + box.height + 6.0 + R4_EDITOR_FOOTER_H
-        Err(_) => 76.0
+      let opts = {
+        ..@math_typeset.MathRenderOptions::default(true),
+        font_size_dip: 18.0,
+        color: @vg.ThemeForeground,
+      }.with_width(w)
+      let layout = @math_typeset.math_engine_layout(
+        @math_typeset.Latex(r4_latex_formula_sample()), opts, measure,
+      )
+      if !layout.has_errors() && layout.height > 0.0 {
+        R4_BLOCK_MARGIN_V + 12.0 + layout.height + 6.0 + R4_EDITOR_FOOTER_H
+      } else {
+        match self.math.layout_with(18.0, w, measure) {
+          Ok(box) => R4_BLOCK_MARGIN_V + 12.0 + box.height + 6.0 + R4_EDITOR_FOOTER_H
+          Err(_) => 76.0
+        }
       }
     }
     ChartBlock => 232.0
@@ -666,6 +679,7 @@ fn R4Worksheet::new_core(
     doc_bom: {},
     doc_crlf: {},
     doc_version_counter: 0L,
+    vector_requests: [],
   }
   match ws.recompute_block_heights(false) {
     Err(e) => return Err(e)
@@ -1360,6 +1374,7 @@ pub fn R4Worksheet::build_snapshot(
   let muted = if self.dark { 0xFF9AA7B8U } else { 0xFF556070U }
   let accent = if self.dark { 0xFF5B9DFFU } else { 0xFF2563EBU }
   let ops : Array[@c.DrawOp] = []
+  self.vector_requests = []
   let viewport : @c.Rect = { x: 0.0, y: 0.0, w: self.width, h: self.height }
   ops.push(@c.DrawOp::Fill(viewport, bg))
   let toolbar_h = r4_worksheet_toolbar_height()
@@ -1414,16 +1429,40 @@ pub fn R4Worksheet::build_snapshot(
               }
             }
             FormulaBlock => {
-              let tmp : Array[@c.DrawOp] = []
-              match self.math.append_ops(18.0, bw - 20.0, measure, tmp) {
-                Err(e) => return Err("worksheet formula: " + e)
-                Ok(_) => ()
+              let opts = {
+                ..@math_typeset.MathRenderOptions::default(true),
+                font_size_dip: 18.0,
+                color: @vg.ThemeForeground,
+              }.with_width((bw - 20.0).max(20.0))
+              let layout = @math_typeset.math_engine_layout(
+                @math_typeset.Latex(r4_latex_formula_sample()), opts, measure,
+              )
+              if !layout.has_errors() && layout.vector_scene.items.length() > 0 {
+                let theme = if self.dark {
+                  @vg.VectorThemeColors::dark()
+                } else {
+                  @vg.VectorThemeColors::light()
+                }
+                let flat = layout.vector_scene.flatten(theme)
+                self.vector_requests.push(
+                  @vg.VectorDrawRequest::new(
+                    flat,
+                    @vg.VectorTransform::translate(bx + 12.0, by + 12.0),
+                    Some(@vg.VectorBounds::from_rect(bx, by, bw, bh)),
+                  ),
+                )
+              } else {
+                let tmp : Array[@c.DrawOp] = []
+                match self.math.append_ops(18.0, bw - 20.0, measure, tmp) {
+                  Err(e) => return Err("worksheet formula: " + e)
+                  Ok(_) => ()
+                }
+                ops.push(@c.DrawOp::PushOffset(bx + 12.0, by + 12.0))
+                for op in tmp {
+                  ops.push(op)
+                }
+                ops.push(@c.DrawOp::PopOffset)
               }
-              ops.push(@c.DrawOp::PushOffset(bx + 12.0, by + 12.0))
-              for op in tmp {
-                ops.push(op)
-              }
-              ops.push(@c.DrawOp::PopOffset)
               let label : @c.Rect = {
                 x: bx + 10.0,
                 y: by + bh - R4_EDITOR_FOOTER_H - 2.0,
@@ -3248,7 +3287,9 @@ pub fn R4WorksheetRuntime::render_frame(
   // incremental worksheet composition run inside the same GPU range.
   self.sync_gpu_wiring(scale)
   let render_stats = match
-    self.graphics.render_to_backbuffer_detailed(frame, layout_us) {
+    self.graphics.render_to_backbuffer_with_vectors_detailed(
+      frame, self.ws.vector_requests(), layout_us,
+    ) {
     Err(err) => {
       ignore(self.tracer.end_gpu_range())
       return Err("worksheet render: " + err.to_string())
@@ -3399,6 +3440,11 @@ pub fn R4WorksheetRuntime::close(self : R4WorksheetRuntime) -> Unit {
   self.ws.dispose()
   self.graphics.close()
   self.win.close()
+}
+
+///|
+pub fn R4Worksheet::vector_requests(self : R4Worksheet) -> Array[@vg.VectorDrawRequest] {
+  self.vector_requests
 }
 
 ///|
