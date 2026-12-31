@@ -1,0 +1,9 @@
+// Adaptive text box package: DirectWrite measurement/wrapping, scrolling,
+// visible-line culling and DrawOp emission.
+import {
+  "yyd-C-2009/cairn-ui/contracts" @c,
+  "yyd-C-2009/cairn-ui/modules/directwrite",
+  "yyd-C-2009/cairn-ui/modules/scrolling",
+}
+
+supported_targets = "native"

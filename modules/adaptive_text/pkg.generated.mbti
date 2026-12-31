@@ -1,0 +1,110 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/adaptive_text"
+
+import {
+  "yyd-C-2009/cairn-ui/contracts",
+  "yyd-C-2009/cairn-ui/modules/directwrite",
+  "yyd-C-2009/cairn-ui/modules/scrolling",
+}
+
+// Values
+pub const TEXTBOX_SCROLLBAR_MARGIN : Double = 2.0
+
+pub const TEXTBOX_SCROLLBAR_MIN_THUMB : Double = 24.0
+
+pub const TEXTBOX_SCROLLBAR_WIDTH : Double = 6.0
+
+// Errors
+
+// Types and methods
+pub struct AdaptiveTextBox {
+  // private fields
+}
+pub fn AdaptiveTextBox::draw(Self, String, TextBoxStyle, @contracts.Rect, UInt32, Array[@contracts.DrawOp]) -> Result[Unit, String]
+pub fn AdaptiveTextBox::ensure_visible(Self, Int32) -> Result[Unit, String]
+pub fn AdaptiveTextBox::ensure_visible_line(Self, Int32) -> Result[Unit, String]
+pub fn AdaptiveTextBox::ensure_visible_utf16(Self, Int32, Int32) -> Result[Unit, String]
+pub fn AdaptiveTextBox::has_overflow(Self) -> Bool
+pub fn AdaptiveTextBox::hit_test(Self, String, TextBoxStyle, @contracts.Rect, Double, Double) -> Result[TextBoxHit, String]
+pub fn AdaptiveTextBox::layout(Self, String, Double, @contracts.Rect, Double) -> Result[TextBoxLayout, String]
+pub fn AdaptiveTextBox::layout_generation(Self) -> Int64
+pub fn AdaptiveTextBox::layout_with_style(Self, String, TextBoxStyle, @contracts.Rect) -> Result[TextBoxLayout, String]
+pub fn AdaptiveTextBox::max_scroll(Self) -> Double
+pub fn AdaptiveTextBox::new(@directwrite.TextEngine, Double) -> Result[Self, String]
+pub fn AdaptiveTextBox::scroll_by(Self, Double) -> Result[Unit, String]
+pub fn AdaptiveTextBox::scroll_offset(Self) -> Double
+pub fn AdaptiveTextBox::scrollbar_geometry(Self) -> TextBoxScrollbar
+pub fn AdaptiveTextBox::set_scroll(Self, Double) -> Result[Unit, String]
+pub fn AdaptiveTextBox::set_wheel_step(Self, Double) -> Result[Unit, String]
+pub fn AdaptiveTextBox::snapshot(Self) -> TextBoxLayout?
+pub fn AdaptiveTextBox::wheel(Self, Double, Int64) -> Result[@scrolling.ScrollOutput, String]
+pub fn AdaptiveTextBox::wheel_step(Self) -> Double
+
+pub(all) struct TextBoxHit {
+  line_index : Int32
+  text_position : Int32
+  length : Int32
+  is_trailing : Bool
+  is_inside : Bool
+  rect : @contracts.Rect
+}
+
+pub(all) struct TextBoxLayout {
+  generation : Int64
+  text : String
+  text_utf16_len : Int32
+  style : TextBoxStyle
+  viewport : @contracts.Rect
+  box_rect : @contracts.Rect
+  content_rect : @contracts.Rect
+  content_width : Double
+  content_height : Double
+  line_count : Int32
+  lines : Array[TextBoxLine]
+  max_scroll : Double
+  scroll_offset : Double
+  visible_start : Int32
+  visible_end : Int32
+  has_overflow : Bool
+}
+pub fn TextBoxLayout::line_at(Self, Int32) -> TextBoxLine?
+pub fn TextBoxLayout::line_at_content_y(Self, Double) -> Int32?
+pub fn TextBoxLayout::line_at_utf16(Self, Int32) -> Int32?
+pub fn TextBoxLayout::line_content_rect(Self, Int32) -> @contracts.Rect?
+pub fn TextBoxLayout::line_view_rect(Self, Int32, Double) -> @contracts.Rect?
+pub fn TextBoxLayout::visible_range(Self) -> (Int32, Int32)
+
+pub(all) struct TextBoxLine {
+  index : Int32
+  start_utf16 : Int32
+  end_utf16 : Int32
+  newline_length : Int32
+  trailing_whitespace_length : Int32
+  top : Double
+  height : Double
+  ascent : Double
+  baseline : Double
+  is_trimmed : Bool
+}
+
+pub(all) struct TextBoxScrollbar {
+  visible : Bool
+  track : @contracts.Rect
+  thumb : @contracts.Rect
+}
+
+pub(all) struct TextBoxStyle {
+  font_size : Double
+  pad : Double
+  max_width : Double
+  max_height : Double
+  dpi : Int32
+}
+pub fn TextBoxStyle::new(Double, Double) -> Self
+pub fn TextBoxStyle::validate(Self) -> Result[Unit, String]
+pub fn TextBoxStyle::with_dpi(Self, Int32) -> Self
+pub fn TextBoxStyle::with_max_size(Self, Double, Double) -> Self
+
+// Type aliases
+
+// Traits
