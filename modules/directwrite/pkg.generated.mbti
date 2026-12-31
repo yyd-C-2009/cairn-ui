@@ -44,9 +44,27 @@ pub(all) struct HitTestRangeResult {
   needed_count : Int32
 }
 
+pub(all) struct LayoutExtMetrics {
+  width : Double
+  width_including_trailing : Double
+  height : Double
+  layout_width : Double
+  layout_height : Double
+  line_count : Int32
+}
+
 pub(all) struct LayoutHandle {
   slot : Int32
   generation : Int32
+}
+
+pub(all) struct LayoutLineMetric {
+  length : Int32
+  trailing_whitespace_length : Int32
+  newline_length : Int32
+  height : Double
+  baseline : Double
+  is_trimmed : Bool
 }
 
 type TextEngine
@@ -56,6 +74,11 @@ pub fn TextEngine::hit_test_point(Self, String, Double, Double, Double, Double) 
 pub fn TextEngine::hit_test_text_position(Self, String, Double, Double, Int32, Bool) -> Result[HitTestCaret, String]
 pub fn TextEngine::hit_test_text_range(Self, String, Double, Double, Int32, Int32, Double, Double) -> Result[HitTestRangeResult, String]
 pub fn TextEngine::is_closed(Self) -> Bool
+pub fn TextEngine::layout_ext_metrics(Self, LayoutHandle) -> Result[LayoutExtMetrics, String]
+pub fn TextEngine::layout_hit_test_point(Self, LayoutHandle, Double, Double) -> Result[HitTestPoint, String]
+pub fn TextEngine::layout_hit_test_text_position(Self, LayoutHandle, Int32, Bool) -> Result[HitTestCaret, String]
+pub fn TextEngine::layout_hit_test_text_range(Self, LayoutHandle, Int32, Int32, Double, Double) -> Result[HitTestRangeResult, String]
+pub fn TextEngine::layout_line_metrics(Self, LayoutHandle, Int32) -> Result[Array[LayoutLineMetric], String]
 pub fn TextEngine::layout_metrics(Self, LayoutHandle) -> Result[@contracts.TextLayout, String]
 pub fn TextEngine::new() -> Result[Self, String]
 pub fn TextEngine::release_layout(Self, LayoutHandle) -> Result[Unit, String]

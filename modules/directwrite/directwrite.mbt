@@ -473,3 +473,248 @@ pub impl @c.Measure for TextEngine with fn measure(
     Err(_) => zero_layout()
   }
 }
+///|
+#borrow(out_d, out_i)
+extern "C" fn layout_ext_metrics_ffi(
+  engine : Int64,
+  slot : Int32,
+  generation : Int32,
+  out_d : FixedArray[Double],
+  out_i : FixedArray[Int32],
+) -> Int32 = "cairn_dwrite_layout_ext_metrics"
+
+///|
+#borrow(out_i, out_d)
+extern "C" fn layout_line_metrics_ffi(
+  engine : Int64,
+  slot : Int32,
+  generation : Int32,
+  max_lines : Int32,
+  out_i : FixedArray[Int32],
+  out_d : FixedArray[Double],
+) -> Int32 = "cairn_dwrite_layout_line_metrics"
+
+///|
+#borrow(out_d, out_i)
+extern "C" fn layout_hit_test_point_ffi(
+  engine : Int64,
+  slot : Int32,
+  generation : Int32,
+  point_x : Double,
+  point_y : Double,
+  out_d : FixedArray[Double],
+  out_i : FixedArray[Int32],
+) -> Int32 = "cairn_dwrite_layout_hit_test_point"
+
+///|
+#borrow(out_d, out_i)
+extern "C" fn layout_hit_test_text_position_ffi(
+  engine : Int64,
+  slot : Int32,
+  generation : Int32,
+  text_position : Int32,
+  trailing_hit : Int32,
+  out_d : FixedArray[Double],
+  out_i : FixedArray[Int32],
+) -> Int32 = "cairn_dwrite_layout_hit_test_text_position"
+
+///|
+#borrow(out_d, out_i)
+extern "C" fn layout_hit_test_text_range_ffi(
+  engine : Int64,
+  slot : Int32,
+  generation : Int32,
+  start : Int32,
+  length : Int32,
+  origin_x : Double,
+  origin_y : Double,
+  max_rects : Int32,
+  out_d : FixedArray[Double],
+  out_i : FixedArray[Int32],
+) -> Int32 = "cairn_dwrite_layout_hit_test_text_range"
+
+///|
+pub(all) struct LayoutExtMetrics {
+  width : Double
+  width_including_trailing : Double
+  height : Double
+  layout_width : Double
+  layout_height : Double
+  line_count : Int32
+}
+
+///|
+pub(all) struct LayoutLineMetric {
+  length : Int32
+  trailing_whitespace_length : Int32
+  newline_length : Int32
+  height : Double
+  baseline : Double
+  is_trimmed : Bool
+}
+
+///|
+/// Extended metrics of a live layout, including the width with trailing
+/// whitespace and the layout box dimensions.
+pub fn TextEngine::layout_ext_metrics(
+  self : TextEngine,
+  handle : LayoutHandle,
+) -> Result[LayoutExtMetrics, String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("layout_ext_metrics failed: TextEngine is closed")
+  }
+  let out_d : FixedArray[Double] = FixedArray::make(5, 0.0)
+  let out_i : FixedArray[Int32] = FixedArray::make(1, 0)
+  let hr = layout_ext_metrics_ffi(raw, handle.slot, handle.generation, out_d, out_i)
+  if hr != 0 {
+    return Err(hresult_error("layout_ext_metrics", hr))
+  }
+  Ok({
+    width: out_d[0],
+    width_including_trailing: out_d[1],
+    height: out_d[2],
+    layout_width: out_d[3],
+    layout_height: out_d[4],
+    line_count: out_i[0],
+  })
+}
+
+///|
+/// Real DirectWrite line metrics (height, baseline, lengths, trimming) of a
+/// live layout. `max_lines` bounds the returned visual lines (1..256).
+pub fn TextEngine::layout_line_metrics(
+  self : TextEngine,
+  handle : LayoutHandle,
+  max_lines : Int32,
+) -> Result[Array[LayoutLineMetric], String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("layout_line_metrics failed: TextEngine is closed")
+  }
+  if max_lines <= 0 || max_lines > 256 {
+    return Err("layout_line_metrics: max_lines out of range")
+  }
+  let out_i : FixedArray[Int32] = FixedArray::make(2 + max_lines * 4, 0)
+  let out_d : FixedArray[Double] = FixedArray::make(max_lines * 2, 0.0)
+  let hr = layout_line_metrics_ffi(raw, handle.slot, handle.generation, max_lines, out_i, out_d)
+  if hr != 0 {
+    return Err(hresult_error("layout_line_metrics", hr))
+  }
+  let actual = out_i[0].max(0).min(max_lines)
+  let out : Array[LayoutLineMetric] = []
+  for i in 0..<actual {
+    out.push({
+      length: out_i[2 + i * 4 + 0],
+      trailing_whitespace_length: out_i[2 + i * 4 + 1],
+      newline_length: out_i[2 + i * 4 + 2],
+      height: out_d[i * 2 + 0],
+      baseline: out_d[i * 2 + 1],
+      is_trimmed: out_i[2 + i * 4 + 3] != 0,
+    })
+  }
+  Ok(out)
+}
+
+///|
+pub fn TextEngine::layout_hit_test_point(
+  self : TextEngine,
+  handle : LayoutHandle,
+  point_x : Double,
+  point_y : Double,
+) -> Result[HitTestPoint, String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("layout_hit_test_point failed: TextEngine is closed")
+  }
+  let out_d : FixedArray[Double] = FixedArray::make(4, 0.0)
+  let out_i : FixedArray[Int32] = FixedArray::make(4, 0)
+  let hr = layout_hit_test_point_ffi(raw, handle.slot, handle.generation, point_x, point_y, out_d, out_i)
+  if hr != 0 {
+    return Err(hresult_error("layout_hit_test_point", hr))
+  }
+  Ok({
+    text_position: out_i[0],
+    length: out_i[1],
+    is_trailing_hit: out_i[2] != 0,
+    is_inside: out_i[3] != 0,
+    rect: { x: out_d[0], y: out_d[1], w: out_d[2], h: out_d[3] },
+  })
+}
+
+///|
+pub fn TextEngine::layout_hit_test_text_position(
+  self : TextEngine,
+  handle : LayoutHandle,
+  text_position : Int32,
+  trailing_hit : Bool,
+) -> Result[HitTestCaret, String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("layout_hit_test_text_position failed: TextEngine is closed")
+  }
+  let out_d : FixedArray[Double] = FixedArray::make(6, 0.0)
+  let out_i : FixedArray[Int32] = FixedArray::make(4, 0)
+  let hr = layout_hit_test_text_position_ffi(
+    raw, handle.slot, handle.generation, text_position,
+    if trailing_hit { 1 } else { 0 }, out_d, out_i,
+  )
+  if hr != 0 {
+    return Err(hresult_error("layout_hit_test_text_position", hr))
+  }
+  Ok({
+    point_x: out_d[0],
+    point_y: out_d[1],
+    rect: { x: out_d[2], y: out_d[3], w: out_d[4], h: out_d[5] },
+    text_position: out_i[0],
+    length: out_i[1],
+    bidi_level: out_i[2],
+    is_text: out_i[3] != 0,
+  })
+}
+
+///|
+pub fn TextEngine::layout_hit_test_text_range(
+  self : TextEngine,
+  handle : LayoutHandle,
+  start : Int32,
+  length : Int32,
+  origin_x : Double,
+  origin_y : Double,
+) -> Result[HitTestRangeResult, String] {
+  let raw = self.raw.val
+  if raw == 0L {
+    return Err("layout_hit_test_text_range failed: TextEngine is closed")
+  }
+  let max_rects = 32
+  let out_d : FixedArray[Double] = FixedArray::make(max_rects * 4, 0.0)
+  let out_i : FixedArray[Int32] = FixedArray::make(2 + max_rects * 2, 0)
+  let hr = layout_hit_test_text_range_ffi(
+    raw, handle.slot, handle.generation, start, length, origin_x, origin_y,
+    max_rects, out_d, out_i,
+  )
+  if hr != 0 {
+    return Err(hresult_error("layout_hit_test_text_range", hr))
+  }
+  let actual = out_i[0].max(0).min(max_rects)
+  let rects : Array[@c.Rect] = []
+  let positions : Array[Int32] = []
+  let lengths : Array[Int32] = []
+  for i in 0..<actual {
+    rects.push({
+      x: out_d[i * 4 + 0],
+      y: out_d[i * 4 + 1],
+      w: out_d[i * 4 + 2],
+      h: out_d[i * 4 + 3],
+    })
+    positions.push(out_i[2 + i * 2 + 0])
+    lengths.push(out_i[2 + i * 2 + 1])
+  }
+  Ok({
+    rects,
+    text_positions: positions,
+    text_lengths: lengths,
+    actual_count: out_i[0],
+    needed_count: out_i[1],
+  })
+}

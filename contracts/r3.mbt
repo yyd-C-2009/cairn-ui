@@ -449,3 +449,66 @@ pub fn r3_positive_finite(value : Double, name : String) -> Result[Double, Strin
   }
   Ok(value)
 }
+///|
+/// Metrics of one laid-out text run. `width_including_trailing` includes
+/// trailing whitespace (unlike the visible-ink width). All values are DIP.
+pub(all) struct TextLayoutMetrics {
+  width_including_trailing : Double
+  height : Double
+  baseline : Double
+  line_count : Int32
+}
+
+///|
+/// One visual line metric from the real text layout engine.
+pub(all) struct TextLayoutMetric {
+  length_utf16 : Int32
+  trailing_whitespace_utf16 : Int32
+  newline_utf16 : Int32
+  height : Double
+  baseline : Double
+  is_trimmed : Bool
+}
+
+///|
+/// Caret geometry for a UTF-16 position on a laid-out text run.
+pub(all) struct TextLayoutCaret {
+  point_x : Double
+  point_y : Double
+  rect : Rect
+  text_position : Int32
+  length : Int32
+  bidi_level : Int32
+  is_text : Bool
+}
+
+///|
+/// One selection/fill rectangle returned for a UTF-16 range on a layout.
+pub(all) struct TextLayoutRange {
+  rect : Rect
+  text_position : Int32
+  length : Int32
+}
+
+///|
+/// Hit test result on a laid-out text run (UTF-16 positions).
+pub(all) struct TextLayoutHit {
+  text_position : Int32
+  length : Int32
+  is_trailing_hit : Bool
+  is_inside : Bool
+  rect : Rect
+}
+
+///|
+/// Single text-layout source shared by drawing, hit testing, caret and
+/// selection geometry, composition placement and candidate positioning.
+/// Production uses IDWriteTextLayout for every operation with identical font,
+/// size, locale and wrapping; the layout width is the editor viewport width.
+pub(open) trait TextLayoutEngine {
+  fn layout_metrics(Self, String, Double, Double) -> Result[TextLayoutMetrics, String]
+  fn layout_line_metrics(Self, String, Double, Double) -> Result[Array[TextLayoutMetric], String]
+  fn layout_hit_point(Self, String, Double, Double, Double, Double) -> Result[TextLayoutHit, String]
+  fn layout_caret(Self, String, Double, Double, Int32, Bool) -> Result[TextLayoutCaret, String]
+  fn layout_range(Self, String, Double, Double, Int32, Int32) -> Result[Array[TextLayoutRange], String]
+}

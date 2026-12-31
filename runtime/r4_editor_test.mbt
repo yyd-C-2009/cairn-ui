@@ -45,8 +45,19 @@ test "r4 editor directwrite hit test, clipboard, undo/redo and export count" {
     fail("ctrl+c did not copy selection to clipboard")
   }
   let selected = session.selection_text()
-  if mock.clip_text != selected {
-    fail("clipboard text differs from selection")
+  // The Windows clipboard uses CRLF line endings; the adapter converts LF
+  // document text to CRLF on write and back to LF on read.
+  let mut expected_win = ""
+  let mut win_first = true
+  for part in selected.split("\n") {
+    if !win_first {
+      expected_win = expected_win + "\r\n"
+    }
+    win_first = false
+    expected_win = expected_win + part.to_string()
+  }
+  if mock.clip_text != expected_win {
+    fail("clipboard text differs from selection: \{mock.clip_text}")
   }
   ignore(session.key(35, true, false, 700L))
   ignore(session.key(86, true, false, 800L))
@@ -293,5 +304,199 @@ test "r4 editor ime host composition, dedupe, candidate px and lifecycle" {
   }
   if !text.has_prefix("中中中好") {
     fail("ime committed text mismatch: " + text)
+  }
+}
+///|
+fn r4_dw_layout_width(
+  engine : @directwrite.TextEngine,
+  text : String,
+  font_size : Double,
+  max_width : Double,
+) -> Double raise {
+  let layout = R4DwriteLayoutEngine::new(engine)
+  defer layout.close()
+  let lref : &@c.TextLayoutEngine = layout
+  match lref.layout_metrics(text, font_size, max_width) {
+    Ok(m) => m.width_including_trailing
+    Err(e) => fail("layout metrics failed: " + e)
+  }
+}
+
+///|
+test "r4 editor layout whitespace caret hit test and dpi consistency" {
+  let engine = match @directwrite.TextEngine::new() {
+    Err(e) => fail("text engine create failed: " + e)
+    Ok(e) => e
+  }
+  let mock = @system_services.MockSystemProvider::new()
+  let clip = R4ClipboardAdapter::new(mock)
+  let clip_iface : &@c.Clipboard = clip
+  let cases = [
+    "", " ", "     ", "a ", "a    ", "    a", "a    b", "a\tb",
+    "中文  English", "中文    ", "😀  abc", "e\u{301}  a",
+  ]
+  let session = match R4EditorSession::new("", engine, clip_iface, 15.0, 120.0, 900.0, 96) {
+    Err(e) => fail("session create failed: " + e)
+    Ok(s) => s
+  }
+  defer session.dispose()
+  for text in cases {
+    // Replace content: Ctrl+A then Backspace for empty, or type the case.
+    ignore(session.key(65, true, false, 0L))
+    ignore(session.key(8, false, false, 0L))
+    if text.length() > 0 {
+      ignore(session.text_input(text, 0L))
+    }
+    if session.text() != text {
+      fail("set text mismatch for '\{text}': '\{session.text()}'")
+    }
+    ignore(session.key(36, false, false, 0L))
+    let full_w = r4_dw_layout_width(engine, text, 15.0, 900.0)
+    let mut prev_x = -1.0
+    let mut steps = 0
+    while steps < @c.r3_grapheme_boundaries(text).length() {
+      let caret = session.caret()
+      let rect = session.cursor_rect()
+      if rect.h <= 0.0 {
+        fail("empty caret height for '\{text}' at \{caret}")
+      }
+      if caret > 0 && text.length() > 0 {
+        if rect.x < prev_x - 0.01 {
+          fail(
+            "caret x moved backwards for '\{text}' at \{caret}: \{rect.x} < \{prev_x}",
+          )
+        }
+        if text == " " || text == "     " || text == "a    " ||
+          text == "中文    " || text == "😀  abc" {
+          if caret > 1 && rect.x <= prev_x + 0.01 {
+            fail(
+              "space caret did not advance for '\{text}' at \{caret}: \{rect.x} prev=\{prev_x}",
+            )
+          }
+        }
+      }
+      prev_x = rect.x
+      // position -> caret rect -> hit test must return the same logical offset.
+      let hit_x = rect.x + 0.25
+      let hit_y = rect.y + rect.h * 0.5
+      session.pointer_down(hit_x, hit_y)
+      let hit = session.caret()
+      if hit != caret {
+        fail(
+          "hit test roundtrip failed for '\{text}' caret=\{caret} rect.x=\{rect.x} y=\{rect.y} h=\{rect.h} hit=\{hit}",
+        )
+      }
+      ignore(session.key(39, false, false, 0L))
+      steps = steps + 1
+    }
+    // End-of-line caret must include trailing whitespace in the layout width.
+    let end_rect = session.cursor_rect()
+    if (end_rect.x - full_w).abs() > 1.0 {
+      fail(
+        "end caret x=\{end_rect.x} differs from layout width including trailing whitespace=\{full_w} for '\{text}'",
+      )
+    }
+  }
+  // DPI changes (96/120/144/168/192) keep DIP caret geometry identical and
+  // invalidate the geometry cache.
+  ignore(session.key(65, true, false, 0L))
+  ignore(session.key(8, false, false, 0L))
+  ignore(session.text_input("a    b", 0L))
+  ignore(session.key(36, false, false, 0L))
+  for _ in 0..<3 {
+    ignore(session.key(39, false, false, 0L))
+  }
+  let base_rect = session.cursor_rect()
+  let base_inv = session.geometry_invalidations()
+  for dpi in [120, 144, 168, 192, 96] {
+    match session.set_viewport(900.0, dpi, 120.0) {
+      Err(e) => fail("set viewport dpi failed: " + e)
+      Ok(_) => ()
+    }
+    let rect = session.cursor_rect()
+    if (rect.x - base_rect.x).abs() > 0.01 || (rect.y - base_rect.y).abs() > 0.01 ||
+      (rect.h - base_rect.h).abs() > 0.01 {
+      fail(
+        "DPI \{dpi} changed DIP caret geometry: x=\{rect.x} y=\{rect.y} h=\{rect.h} base=\{base_rect.x}",
+      )
+    }
+  }
+  if session.geometry_invalidations() <= base_inv {
+    fail("DPI/viewport changes did not invalidate geometry")
+  }
+  // Layout handles are cached and released on dispose.
+  if session.cached_layout_count() <= 0 {
+    fail("expected cached DirectWrite layouts for current lines")
+  }
+}
+///|
+test "r4 editor fixed-seed 1000 random text positioning roundtrip" {
+  let engine = match @directwrite.TextEngine::new() {
+    Err(e) => fail("text engine create failed: " + e)
+    Ok(e) => e
+  }
+  let mock = @system_services.MockSystemProvider::new()
+  let clip = R4ClipboardAdapter::new(mock)
+  let clip_iface : &@c.Clipboard = clip
+  let session = match R4EditorSession::new("a", engine, clip_iface, 15.0, 120.0, 900.0, 96) {
+    Err(e) => fail("session create failed: " + e)
+    Ok(s) => s
+  }
+  defer session.dispose()
+  let alphabet = ["a", "b", " ", "中", "😀", "e\u{301}", "\t"]
+  let dpis = [96, 120, 144, 168, 192]
+  let mut state = 12345
+  for case_idx in 0..<1000 {
+    state = (state * 103 + 12345) % 1000003
+    let len = 1 + (state / 7) % 10
+    let sb = StringBuilder::new()
+    for k in 0..<len {
+      state = (state * 103 + 12345) % 1000003
+      let pick = (state / 13) % alphabet.length()
+      sb.write_string(alphabet[pick])
+      let _ = k
+    }
+    let text = sb.to_string()
+    if case_idx % 50 == 0 {
+      let dpi = dpis[(case_idx / 50) % 5]
+      match session.set_viewport(900.0, dpi, 120.0) {
+        Err(e) => fail("random set viewport failed: " + e)
+        Ok(_) => ()
+      }
+    }
+    ignore(session.key(65, true, false, 0L))
+    ignore(session.text_input(text, 0L))
+    if session.text() != text {
+      fail(
+        "random case \{case_idx} set text mismatch expected_len=\{text.length()} actual_len=\{session.text().length()} expected='\{text}' actual='\{session.text()}'",
+      )
+    }
+    ignore(session.key(36, false, false, 0L))
+    let bounds = @c.r3_grapheme_boundaries(text)
+    let target_idx = (state / 17) % bounds.length()
+    for _ in 0..<target_idx {
+      ignore(session.key(39, false, false, 0L))
+    }
+    let caret = session.caret()
+    let rect = session.cursor_rect()
+    if rect.h <= 0.0 {
+      fail("random case \{case_idx} caret height non-positive for '\{text}'")
+    }
+    // Hit test at the caret's leading edge (+0.25 DIP) must return the same
+    // logical position after grapheme snapping.
+    session.pointer_down(rect.x + 0.25, rect.y + rect.h * 0.5)
+    if session.caret() != caret {
+      fail(
+        "random case \{case_idx} hit roundtrip failed for '\{text}' caret=\{caret} hit=\{session.caret()} text_len=\{text.length()}",
+      )
+    }
+    if target_idx == bounds.length() - 1 {
+      let full_w = r4_dw_layout_width(engine, text, 15.0, 900.0)
+      if (rect.x - full_w).abs() > 1.0 {
+        fail(
+          "random case \{case_idx} end caret x=\{rect.x} vs layout width=\{full_w} text='\{text}'",
+        )
+      }
+    }
   }
 }

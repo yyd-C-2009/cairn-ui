@@ -53,6 +53,45 @@ impl @c.LineHitTester for NoNativeHit with fn hit_line(_, _, _, _) {
 }
 
 ///|
+priv struct NoTextLayout {
+  dummy : Int32
+}
+
+///|
+impl @c.TextLayoutEngine for NoTextLayout with fn layout_metrics(_, _, _, _) {
+  Err("text layout engine not configured")
+}
+
+///|
+impl @c.TextLayoutEngine for NoTextLayout with fn layout_line_metrics(_, _, _, _) {
+  Err("text layout engine not configured")
+}
+
+///|
+impl @c.TextLayoutEngine for NoTextLayout with fn layout_hit_point(_, _, _, _, _, _) {
+  Err("text layout engine not configured")
+}
+
+///|
+impl @c.TextLayoutEngine for NoTextLayout with fn layout_caret(_, _, _, _, _, _) {
+  Err("text layout engine not configured")
+}
+
+///|
+impl @c.TextLayoutEngine for NoTextLayout with fn layout_range(_, _, _, _, _, _) {
+  Err("text layout engine not configured")
+}
+
+///|
+priv struct EditorLineLayout {
+  start_utf16 : Int32
+  end_utf16 : Int32
+  height : Double
+  width : Double
+  line_count : Int32
+}
+
+///|
 pub struct Editor {
   priv store : &@c.TextStore
   priv clipboard : &@c.Clipboard
@@ -76,6 +115,11 @@ pub struct Editor {
   priv mut cache_dpi : Int32
   priv mut cached_line_height : Double
   priv mut dragging : Bool
+  priv layout : &@c.TextLayoutEngine
+  priv mut use_layout : Bool
+  priv line_layout_cache : Map[Int32, EditorLineLayout]
+  priv line_height_override : Map[Int32, Double]
+  priv mut cached_default_line_h : Double
 }
 
 ///|
@@ -84,6 +128,33 @@ pub fn Editor::new_with_hit_tester(
   clipboard : &@c.Clipboard,
   measure : &@c.Measure,
   hit_tester : &@c.LineHitTester,
+  font_size : Double,
+  viewport_h : Double,
+) -> Result[Editor, String] {
+  let no_layout = NoTextLayout::{ dummy: 0 }
+  let layout : &@c.TextLayoutEngine = no_layout
+  match
+    Editor::new_with_layout(
+      store, clipboard, measure, hit_tester, layout, font_size, viewport_h,
+    ) {
+    Ok(e) => {
+      e.use_layout = false
+      Ok(e)
+    }
+    Err(err) => Err(err)
+  }
+}
+
+///|
+/// Creates an editor backed by a single `TextLayoutEngine` (production uses
+/// the real DirectWrite IDWriteTextLayout). All caret, selection and pointer
+/// geometry then comes from that same layout source instead of prefix sums.
+pub fn Editor::new_with_layout(
+  store : &@c.TextStore,
+  clipboard : &@c.Clipboard,
+  measure : &@c.Measure,
+  hit_tester : &@c.LineHitTester,
+  layout : &@c.TextLayoutEngine,
   font_size : Double,
   viewport_h : Double,
 ) -> Result[Editor, String] {
@@ -117,6 +188,11 @@ pub fn Editor::new_with_hit_tester(
     cache_dpi: 96,
     cached_line_height: 0.0,
     dragging: false,
+    layout,
+    use_layout: true,
+    line_layout_cache: Map([]),
+    line_height_override: Map([]),
+    cached_default_line_h: 0.0,
   })
 }
 
@@ -239,12 +315,27 @@ pub fn Editor::set_layout_metrics(
     self.cache_width = width
     self.cache_dpi = dpi
     self.line_cache.clear()
+    self.line_layout_cache.clear()
+    self.line_height_override.clear()
+    self.cached_default_line_h = 0.0
   }
   Ok(())
 }
 
 ///|
+fn Editor::layout_max_width(self : Editor) -> Double {
+  if self.cache_width > 0.0 {
+    self.cache_width
+  } else {
+    0.0
+  }
+}
+
+///|
 fn Editor::editor_line_height(self : Editor) -> Double {
+  if self.use_layout {
+    return self.editor_default_line_height()
+  }
   if self.cached_line_height > 0.0 {
     return self.cached_line_height
   }
@@ -255,10 +346,44 @@ fn Editor::editor_line_height(self : Editor) -> Double {
 }
 
 ///|
+/// Default line height from the real layout engine line metrics (the layout
+/// of a representative line with the same font, size, locale and wrapping).
+fn Editor::editor_default_line_height(self : Editor) -> Double {
+  if self.cached_default_line_h > 0.0 {
+    return self.cached_default_line_h
+  }
+  let mut h = 0.0
+  match
+    self.layout.layout_line_metrics("Ag", self.font_size, 0.0) {
+    Ok(metrics) =>
+      if metrics.length() > 0 && metrics[0].height > 0.0 {
+        h = metrics[0].height
+      }
+    Err(_) => ()
+  }
+  if h <= 0.0 {
+    match self.layout.layout_metrics("Ag", self.font_size, 0.0) {
+      Ok(m) => if m.height > 0.0 { h = m.height }
+      Err(_) => ()
+    }
+  }
+  if h <= 0.0 {
+    h = self.font_size * 1.25
+  }
+  self.cached_default_line_h = h
+  h
+}
+
+///|
 fn Editor::sync_line_cache(self : Editor) -> Unit {
   let rev = self.store.revision()
   if rev != self.cache_revision || self.font_size != self.cache_font_size {
     self.line_cache.clear()
+    self.line_layout_cache.clear()
+    self.line_height_override.clear()
+    if self.font_size != self.cache_font_size {
+      self.cached_default_line_h = 0.0
+    }
     self.cache_revision = rev
     self.cache_font_size = self.font_size
   }
@@ -267,6 +392,8 @@ fn Editor::sync_line_cache(self : Editor) -> Unit {
 ///|
 fn Editor::invalidate_all_lines(self : Editor) -> Unit {
   self.line_cache.clear()
+  self.line_layout_cache.clear()
+  self.line_height_override.clear()
   self.cache_revision = self.store.revision()
 }
 
@@ -280,9 +407,13 @@ fn Editor::invalidate_after_change(
   let new_count = self.store.line_count()
   if new_count != old_line_count {
     self.line_cache.clear()
+    self.line_layout_cache.clear()
+    self.line_height_override.clear()
   } else {
     for l in affected_start_line..=affected_end_line {
       self.line_cache.remove(l)
+      self.line_layout_cache.remove(l)
+      self.line_height_override.remove(l)
     }
   }
   self.cache_revision = self.store.revision()
@@ -447,6 +578,267 @@ fn Editor::line_geometry_cached(
 }
 
 ///|
+/// Real layout metrics for one logical line (including wrapped visual lines).
+/// Cached per line and invalidated on line edits / metric changes.
+fn Editor::line_layout_info(
+  self : Editor,
+  line : Int32,
+) -> Result[EditorLineLayout, String] {
+  let (start, end) = self.line_bounds(line)
+  if !self.use_layout {
+    return Ok({
+      start_utf16: start,
+      end_utf16: end,
+      height: self.editor_line_height(),
+      width: 0.0,
+      line_count: 1,
+    })
+  }
+  self.sync_line_cache()
+  match self.line_layout_cache.get(line) {
+    Some(info) =>
+      if info.start_utf16 == start && info.end_utf16 == end {
+        return Ok(info)
+      }
+    None => ()
+  }
+  let text = self.read_line_string(line)
+  let m = match
+    self.layout.layout_metrics(text, self.font_size, self.layout_max_width()) {
+    Err(e) => return Err(e)
+    Ok(v) => v
+  }
+  let def_h = self.editor_default_line_height()
+  let h = if m.height > 0.0 { m.height } else { def_h }
+  let lc = if m.line_count > 0 { m.line_count } else { 1 }
+  let info : EditorLineLayout = {
+    start_utf16: start,
+    end_utf16: end,
+    height: h,
+    width: m.width_including_trailing,
+    line_count: lc,
+  }
+  self.line_layout_cache.set(line, info)
+  if (h - def_h).abs() > 0.001 {
+    self.line_height_override.set(line, h)
+  } else {
+    self.line_height_override.remove(line)
+  }
+  Ok(info)
+}
+
+///|
+/// Content-space top y (DIP, without scroll) of a logical line.
+pub fn Editor::line_y(self : Editor, line : Int32) -> Double {
+  if !self.use_layout {
+    return line.to_double() * self.editor_line_height()
+  }
+  let def_h = self.editor_default_line_height()
+  let mut y = line.to_double() * def_h
+  for k, v in self.line_height_override {
+    if k < line {
+      y = y + (v - def_h)
+    }
+  }
+  y
+}
+
+///|
+/// Total measured height of one logical line (includes wrapped visual lines).
+pub fn Editor::line_height_for(self : Editor, line : Int32) -> Double {
+  match self.line_layout_info(line) {
+    Ok(info) => info.height
+    Err(_) => self.editor_line_height()
+  }
+}
+
+///|
+fn Editor::line_at_y(self : Editor, y : Double, count : Int32) -> Int32 {
+  if count <= 1 {
+    return 0
+  }
+  if !self.use_layout {
+    let h = self.editor_line_height()
+    return (y / h).floor().to_int().max(0).min(count - 1)
+  }
+  let mut lo = 0
+  let mut hi = count - 1
+  while lo < hi {
+    let mid = lo + (hi - lo + 1) / 2
+    if self.line_y(mid) <= y {
+      lo = mid
+    } else {
+      hi = mid - 1
+    }
+  }
+  lo.max(0).min(count - 1)
+}
+
+///|
+pub fn Editor::line_index_at_y(self : Editor, y : Double) -> Int32 {
+  let count = self.store.line_count().max(1)
+  self.line_at_y(y, count)
+}
+
+///|
+/// Caret geometry within a logical line from the single layout source:
+/// returns (x, local_y, height) in line-local DIP.
+fn Editor::layout_caret_xy(
+  self : Editor,
+  line : Int32,
+  rel : Int32,
+) -> Result[(Double, Double, Double), String] {
+  if !self.use_layout {
+    let geom = match self.line_geometry_cached(line) {
+      Err(e) => return Err(e)
+      Ok(g) => g
+    }
+    let r = rel.max(0).min(geom.end_utf16 - geom.start_utf16)
+    let mut x = 0.0
+    for i in 0..<geom.offsets.length() {
+      if geom.offsets[i] <= r {
+        x = geom.xs[i]
+      }
+    }
+    let h = if geom.height > 0.0 {
+      geom.height
+    } else {
+      self.editor_line_height()
+    }
+    return Ok((x, 0.0, h))
+  }
+  let info = match self.line_layout_info(line) {
+    Err(e) => return Err(e)
+    Ok(v) => v
+  }
+  let text = self.read_line_string(line)
+  let line_len = info.end_utf16 - info.start_utf16
+  let r = rel.max(0).min(line_len)
+  let caret = match
+    self.layout.layout_caret(
+      text, self.font_size, self.layout_max_width(), r, false,
+    ) {
+    Err(e) => return Err(e)
+    Ok(c) => c
+  }
+  let def_h = self.editor_default_line_height()
+  let h = if caret.rect.h > 0.0 {
+    caret.rect.h
+  } else if info.height > 0.0 {
+    info.height
+  } else {
+    def_h
+  }
+  let max_local_y = (info.height - h).max(0.0)
+  let local_y = caret.point_y.max(0.0).min(max_local_y)
+  Ok((caret.point_x, local_y, h))
+}
+
+///|
+/// Selection rectangles for one logical line in editor viewport coordinates
+/// (including scroll and wrapped visual lines).
+pub fn Editor::selection_rects_line(
+  self : Editor,
+  line : Int32,
+) -> Array[@c.Rect] {
+  let out : Array[@c.Rect] = []
+  let sel = self.selection()
+  if sel.is_empty() {
+    return out
+  }
+  let (start, end) = self.line_bounds(line)
+  let s = sel.start_utf16.max(start)
+  let e = sel.end_utf16.min(end)
+  if e <= s {
+    return out
+  }
+  let y_top = self.line_y(line) - self.scroll_y
+  if !self.use_layout {
+    match self.line_geometry_cached(line) {
+      Ok(geom) => {
+        let rel_s = s - start
+        let rel_e = e - start
+        let mut x0 = 0.0
+        let mut x1 = 0.0
+        for i in 0..<geom.offsets.length() {
+          if geom.offsets[i] <= rel_s {
+            x0 = geom.xs[i]
+          }
+          if geom.offsets[i] <= rel_e {
+            x1 = geom.xs[i]
+          }
+        }
+        let h = if geom.height > 0.0 {
+          geom.height
+        } else {
+          self.editor_line_height()
+        }
+        out.push({ x: x0, y: y_top, w: (x1 - x0).max(1.0), h })
+      }
+      Err(_) => ()
+    }
+    return out
+  }
+  let text = self.read_line_string(line)
+  let rel_s = s - start
+  let rel_e = e - start
+  let ranges = match
+    self.layout.layout_range(
+      text,
+      self.font_size,
+      self.layout_max_width(),
+      rel_s,
+      rel_e - rel_s,
+    ) {
+    Err(_) => []
+    Ok(r) => r
+  }
+  let def_h = self.editor_default_line_height()
+  if ranges.length() == 0 {
+    out.push({ x: 0.0, y: y_top, w: 1.0, h: def_h })
+    return out
+  }
+  for r in ranges {
+    let h = if r.rect.h > 0.0 { r.rect.h } else { def_h }
+    out.push({
+      x: r.rect.x,
+      y: y_top + r.rect.y,
+      w: r.rect.w.max(1.0),
+      h,
+    })
+  }
+  out
+}
+
+///|
+/// Layout metrics for the current pre-edit string (width including trailing
+/// spaces, height), used to draw composition text consistently.
+pub fn Editor::preedit_layout_metrics(self : Editor) -> (Double, Double) {
+  if self.preedit.length() == 0 {
+    return (0.0, 0.0)
+  }
+  if !self.use_layout {
+    let m = self.measure.measure(self.preedit, self.font_size, 0.0)
+    let h = if m.height > 0.0 { m.height } else { self.editor_line_height() }
+    return (m.width, h)
+  }
+  let def_h = self.editor_default_line_height()
+  match
+    self.layout.layout_metrics(
+      self.preedit, self.font_size, self.layout_max_width(),
+    ) {
+    Ok(m) => {
+      let h = if m.height > 0.0 { m.height } else { def_h }
+      (m.width_including_trailing, h)
+    }
+    Err(_) => {
+      let units = @c.r3_utf16_len(self.preedit).to_double()
+      (units * self.font_size * 0.5, def_h)
+    }
+  }
+}
+
+///|
 fn Editor::set_caret(self : Editor, offset : Int32, extended : Bool) -> Unit {
   let clamped = self.snap_utf16_offset(offset, offset >= self.focus)
   if !extended {
@@ -513,8 +905,33 @@ fn Editor::move_vertical(self : Editor, dir : Int32, extended : Bool) -> Unit {
   let line = self.store.line_of_offset(self.focus).max(0).min(count - 1)
   let target_line = (line + dir).max(0).min(count - 1)
   let (cur_start, cur_end) = self.line_bounds(line)
-  let col = (self.focus - cur_start).max(0).min(cur_end - cur_start)
   let (tgt_start, tgt_end) = self.line_bounds(target_line)
+  if self.use_layout {
+    let rel = (self.focus - cur_start).max(0).min(cur_end - cur_start)
+    let x = match self.layout_caret_xy(line, rel) {
+      Ok(v) => v.0
+      Err(_) => 0.0
+    }
+    let target_text = self.read_line_string(target_line)
+    let line_len = (tgt_end - tgt_start).max(0)
+    let raw = match
+      self.layout.layout_hit_point(
+        target_text, self.font_size, self.layout_max_width(), x, 0.0,
+      ) {
+      Ok(h) =>
+        if h.is_trailing_hit {
+          h.text_position + h.length
+        } else {
+          h.text_position
+        }
+      Err(_) => 0
+    }
+    let desired = tgt_start + raw.max(0).min(line_len)
+    let snapped = self.snap_grapheme_offset(target_line, desired)
+    self.set_caret(snapped, extended)
+    return
+  }
+  let col = (self.focus - cur_start).max(0).min(cur_end - cur_start)
   let desired = (tgt_start + col).min(tgt_end)
   let snapped = self.snap_grapheme_offset(target_line, desired)
   self.set_caret(snapped, extended)
@@ -728,6 +1145,19 @@ fn Editor::handle_text_input(self : Editor, input : String) -> Result[Bool, Stri
   if input.length() == 0 {
     return Ok(false)
   }
+  // Reject shortcut control characters (Ctrl+C/V/X etc. may also arrive as
+  // WM_CHAR) while allowing tabs and newlines from paste/multi-line input.
+  let mut plain_control = true
+  for ch in input {
+    let cp = ch.to_int()
+    if cp >= 0x20 || cp == 9 || cp == 10 || cp == 13 {
+      plain_control = false
+      break
+    }
+  }
+  if plain_control {
+    return Ok(false)
+  }
   match self.delete_selection_or(input) {
     Err(e) => Err(e)
     Ok(changed) => Ok(changed)
@@ -772,6 +1202,30 @@ fn Editor::handle_ime(self : Editor, ev : @c.ImeEvent) -> Result[Bool, String] {
 ///|
 fn Editor::pointer_offset_at(self : Editor, x : Double, y : Double) -> Int32? {
   let count = self.store.line_count().max(1)
+  if self.use_layout {
+    let content_y = y + self.scroll_y
+    let line = self.line_at_y(content_y, count)
+    let top = self.line_y(line)
+    let local_y = (content_y - top).max(0.0)
+    let (start, end) = self.line_bounds(line)
+    let text = self.read_line_string(line)
+    let hit = match
+      self.layout.layout_hit_point(
+        text, self.font_size, self.layout_max_width(), x, local_y,
+      ) {
+      Ok(h) => h
+      Err(_) => return None
+    }
+    let raw = if hit.is_trailing_hit {
+      hit.text_position + hit.length
+    } else {
+      hit.text_position
+    }
+    let line_len = (end - start).max(0)
+    let desired = start + raw.max(0).min(line_len)
+    let snapped = self.snap_grapheme_offset(line, desired)
+    return Some(snapped.max(start).min(end))
+  }
   let line_h = self.editor_line_height()
   let content_y = y + self.scroll_y
   let line = ((content_y / line_h).floor().to_int()).max(0).min(count - 1)
@@ -847,8 +1301,8 @@ pub fn Editor::cancel_pointer_drag(self : Editor) -> Unit {
 fn Editor::ensure_cursor_visible(self : Editor) -> Unit {
   let count = self.store.line_count().max(1)
   let line = self.store.line_of_offset(self.focus).max(0).min(count - 1)
-  let line_h = self.editor_line_height()
-  let y = line.to_double() * line_h
+  let y = self.line_y(line)
+  let line_h = self.line_height_for(line).max(1.0)
   if y < self.scroll_y {
     self.scroll_y = y
   }
@@ -864,6 +1318,21 @@ fn Editor::ensure_cursor_visible(self : Editor) -> Unit {
 pub fn Editor::cursor_rect(self : Editor) -> @c.Rect {
   let count = self.store.line_count().max(1)
   let line = self.store.line_of_offset(self.focus).max(0).min(count - 1)
+  let (start, end) = self.line_bounds(line)
+  let top = self.line_y(line)
+  if self.use_layout {
+    let rel = (self.focus - start).max(0).min((end - start).max(0))
+    match self.layout_caret_xy(line, rel) {
+      Ok(v) =>
+        return {
+          x: v.0,
+          y: top + v.1 - self.scroll_y,
+          w: 2.0,
+          h: v.2.max(1.0),
+        }
+      Err(_) => ()
+    }
+  }
   let line_h = self.editor_line_height()
   let mut x = 0.0
   match self.line_geometry_cached(line) {
@@ -881,7 +1350,7 @@ pub fn Editor::cursor_rect(self : Editor) -> @c.Rect {
   }
   {
     x,
-    y: line.to_double() * line_h - self.scroll_y,
+    y: top - self.scroll_y,
     w: 2.0,
     h: line_h,
   }

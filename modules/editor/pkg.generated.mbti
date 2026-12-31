@@ -22,12 +22,18 @@ pub fn Editor::handle_event(Self, EditorEvent, Int64) -> EditorOutcome
 pub fn Editor::history_tokens(Self) -> Int32
 pub fn Editor::is_composing(Self) -> Bool
 pub fn Editor::line_height(Self) -> Double
+pub fn Editor::line_height_for(Self, Int32) -> Double
+pub fn Editor::line_index_at_y(Self, Double) -> Int32
+pub fn Editor::line_y(Self, Int32) -> Double
 pub fn Editor::new(&@contracts.TextStore, &@contracts.Clipboard, &@contracts.Measure, Double, Double) -> Result[Self, String]
 pub fn Editor::new_with_hit_tester(&@contracts.TextStore, &@contracts.Clipboard, &@contracts.Measure, &@contracts.LineHitTester, Double, Double) -> Result[Self, String]
+pub fn Editor::new_with_layout(&@contracts.TextStore, &@contracts.Clipboard, &@contracts.Measure, &@contracts.LineHitTester, &@contracts.TextLayoutEngine, Double, Double) -> Result[Self, String]
 pub fn Editor::preedit(Self) -> String
 pub fn Editor::preedit_cursor(Self) -> Int32
+pub fn Editor::preedit_layout_metrics(Self) -> (Double, Double)
 pub fn Editor::scroll_offset(Self) -> Double
 pub fn Editor::selection(Self) -> @contracts.TextRange
+pub fn Editor::selection_rects_line(Self, Int32) -> Array[@contracts.Rect]
 pub fn Editor::selection_text(Self) -> String
 pub fn Editor::set_layout_metrics(Self, Double, Int32) -> Result[Unit, String]
 pub fn Editor::set_viewport_height(Self, Double) -> Result[Unit, String]

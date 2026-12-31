@@ -180,6 +180,46 @@ pub(all) struct TextLayout {
   lines : Int32
 }
 
+pub(all) struct TextLayoutCaret {
+  point_x : Double
+  point_y : Double
+  rect : Rect
+  text_position : Int32
+  length : Int32
+  bidi_level : Int32
+  is_text : Bool
+}
+
+pub(all) struct TextLayoutHit {
+  text_position : Int32
+  length : Int32
+  is_trailing_hit : Bool
+  is_inside : Bool
+  rect : Rect
+}
+
+pub(all) struct TextLayoutMetric {
+  length_utf16 : Int32
+  trailing_whitespace_utf16 : Int32
+  newline_utf16 : Int32
+  height : Double
+  baseline : Double
+  is_trimmed : Bool
+}
+
+pub(all) struct TextLayoutMetrics {
+  width_including_trailing : Double
+  height : Double
+  baseline : Double
+  line_count : Int32
+}
+
+pub(all) struct TextLayoutRange {
+  rect : Rect
+  text_position : Int32
+  length : Int32
+}
+
 pub(all) struct TextRange {
   start_utf16 : Int32
   end_utf16 : Int32
@@ -227,6 +267,14 @@ pub(open) trait Measure {
 
 pub(open) trait Renderer {
   fn render(Self, FrameSnapshot) -> Result[RenderStats, String]
+}
+
+pub(open) trait TextLayoutEngine {
+  fn layout_metrics(Self, String, Double, Double) -> Result[TextLayoutMetrics, String]
+  fn layout_line_metrics(Self, String, Double, Double) -> Result[Array[TextLayoutMetric], String]
+  fn layout_hit_point(Self, String, Double, Double, Double, Double) -> Result[TextLayoutHit, String]
+  fn layout_caret(Self, String, Double, Double, Int32, Bool) -> Result[TextLayoutCaret, String]
+  fn layout_range(Self, String, Double, Double, Int32, Int32) -> Result[Array[TextLayoutRange], String]
 }
 
 pub(open) trait TextStore {

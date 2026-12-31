@@ -63,6 +63,236 @@ pub impl @c.LineHitTester for R4DwriteHitTester with fn hit_line(
 }
 
 ///|
+/// Production text layout source: caches IDWriteTextLayout handles owned by
+/// the DirectWrite TextEngine and serves metrics, hit testing, caret and range
+/// geometry from those same layouts (identical font/size/locale/wrapping to
+/// the D2D renderer). Cache is bounded; release_all drops every handle.
+pub struct R4DwriteLayoutEngine {
+  priv engine : @directwrite.TextEngine
+  priv layouts : Map[String, @directwrite.LayoutHandle]
+  priv order : Array[String]
+  priv mut closed : Bool
+}
+
+///|
+pub fn R4DwriteLayoutEngine::new(
+  engine : @directwrite.TextEngine,
+) -> R4DwriteLayoutEngine {
+  { engine, layouts: Map([]), order: [], closed: false }
+}
+
+///|
+fn R4DwriteLayoutEngine::release_key(
+  self : R4DwriteLayoutEngine,
+  key : String,
+) -> Unit {
+  match self.layouts.get(key) {
+    Some(h) => {
+      ignore(self.engine.release_layout(h))
+      self.layouts.remove(key)
+    }
+    None => ()
+  }
+}
+
+///|
+pub fn R4DwriteLayoutEngine::release_all(
+  self : R4DwriteLayoutEngine,
+) -> Unit {
+  for key in self.order {
+    self.release_key(key)
+  }
+  self.order.clear()
+}
+
+///|
+pub fn R4DwriteLayoutEngine::cached_count(
+  self : R4DwriteLayoutEngine,
+) -> Int32 {
+  self.layouts.size()
+}
+
+///|
+pub fn R4DwriteLayoutEngine::close(self : R4DwriteLayoutEngine) -> Unit {
+  if !self.closed {
+    self.release_all()
+    self.closed = true
+  }
+}
+
+///|
+fn R4DwriteLayoutEngine::acquire(
+  self : R4DwriteLayoutEngine,
+  text : String,
+  font_size : Double,
+  max_width : Double,
+) -> Result[@directwrite.LayoutHandle, String] {
+  if self.closed {
+    return Err("layout cache closed")
+  }
+  let key = "\{font_size}|\{max_width}|\{text}"
+  match self.layouts.get(key) {
+    Some(h) => Ok(h)
+    None => {
+      // Bounded cache: drop all cached layouts when it grows past 192 entries.
+      if self.order.length() >= 192 {
+        self.release_all()
+      }
+      let h = match self.engine.create_layout(text, font_size, max_width) {
+        Err(e) => return Err(e)
+        Ok(h) => h
+      }
+      self.layouts.set(key, h)
+      self.order.push(key)
+      Ok(h)
+    }
+  }
+}
+
+///|
+pub impl @c.TextLayoutEngine for R4DwriteLayoutEngine with fn layout_metrics(
+  self,
+  text,
+  font_size,
+  max_width,
+) {
+  let h = match self.acquire(text, font_size, max_width) {
+    Err(e) => return Err(e)
+    Ok(h) => h
+  }
+  let ext = match self.engine.layout_ext_metrics(h) {
+    Err(e) => return Err(e)
+    Ok(v) => v
+  }
+  let mut baseline = 0.0
+  match self.engine.layout_line_metrics(h, 1) {
+    Ok(ms) =>
+      if ms.length() > 0 {
+        baseline = ms[0].baseline
+      }
+    Err(_) => ()
+  }
+  Ok({
+    width_including_trailing: ext.width_including_trailing,
+    height: ext.height,
+    baseline,
+    line_count: ext.line_count,
+  })
+}
+
+///|
+pub impl @c.TextLayoutEngine for R4DwriteLayoutEngine with fn layout_line_metrics(
+  self,
+  text,
+  font_size,
+  max_width,
+) {
+  let h = match self.acquire(text, font_size, max_width) {
+    Err(e) => return Err(e)
+    Ok(h) => h
+  }
+  let ms = match self.engine.layout_line_metrics(h, 32) {
+    Err(e) => return Err(e)
+    Ok(v) => v
+  }
+  let out : Array[@c.TextLayoutMetric] = []
+  for m in ms {
+    out.push({
+      length_utf16: m.length,
+      trailing_whitespace_utf16: m.trailing_whitespace_length,
+      newline_utf16: m.newline_length,
+      height: m.height,
+      baseline: m.baseline,
+      is_trimmed: m.is_trimmed,
+    })
+  }
+  Ok(out)
+}
+
+///|
+pub impl @c.TextLayoutEngine for R4DwriteLayoutEngine with fn layout_hit_point(
+  self,
+  text,
+  font_size,
+  max_width,
+  x,
+  y,
+) {
+  let h = match self.acquire(text, font_size, max_width) {
+    Err(e) => return Err(e)
+    Ok(h) => h
+  }
+  match self.engine.layout_hit_test_point(h, x, y) {
+    Err(e) => Err(e)
+    Ok(hit) =>
+      Ok({
+        text_position: hit.text_position,
+        length: hit.length,
+        is_trailing_hit: hit.is_trailing_hit,
+        is_inside: hit.is_inside,
+        rect: hit.rect,
+      })
+  }
+}
+
+///|
+pub impl @c.TextLayoutEngine for R4DwriteLayoutEngine with fn layout_caret(
+  self,
+  text,
+  font_size,
+  max_width,
+  text_position,
+  trailing_hit,
+) {
+  let h = match self.acquire(text, font_size, max_width) {
+    Err(e) => return Err(e)
+    Ok(h) => h
+  }
+  match self.engine.layout_hit_test_text_position(h, text_position, trailing_hit) {
+    Err(e) => Err(e)
+    Ok(c) =>
+      Ok({
+        point_x: c.point_x,
+        point_y: c.point_y,
+        rect: c.rect,
+        text_position: c.text_position,
+        length: c.length,
+        bidi_level: c.bidi_level,
+        is_text: c.is_text,
+      })
+  }
+}
+
+///|
+pub impl @c.TextLayoutEngine for R4DwriteLayoutEngine with fn layout_range(
+  self,
+  text,
+  font_size,
+  max_width,
+  start,
+  length,
+) {
+  let h = match self.acquire(text, font_size, max_width) {
+    Err(e) => return Err(e)
+    Ok(h) => h
+  }
+  match self.engine.layout_hit_test_text_range(h, start, length, 0.0, 0.0) {
+    Err(e) => Err(e)
+    Ok(rr) => {
+      let out : Array[@c.TextLayoutRange] = []
+      for i in 0..<rr.rects.length() {
+        out.push({
+          rect: rr.rects[i],
+          text_position: rr.text_positions[i],
+          length: rr.text_lengths[i],
+        })
+      }
+      Ok(out)
+    }
+  }
+}
+
+///|
 /// Clipboard adapter forwarding the editor clipboard trait to a system
 /// services provider (native Win32 clipboard or isolated mock).
 pub struct R4ClipboardAdapter {
@@ -77,13 +307,65 @@ pub fn R4ClipboardAdapter::new(
 }
 
 ///|
+fn r4_clipboard_normalize_newlines(text : String) -> String {
+  // Windows clipboard convention is CRLF; editor storage uses LF.
+  let sb = StringBuilder::new()
+  let mut pending_cr = false
+  for c in text {
+    let cp = c.to_int()
+    if cp == 13 {
+      if pending_cr {
+        sb.write_char('\n')
+      }
+      pending_cr = true
+    } else if cp == 10 {
+      sb.write_char('\n')
+      pending_cr = false
+    } else {
+      if pending_cr {
+        sb.write_char('\n')
+        pending_cr = false
+      }
+      sb.write_char(c)
+    }
+  }
+  if pending_cr {
+    sb.write_char('\n')
+  }
+  sb.to_string()
+}
+
+///|
+fn r4_clipboard_to_windows_newlines(text : String) -> String {
+  let sb = StringBuilder::new()
+  for c in text {
+    if c == '\n' {
+      sb.write_char('\r')
+      sb.write_char('\n')
+    } else if c != '\r' {
+      sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
 pub impl @c.Clipboard for R4ClipboardAdapter with fn get_text(self) {
-  self.provider.clipboard_get()
+  match self.provider.clipboard_get() {
+    Err(e) => Err(e)
+    Ok(t) => Ok(r4_clipboard_normalize_newlines(t))
+  }
 }
 
 ///|
 pub impl @c.Clipboard for R4ClipboardAdapter with fn set_text(self, text) {
-  self.provider.clipboard_set(text)
+  // System clipboard text uses CRLF; only report success after the real
+  // provider accepted the text (cut deletes selection only on Ok).
+  let win_text = r4_clipboard_to_windows_newlines(text)
+  match self.provider.clipboard_set(win_text) {
+    Err(e) => Err(e)
+    Ok(_) => Ok(())
+  }
 }
 
 ///|
@@ -123,6 +405,7 @@ pub struct R4EditorSession {
   priv mut last_width : Double
   priv mut last_dpi : Int32
   priv measure_calls : Ref[Int32]
+  priv layout_engine : R4DwriteLayoutEngine
   priv mut candidate_offset_x : Double
   priv mut candidate_offset_y : Double
   priv mut last_candidate_px : Int32
@@ -145,8 +428,12 @@ pub fn R4EditorSession::new(
   let measure : &@c.Measure = counter
   let hit = R4DwriteHitTester::new(engine)
   let hit_ref : &@c.LineHitTester = hit
+  let layout_engine = R4DwriteLayoutEngine::new(engine)
+  let layout_ref : &@c.TextLayoutEngine = layout_engine
   let editor = match
-    @ed.Editor::new_with_hit_tester(buffer, clipboard, measure, hit_ref, font_size, viewport_h) {
+    @ed.Editor::new_with_layout(
+      buffer, clipboard, measure, hit_ref, layout_ref, font_size, viewport_h,
+    ) {
     Err(e) => return Err("editor create: " + e)
     Ok(ed) => ed
   }
@@ -170,6 +457,7 @@ pub fn R4EditorSession::new(
     last_width: width,
     last_dpi: dpi,
     measure_calls: calls,
+    layout_engine,
     candidate_offset_x: 0.0,
     candidate_offset_y: 0.0,
     last_candidate_px: dpi,
@@ -759,6 +1047,7 @@ pub fn R4EditorSession::measure_calls(self : R4EditorSession) -> Int32 {
 ///|
 pub fn R4EditorSession::dispose(self : R4EditorSession) -> Unit {
   self.close_ime_host()
+  self.layout_engine.close()
 }
 
 ///|
@@ -780,4 +1069,44 @@ pub fn R4EditorSession::line_end(self : R4EditorSession, line : Int32) -> Int32 
 ///|
 pub fn R4EditorSession::scroll_offset(self : R4EditorSession) -> Double {
   self.editor.scroll_offset()
+}
+
+///|
+pub fn R4EditorSession::line_y(self : R4EditorSession, line : Int32) -> Double {
+  self.editor.line_y(line)
+}
+
+///|
+pub fn R4EditorSession::line_height_for(
+  self : R4EditorSession,
+  line : Int32,
+) -> Double {
+  self.editor.line_height_for(line)
+}
+
+///|
+pub fn R4EditorSession::line_at_y(self : R4EditorSession, y : Double) -> Int32 {
+  self.editor.line_index_at_y(y)
+}
+
+///|
+pub fn R4EditorSession::selection_rects_line(
+  self : R4EditorSession,
+  line : Int32,
+) -> Array[@c.Rect] {
+  self.editor.selection_rects_line(line)
+}
+
+///|
+pub fn R4EditorSession::preedit_layout_metrics(
+  self : R4EditorSession,
+) -> (Double, Double) {
+  self.editor.preedit_layout_metrics()
+}
+
+///|
+pub fn R4EditorSession::cached_layout_count(
+  self : R4EditorSession,
+) -> Int32 {
+  self.layout_engine.cached_count()
 }

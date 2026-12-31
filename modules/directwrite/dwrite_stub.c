@@ -1132,3 +1132,352 @@ int32_t cairn_dwrite_engine_stats(
   return CAIRN_E_INVALIDARG;
 #endif
 }
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_layout_ext_metrics(
+    int64_t engine_handle,
+    int32_t slot,
+    int32_t generation,
+    double *out_doubles,
+    int32_t *out_ints) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  cairn_layout_slot *entry;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_doubles == NULL || out_ints == NULL) {
+    return CAIRN_E_INVALIDARG;
+  }
+  if (!cairn_validate_handle(engine, slot, generation)) {
+    return CAIRN_E_HANDLE;
+  }
+  entry = &engine->slots[slot];
+  out_doubles[0] = 0.0;
+  out_doubles[1] = 0.0;
+  out_doubles[2] = 0.0;
+  out_doubles[3] = 0.0;
+  out_doubles[4] = 0.0;
+  out_ints[0] = 0;
+  if (entry->is_empty) {
+    return CAIRN_S_OK;
+  }
+  cairn_text_metrics metrics;
+  memset(&metrics, 0, sizeof(metrics));
+  void **vtbl = cairn_vtbl(entry->layout);
+  cairn_get_metrics_fn get_metrics =
+      (cairn_get_metrics_fn)vtbl[SLOT_LAYOUT_GET_METRICS];
+  HRESULT hr = get_metrics(entry->layout, &metrics);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  out_doubles[0] = (double)metrics.width;
+  out_doubles[1] = (double)metrics.width_including_trailing_whitespace;
+  out_doubles[2] = (double)metrics.height;
+  out_doubles[3] = (double)metrics.layout_width;
+  out_doubles[4] = (double)metrics.layout_height;
+  out_ints[0] = metrics.line_count > 0x7fffffffU ? 0x7fffffff
+                                                : (int32_t)metrics.line_count;
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)slot;
+  (void)generation;
+  (void)out_doubles;
+  (void)out_ints;
+  return CAIRN_E_INVALIDARG;
+#endif
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_layout_line_metrics(
+    int64_t engine_handle,
+    int32_t slot,
+    int32_t generation,
+    int32_t max_lines,
+    int32_t *out_ints,
+    double *out_doubles) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  cairn_layout_slot *entry;
+  uint32_t needed = 0;
+  uint32_t cap;
+  uint32_t actual = 0;
+  cairn_line_metrics *lines;
+  uint32_t i;
+  HRESULT hr;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_ints == NULL || out_doubles == NULL || max_lines <= 0 ||
+      max_lines > 256) {
+    return CAIRN_E_INVALIDARG;
+  }
+  if (!cairn_validate_handle(engine, slot, generation)) {
+    return CAIRN_E_HANDLE;
+  }
+  entry = &engine->slots[slot];
+  out_ints[0] = 0;
+  out_ints[1] = 0;
+  if (entry->is_empty) {
+    return CAIRN_S_OK;
+  }
+  {
+    void **vtbl = cairn_vtbl(entry->layout);
+    cairn_get_line_metrics_fn get_line_metrics =
+        (cairn_get_line_metrics_fn)vtbl[SLOT_LAYOUT_GET_LINE_METRICS];
+    hr = get_line_metrics(entry->layout, NULL, 0, &needed);
+    if (FAILED(hr)) {
+      return hr;
+    }
+    out_ints[1] = needed > 0x7fffffffU ? 0x7fffffff : (int32_t)needed;
+    if (needed == 0) {
+      return CAIRN_S_OK;
+    }
+    cap = needed;
+    if (cap > (uint32_t)max_lines) {
+      cap = (uint32_t)max_lines;
+    }
+    lines = (cairn_line_metrics *)calloc(cap, sizeof(cairn_line_metrics));
+    if (lines == NULL) {
+      return CAIRN_E_OUTOFMEMORY;
+    }
+    hr = get_line_metrics(entry->layout, lines, cap, &actual);
+    if (FAILED(hr) && actual == 0) {
+      free(lines);
+      return hr;
+    }
+    if (actual > cap) {
+      actual = cap;
+    }
+    for (i = 0; i < actual; ++i) {
+      out_ints[2 + (int32_t)i * 4 + 0] =
+          lines[i].length > 0x7fffffffU ? 0x7fffffff : (int32_t)lines[i].length;
+      out_ints[2 + (int32_t)i * 4 + 1] =
+          lines[i].trailing_whitespace_length > 0x7fffffffU
+              ? 0x7fffffff
+              : (int32_t)lines[i].trailing_whitespace_length;
+      out_ints[2 + (int32_t)i * 4 + 2] =
+          lines[i].newline_length > 0x7fffffffU
+              ? 0x7fffffff
+              : (int32_t)lines[i].newline_length;
+      out_ints[2 + (int32_t)i * 4 + 3] = lines[i].is_trimmed ? 1 : 0;
+      out_doubles[(int32_t)i * 2 + 0] = (double)lines[i].height;
+      out_doubles[(int32_t)i * 2 + 1] = (double)lines[i].baseline;
+    }
+    out_ints[0] = (int32_t)actual;
+    free(lines);
+  }
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)slot;
+  (void)generation;
+  (void)max_lines;
+  (void)out_ints;
+  (void)out_doubles;
+  return CAIRN_E_INVALIDARG;
+#endif
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_layout_hit_test_point(
+    int64_t engine_handle,
+    int32_t slot,
+    int32_t generation,
+    double point_x,
+    double point_y,
+    double *out_doubles,
+    int32_t *out_ints) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  cairn_layout_slot *entry;
+  cairn_hit_test_metrics metrics;
+  int32_t trailing = 0;
+  int32_t inside = 0;
+  HRESULT hr = CAIRN_S_OK;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_doubles == NULL || out_ints == NULL) {
+    return CAIRN_E_INVALIDARG;
+  }
+  if (!cairn_validate_handle(engine, slot, generation)) {
+    return CAIRN_E_HANDLE;
+  }
+  entry = &engine->slots[slot];
+  memset(&metrics, 0, sizeof(metrics));
+  if (!entry->is_empty) {
+    void **vtbl = cairn_vtbl(entry->layout);
+    cairn_hit_test_point_fn fn =
+        (cairn_hit_test_point_fn)vtbl[SLOT_LAYOUT_HIT_TEST_POINT];
+    hr = fn(entry->layout, (float)point_x, (float)point_y, &trailing, &inside,
+            &metrics);
+    if (FAILED(hr)) {
+      return hr;
+    }
+  }
+  out_doubles[0] = (double)metrics.left;
+  out_doubles[1] = (double)metrics.top;
+  out_doubles[2] = (double)metrics.width;
+  out_doubles[3] = (double)metrics.height;
+  out_ints[0] = (int32_t)metrics.text_position;
+  out_ints[1] = (int32_t)metrics.length;
+  out_ints[2] = trailing ? 1 : 0;
+  out_ints[3] = inside ? 1 : 0;
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)slot;
+  (void)generation;
+  (void)point_x;
+  (void)point_y;
+  (void)out_doubles;
+  (void)out_ints;
+  return CAIRN_E_INVALIDARG;
+#endif
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_layout_hit_test_text_position(
+    int64_t engine_handle,
+    int32_t slot,
+    int32_t generation,
+    int32_t text_position,
+    int32_t trailing_hit,
+    double *out_doubles,
+    int32_t *out_ints) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  cairn_layout_slot *entry;
+  cairn_hit_test_metrics metrics;
+  float point_x = 0.0f;
+  float point_y = 0.0f;
+  HRESULT hr = CAIRN_S_OK;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_doubles == NULL || out_ints == NULL || text_position < 0) {
+    return CAIRN_E_INVALIDARG;
+  }
+  if (!cairn_validate_handle(engine, slot, generation)) {
+    return CAIRN_E_HANDLE;
+  }
+  entry = &engine->slots[slot];
+  memset(&metrics, 0, sizeof(metrics));
+  if (!entry->is_empty) {
+    uint32_t pos = (uint32_t)text_position;
+    void **vtbl = cairn_vtbl(entry->layout);
+    cairn_hit_test_text_position_fn fn =
+        (cairn_hit_test_text_position_fn)
+            vtbl[SLOT_LAYOUT_HIT_TEST_TEXT_POSITION];
+    hr = fn(entry->layout, pos, trailing_hit ? TRUE : FALSE, &point_x,
+            &point_y, &metrics);
+    if (FAILED(hr)) {
+      return hr;
+    }
+  }
+  out_doubles[0] = (double)point_x;
+  out_doubles[1] = (double)point_y;
+  out_doubles[2] = (double)metrics.left;
+  out_doubles[3] = (double)metrics.top;
+  out_doubles[4] = (double)metrics.width;
+  out_doubles[5] = (double)metrics.height;
+  out_ints[0] = (int32_t)metrics.text_position;
+  out_ints[1] = (int32_t)metrics.length;
+  out_ints[2] = (int32_t)metrics.bidi_level;
+  out_ints[3] = metrics.is_text ? 1 : 0;
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)slot;
+  (void)generation;
+  (void)text_position;
+  (void)trailing_hit;
+  (void)out_doubles;
+  (void)out_ints;
+  return CAIRN_E_INVALIDARG;
+#endif
+}
+
+MOONBIT_FFI_EXPORT
+int32_t cairn_dwrite_layout_hit_test_text_range(
+    int64_t engine_handle,
+    int32_t slot,
+    int32_t generation,
+    int32_t start,
+    int32_t length,
+    double origin_x,
+    double origin_y,
+    int32_t max_rects,
+    double *out_doubles,
+    int32_t *out_ints) {
+#ifdef _WIN32
+  cairn_engine *engine = cairn_as_engine(engine_handle);
+  cairn_layout_slot *entry;
+  cairn_hit_test_metrics *metrics;
+  uint32_t actual = 0;
+  int32_t i;
+  uint32_t limit;
+  HRESULT hr;
+  if (engine == NULL) {
+    return CAIRN_E_HANDLE;
+  }
+  if (out_doubles == NULL || out_ints == NULL || start < 0 || length < 0 ||
+      max_rects <= 0 || max_rects > 256) {
+    return CAIRN_E_INVALIDARG;
+  }
+  if (!cairn_validate_handle(engine, slot, generation)) {
+    return CAIRN_E_HANDLE;
+  }
+  entry = &engine->slots[slot];
+  out_ints[0] = 0;
+  out_ints[1] = 0;
+  if (entry->is_empty || length == 0) {
+    return CAIRN_S_OK;
+  }
+  metrics = (cairn_hit_test_metrics *)calloc(
+      (size_t)max_rects, sizeof(cairn_hit_test_metrics));
+  if (metrics == NULL) {
+    return CAIRN_E_OUTOFMEMORY;
+  }
+  {
+    void **vtbl = cairn_vtbl(entry->layout);
+    cairn_hit_test_text_range_fn fn =
+        (cairn_hit_test_text_range_fn)vtbl[SLOT_LAYOUT_HIT_TEST_TEXT_RANGE];
+    hr = fn(entry->layout, (uint32_t)start, (uint32_t)length, (float)origin_x,
+            (float)origin_y, metrics, (uint32_t)max_rects, &actual);
+  }
+  if (FAILED(hr) && actual == 0) {
+    free(metrics);
+    return hr;
+  }
+  out_ints[0] = (int32_t)actual;
+  out_ints[1] = (int32_t)actual;
+  limit = actual;
+  if (limit > (uint32_t)max_rects) {
+    limit = (uint32_t)max_rects;
+  }
+  for (i = 0; i < (int32_t)limit; ++i) {
+    out_doubles[i * 4 + 0] = (double)metrics[i].left;
+    out_doubles[i * 4 + 1] = (double)metrics[i].top;
+    out_doubles[i * 4 + 2] = (double)metrics[i].width;
+    out_doubles[i * 4 + 3] = (double)metrics[i].height;
+    out_ints[2 + i * 2 + 0] = (int32_t)metrics[i].text_position;
+    out_ints[2 + i * 2 + 1] = (int32_t)metrics[i].length;
+  }
+  free(metrics);
+  return CAIRN_S_OK;
+#else
+  (void)engine_handle;
+  (void)slot;
+  (void)generation;
+  (void)start;
+  (void)length;
+  (void)origin_x;
+  (void)origin_y;
+  (void)max_rects;
+  (void)out_doubles;
+  (void)out_ints;
+  return CAIRN_E_INVALIDARG;
+#endif
+}
