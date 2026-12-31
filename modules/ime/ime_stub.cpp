@@ -57,6 +57,7 @@ enum {
   CAIRN_IME_STAGE_CONVERT = 17,
   CAIRN_IME_STAGE_INVALID_ARGUMENT = 18,
   CAIRN_IME_STAGE_MOVE_WINDOW = 19,
+  CAIRN_IME_STAGE_TSF_TEXTSTORE = 20,
   CAIRN_IME_STAGE_UNKNOWN = 99,
 };
 
@@ -82,6 +83,24 @@ enum {
   CAIRN_IME_SPACE_CLIENT = 0,
   CAIRN_IME_SPACE_SCREEN = 1,
 };
+
+enum {
+  CAIRN_IME_HIMC_NONE = 0,
+  CAIRN_IME_HIMC_BORROWED = 1,
+  CAIRN_IME_HIMC_PRIVATE = 2,
+};
+
+enum {
+  CAIRN_IME_AUTO_NONE = 0,
+  CAIRN_IME_AUTO_IMM32_ONLY = 1,
+  CAIRN_IME_AUTO_TSF_NOT_COMPOSABLE = 2,
+  CAIRN_IME_AUTO_TSF_UNAVAILABLE = 3,
+  CAIRN_IME_AUTO_TSF_COMPOSABLE = 4,
+};
+
+/* E_NOTIMPL: forced TSF has no text store / TIP pipeline, so it cannot
+ * complete a composition and must not be reported as a working path. */
+#define CAIRN_IME_CODE_TSF_NO_TEXT_STORE (static_cast<int32_t>(0x80004001u))
 
 enum {
   CAIRN_IME_EV_START = 0,
@@ -248,6 +267,108 @@ struct CairnImeHost {
   DWORD tf_cookie;
   TfClientId tf_tid;
   CairnTsfSink *tf_sink;
+  /* --- creation-thread diagnostics (recorded once, never guessed) --- */
+  int32_t window_thread_id;
+  int32_t calling_thread_id;
+  int32_t same_thread;
+  int32_t class_name_ok;
+  int32_t is_window_ok;
+  int32_t dpi_awareness_result;
+  int32_t class_registered_ok;
+  int32_t desktop_visible;
+  int32_t winsta_visible;
+  int32_t input_desktop_ok;
+  int32_t session_id;
+  int32_t remote_session;
+  int32_t user_lcid;
+  int32_t system_lcid;
+  int32_t user_uilang;
+  int32_t keyboard_layout_lo;
+  int32_t layout_langid;
+  int32_t layout_primary_lang;
+  int32_t imm_is_ime_ret;
+  int32_t imm_is_ime_error;
+  int32_t default_ime_wnd;
+  int32_t default_ime_wnd_is_window;
+  int32_t default_ime_wnd_error;
+  int32_t host_himc_before_tsf;
+  int32_t host_himc_before_tsf_error;
+  int32_t host_himc_before_tsf_release_ok;
+  int32_t host_himc_after_tsf;
+  int32_t host_himc_after_tsf_error;
+  int32_t host_himc_after_tsf_release_ok;
+  int32_t host_himc_after_tsf_probed;
+  int32_t host_himc_changed_by_tsf;
+  /* --- separate path reports: TSF activation / text store / events / IMM32 --- */
+  int32_t tsf_activated;
+  int32_t tsf_text_store_available;
+  int32_t tsf_composition_events;
+  int32_t tsf_candidate_positioning;
+  int32_t imm32_fallback_used;
+  int32_t auto_select_reason;
+  int32_t imm32_composable;
+  /* --- HIMC acquisition trail (borrow first, private once, restore on destroy) --- */
+  int32_t himc_borrow_attempts;
+  int32_t himc_borrow_ok;
+  int32_t himc_borrow_last_error;
+  int32_t himc_private_attempts;
+  int32_t himc_private_ok;
+  int32_t himc_private_last_error;
+  int32_t himc_private_created_count;
+  int32_t himc_private_create_error;
+  int32_t himc_associate_calls;
+  int32_t himc_associate_ok;
+  int32_t himc_associate_prev_nonnull;
+  int32_t himc_reget_ok;
+  int32_t himc_reget_matched;
+  int32_t himc_reentrant_blocked;
+  int32_t himc_source;
+  int32_t himc_private_allowed;
+  int32_t himc_private_destroy_calls;
+  int32_t himc_private_destroy_ok;
+  int32_t himc_private_destroy_error;
+  int32_t himc_restore_calls;
+  int32_t himc_restore_ok;
+  int32_t himc_restore_prev_nonnull;
+  int32_t imm_get_last_error;
+  int32_t imm_release_last_error;
+  int32_t imm_set_candidate_last_error;
+  int32_t imm_set_composition_last_error;
+  HIMC himc_prev_association;
+  HIMC himc_private;
+  int32_t himc_owns_private;
+  int32_t himc_private_associated;
+  int32_t himc_create_in_progress;
+  int32_t himc_borrow_injected;
+  int32_t inject_borrow_unavailable;
+  int32_t himc_acquire_calls;
+  int32_t himc_last_acquire_ok;
+  int32_t init_order_mask;
+  /* --- same-thread minimal control window probe --- */
+  int32_t ctrl_probe_ran;
+  int32_t ctrl_created;
+  int32_t ctrl_create_error;
+  int32_t ctrl_is_window;
+  int32_t ctrl_same_thread;
+  int32_t ctrl_himc_nonnull;
+  int32_t ctrl_himc_error;
+  int32_t ctrl_release_ok;
+  int32_t ctrl_private_attempted;
+  int32_t ctrl_private_ok;
+  int32_t ctrl_private_error;
+  int32_t ctrl_destroyed;
+  /* --- structures really passed to ImmSetCompositionWindow/ImmSetCandidateWindow --- */
+  int32_t comp_form_called;
+  int32_t comp_form_style;
+  int32_t comp_form_x;
+  int32_t comp_form_y;
+  int32_t comp_form_ret;
+  int32_t cand_form_called;
+  int32_t cand_form_style;
+  int32_t cand_form_x;
+  int32_t cand_form_y;
+  int32_t cand_form_index;
+  int32_t cand_form_ret;
   int32_t has_staged;
   CairnImeEvent staged;
   CairnImeEvent events[CAIRN_IME_EVENT_CAP];
@@ -504,48 +625,387 @@ static void cairn_ime_clear_candidate(CairnImeHost *h) {
   h->client_origin_y = 0.0;
 }
 
-static int32_t cairn_ime_ensure_himc(CairnImeHost *h) {
+// Probes the window's default input context without keeping it. Every API
+// decision in this file is taken from the returned handle / BOOL, never from
+// GetLastError alone; the error code is recorded for diagnosis only.
+static void cairn_ime_probe_default_himc(
+    HWND hwnd,
+    int32_t *out_nonnull,
+    int32_t *out_error,
+    int32_t *out_release_ok) {
   HIMC c;
-  if (!h) {
-    return 0;
+  DWORD err = 0;
+  BOOL rel = FALSE;
+  if (out_nonnull) {
+    *out_nonnull = 0;
   }
-  if (h->himc) {
-    return 1;
+  if (out_error) {
+    *out_error = 0;
   }
-  if (!h->hwnd) {
-    h->imm_get_fail += 1;
-    h->last_imm_error = ERROR_INVALID_WINDOW_HANDLE;
-    return 0;
+  if (out_release_ok) {
+    *out_release_ok = 0;
   }
-  c = ImmGetContext(h->hwnd);
+  if (!hwnd) {
+    if (out_error) {
+      *out_error = ERROR_INVALID_WINDOW_HANDLE;
+    }
+    return;
+  }
+  SetLastError(0);
+  c = ImmGetContext(hwnd);
+  err = GetLastError();
   if (!c) {
-    h->imm_get_fail += 1;
-    h->last_imm_error = static_cast<int32_t>(GetLastError());
-    return 0;
+    if (out_error) {
+      *out_error = static_cast<int32_t>(err);
+    }
+    return;
   }
-  h->himc = c;
-  h->imm_get_ok += 1;
-  g_live_himc += 1;
-  return 1;
+  if (out_nonnull) {
+    *out_nonnull = 1;
+  }
+  SetLastError(0);
+  rel = ImmReleaseContext(hwnd, c);
+  err = GetLastError();
+  if (out_release_ok) {
+    *out_release_ok = rel ? 1 : 0;
+  }
+  if (!rel && out_error) {
+    *out_error = static_cast<int32_t>(err);
+  }
 }
 
+// Releases a held context (paired ImmReleaseContext) without touching the
+// private association. Returns 1 when nothing was held or the release
+// succeeded.
 static int32_t cairn_ime_release_himc(CairnImeHost *h) {
   BOOL ok;
+  DWORD err = 0;
   if (!h || !h->himc) {
     return 1;
   }
-  ok = h->hwnd ? ImmReleaseContext(h->hwnd, h->himc) : FALSE;
+  if (h->hwnd) {
+    SetLastError(0);
+    ok = ImmReleaseContext(h->hwnd, h->himc);
+    err = GetLastError();
+  } else {
+    ok = FALSE;
+    err = ERROR_INVALID_WINDOW_HANDLE;
+  }
   if (ok) {
     h->imm_release_ok += 1;
   } else {
     h->imm_release_fail += 1;
-    h->last_imm_error = static_cast<int32_t>(GetLastError());
+    h->imm_release_last_error = static_cast<int32_t>(err);
+    h->last_imm_error = static_cast<int32_t>(err);
   }
   h->himc = nullptr;
   if (g_live_himc > 0) {
     g_live_himc -= 1;
   }
   return ok ? 1 : 0;
+}
+
+// Step 1: borrow the window's default HIMC (paired with ImmReleaseContext).
+// Step 2: only for a standalone host with no default context, create one
+// private context once, associate it, re-acquire and verify it, and remember
+// the previous association so destroy can restore it. Re-entrant calls (a
+// message pumped from inside an IMM call) never create a second context.
+static int32_t cairn_ime_acquire_himc(CairnImeHost *h) {
+  HIMC c = nullptr;
+  HIMC priv = nullptr;
+  HIMC prev = nullptr;
+  HIMC check = nullptr;
+  DWORD err = 0;
+  if (!h) {
+    return 0;
+  }
+  if (h->himc) {
+    return 1;
+  }
+  if (h->himc_create_in_progress) {
+    h->himc_reentrant_blocked += 1;
+    h->himc_last_acquire_ok = 0;
+    return 0;
+  }
+  if (!h->hwnd) {
+    h->imm_get_fail += 1;
+    h->imm_get_last_error = ERROR_INVALID_WINDOW_HANDLE;
+    h->last_imm_error = ERROR_INVALID_WINDOW_HANDLE;
+    h->himc_acquire_calls += 1;
+    h->himc_last_acquire_ok = 0;
+    return 0;
+  }
+  h->himc_create_in_progress = 1;
+  h->himc_acquire_calls += 1;
+  h->himc_borrow_attempts += 1;
+  // The injected fault only models "the window has no default input context".
+  // Once a private context has been associated the window does have one (ours),
+  // so the real ImmGetContext runs again and must return it.
+  if (h->inject_borrow_unavailable && !h->himc_private_associated) {
+    // Injected fault (test hook only): skip the borrow so the private-context
+    // branch is exercised with real ImmCreateContext/ImmAssociateContext calls.
+    h->himc_borrow_injected += 1;
+    h->himc_borrow_last_error = ERROR_INVALID_HANDLE;
+    h->imm_get_last_error = ERROR_INVALID_HANDLE;
+    h->last_imm_error = ERROR_INVALID_HANDLE;
+  } else {
+    SetLastError(0);
+    c = ImmGetContext(h->hwnd);
+    err = GetLastError();
+    if (c) {
+      h->imm_get_ok += 1;
+      h->himc_borrow_ok += 1;
+      h->himc = c;
+      // Re-acquiring our own associated context is still reported as private.
+      h->himc_source =
+          (h->himc_private_associated && h->himc_private == c)
+              ? CAIRN_IME_HIMC_PRIVATE
+              : CAIRN_IME_HIMC_BORROWED;
+      g_live_himc += 1;
+      h->himc_last_acquire_ok = 1;
+      h->himc_create_in_progress = 0;
+      return 1;
+    }
+    h->imm_get_fail += 1;
+    h->himc_borrow_last_error = static_cast<int32_t>(err);
+    h->imm_get_last_error = static_cast<int32_t>(err);
+    h->last_imm_error = static_cast<int32_t>(err);
+  }
+  if (!h->himc_private_allowed || h->himc_private_associated ||
+      h->himc_private_created_count > 0) {
+    h->himc_last_acquire_ok = 0;
+    h->himc_create_in_progress = 0;
+    return 0;
+  }
+  h->himc_private_attempts += 1;
+  SetLastError(0);
+  priv = ImmCreateContext();
+  err = GetLastError();
+  if (!priv) {
+    h->himc_private_last_error = static_cast<int32_t>(err);
+    h->himc_private_create_error = static_cast<int32_t>(err);
+    h->last_imm_error = static_cast<int32_t>(err);
+    h->himc_last_acquire_ok = 0;
+    h->himc_create_in_progress = 0;
+    return 0;
+  }
+  h->himc_private_created_count += 1;
+  h->himc_private = priv;
+  h->himc_associate_calls += 1;
+  SetLastError(0);
+  prev = ImmAssociateContext(h->hwnd, priv);
+  err = GetLastError();
+  h->himc_prev_association = prev;
+  h->himc_associate_prev_nonnull = prev ? 1 : 0;
+  h->himc_private_associated = 1;
+  // ImmAssociateContext returns the replaced context, and NULL is also the
+  // legitimate "there was none" value, so the association is verified by
+  // re-acquiring instead of trusting the return code or GetLastError.
+  SetLastError(0);
+  check = ImmGetContext(h->hwnd);
+  err = GetLastError();
+  if (!check) {
+    h->himc_reget_ok = 0;
+    h->himc_private_last_error = static_cast<int32_t>(err);
+    h->last_imm_error = static_cast<int32_t>(err);
+    SetLastError(0);
+    ImmAssociateContext(h->hwnd, prev);
+    h->himc_private_associated = 0;
+    h->himc_private_destroy_calls += 1;
+    SetLastError(0);
+    if (ImmDestroyContext(priv)) {
+      h->himc_private_destroy_ok += 1;
+    } else {
+      h->himc_private_destroy_error = static_cast<int32_t>(GetLastError());
+    }
+    h->himc_private = nullptr;
+    h->himc_last_acquire_ok = 0;
+    h->himc_create_in_progress = 0;
+    return 0;
+  }
+  h->himc_reget_ok = 1;
+  h->himc_reget_matched = (check == priv) ? 1 : 0;
+  h->himc_private_ok = 1;
+  h->himc_associate_ok = 1;
+  h->imm_get_ok += 1;
+  h->himc = check;
+  h->himc_source = CAIRN_IME_HIMC_PRIVATE;
+  h->himc_owns_private = 1;
+  h->himc_last_acquire_ok = 1;
+  g_live_himc += 1;
+  h->himc_create_in_progress = 0;
+  return 1;
+}
+
+// Release any borrowed handle, restore the original association, then destroy
+// only a context this host created itself. Safe to call more than once.
+static void cairn_ime_release_himc_ownership(CairnImeHost *h) {
+  if (!h) {
+    return;
+  }
+  cairn_ime_release_himc(h);
+  if (!h->himc_private_associated && !h->himc_private) {
+    return;
+  }
+  if (h->himc_private_associated && h->hwnd) {
+    HIMC now = nullptr;
+    DWORD verr = 0;
+    h->himc_restore_calls += 1;
+    h->himc_restore_prev_nonnull = h->himc_prev_association ? 1 : 0;
+    SetLastError(0);
+    ImmAssociateContext(h->hwnd, h->himc_prev_association);
+    SetLastError(0);
+    now = ImmGetContext(h->hwnd);
+    verr = GetLastError();
+    if (h->himc_prev_association) {
+      if (now && now == h->himc_prev_association) {
+        h->himc_restore_ok = 1;
+        if (now) {
+          SetLastError(0);
+          if (ImmReleaseContext(h->hwnd, now)) {
+            h->imm_release_ok += 1;
+          } else {
+            h->imm_release_fail += 1;
+            h->imm_release_last_error = static_cast<int32_t>(GetLastError());
+          }
+        }
+      } else if (now) {
+        // Something else is associated: release the probe handle and keep the
+        // failure visible instead of pretending the restore worked.
+        SetLastError(0);
+        if (ImmReleaseContext(h->hwnd, now)) {
+          h->imm_release_ok += 1;
+        } else {
+          h->imm_release_fail += 1;
+          h->imm_release_last_error = static_cast<int32_t>(GetLastError());
+        }
+        h->himc_restore_ok = 0;
+      } else {
+        h->himc_restore_ok = 0;
+        h->imm_get_last_error = static_cast<int32_t>(verr);
+      }
+    } else {
+      // Original association was "none": restore succeeded when the window no
+      // longer reports a context. Any other handle is returned to the system.
+      if (!now) {
+        h->himc_restore_ok = 1;
+      } else {
+        SetLastError(0);
+        if (ImmReleaseContext(h->hwnd, now)) {
+          h->imm_release_ok += 1;
+        } else {
+          h->imm_release_fail += 1;
+          h->imm_release_last_error = static_cast<int32_t>(GetLastError());
+        }
+        h->himc_restore_ok = 0;
+      }
+    }
+    h->himc_private_associated = 0;
+  }
+  if (h->himc_private) {
+    h->himc_private_destroy_calls += 1;
+    SetLastError(0);
+    if (ImmDestroyContext(h->himc_private)) {
+      h->himc_private_destroy_ok += 1;
+    } else {
+      h->himc_private_destroy_error = static_cast<int32_t>(GetLastError());
+    }
+    h->himc_private = nullptr;
+    h->himc_owns_private = 0;
+  }
+}
+
+// --- same-thread minimal Win32 control window (reference probe) -------------
+
+static LRESULT CALLBACK cairn_ime_control_wndproc(
+    HWND hwnd,
+    UINT msg,
+    WPARAM wparam,
+    LPARAM lparam) {
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+// Independent, minimal, same-thread window used only to probe whether this
+// session can obtain a default HIMC at all. Result layout (12 int32 values):
+// 0 created, 1 create_error, 2 is_window, 3 same_thread, 4 himc_nonnull,
+// 5 himc_error, 6 release_ok, 7 private_attempted, 8 private_ok,
+// 9 private_error, 10 destroyed, 11 reserved.
+static void cairn_ime_run_control_probe(int32_t *out) {
+  WNDCLASSEXW wc;
+  HWND hwnd = nullptr;
+  DWORD err = 0;
+  HIMC priv = nullptr;
+  int32_t nonnull = 0;
+  int32_t probe_error = 0;
+  int32_t release_ok = 0;
+  if (!out) {
+    return;
+  }
+  memset(out, 0, sizeof(int32_t) * 12);
+  memset(&wc, 0, sizeof(wc));
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = cairn_ime_control_wndproc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = L"CairnImeControlWindow";
+  SetLastError(0);
+  if (!RegisterClassExW(&wc)) {
+    err = GetLastError();
+    if (err != ERROR_CLASS_ALREADY_EXISTS) {
+      out[1] = static_cast<int32_t>(err);
+      return;
+    }
+  }
+  SetLastError(0);
+  hwnd = CreateWindowExW(
+      0,
+      L"CairnImeControlWindow",
+      L"Cairn IME control probe",
+      WS_OVERLAPPEDWINDOW,
+      CW_USEDEFAULT,
+      CW_USEDEFAULT,
+      64,
+      48,
+      nullptr,
+      nullptr,
+      wc.hInstance,
+      nullptr);
+  err = GetLastError();
+  if (!hwnd) {
+    out[1] = static_cast<int32_t>(err);
+    return;
+  }
+  out[0] = 1;
+  out[2] = IsWindow(hwnd) ? 1 : 0;
+  {
+    DWORD wtid = GetWindowThreadProcessId(hwnd, nullptr);
+    out[3] = (wtid != 0 && wtid == GetCurrentThreadId()) ? 1 : 0;
+  }
+  cairn_ime_probe_default_himc(hwnd, &nonnull, &probe_error, &release_ok);
+  out[4] = nonnull;
+  out[5] = probe_error;
+  out[6] = release_ok;
+  if (!nonnull) {
+    out[7] = 1;
+    SetLastError(0);
+    priv = ImmCreateContext();
+    err = GetLastError();
+    if (priv) {
+      out[8] = 1;
+      SetLastError(0);
+      if (!ImmDestroyContext(priv)) {
+        out[9] = static_cast<int32_t>(GetLastError());
+      }
+    } else {
+      out[9] = static_cast<int32_t>(err);
+    }
+  }
+  SetLastError(0);
+  out[10] = DestroyWindow(hwnd) ? 1 : 0;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_probe_control_window(int32_t *out) {
+  cairn_ime_run_control_probe(out);
+  return 1;
 }
 
 static void cairn_ime_clear_staged(CairnImeHost *h) {
@@ -759,6 +1219,9 @@ static int32_t cairn_ime_init_tsf(CairnImeHost *h, int32_t *out_code) {
   g_live_tsf_thread_mgrs += 1;
   hr = tm->Activate(&tid);
   h->tsf_activate_hr = static_cast<int32_t>(hr);
+  if (SUCCEEDED(hr)) {
+    h->tsf_activated = 1;
+  }
   if (FAILED(hr)) {
     if (out_code) {
       *out_code = h->tsf_activate_hr;
@@ -914,7 +1377,7 @@ static LRESULT CALLBACK cairn_ime_wndproc(
     case WM_IME_SETCONTEXT: {
       h->wm_ime_setcontext_count += 1;
       if (wparam) {
-        cairn_ime_ensure_himc(h);
+        cairn_ime_acquire_himc(h);
       }
       return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
@@ -924,7 +1387,7 @@ static LRESULT CALLBACK cairn_ime_wndproc(
       h->preedit_utf16_len = 0;
       h->preedit[0] = 0;
       h->pending_high_surrogate = 0;
-      cairn_ime_ensure_himc(h);
+      cairn_ime_acquire_himc(h);
       cairn_ime_push_event(
           h,
           CAIRN_IME_EV_START,
@@ -939,7 +1402,7 @@ static LRESULT CALLBACK cairn_ime_wndproc(
     case WM_IME_COMPOSITION: {
       DWORD flags = static_cast<DWORD>(lparam);
       h->wm_ime_composition_count += 1;
-      cairn_ime_ensure_himc(h);
+      cairn_ime_acquire_himc(h);
       if (flags & GCS_COMPSTR) {
         wchar_t comp[CAIRN_IME_WCHAR_CAP];
         int32_t comp_len = 0;
@@ -1076,7 +1539,7 @@ static LRESULT CALLBACK cairn_ime_wndproc(
     case WM_SETFOCUS: {
       h->wm_focus_count += 1;
       h->focused = 1;
-      cairn_ime_ensure_himc(h);
+      cairn_ime_acquire_himc(h);
       cairn_ime_push_event(
           h,
           CAIRN_IME_EV_FOCUS,
@@ -1108,7 +1571,7 @@ static LRESULT CALLBACK cairn_ime_wndproc(
       h->wm_destroy_count += 1;
       h->focused = 0;
       cairn_ime_clear_staged(h);
-      cairn_ime_release_himc(h);
+      cairn_ime_release_himc_ownership(h);
       cairn_ime_destroy_tsf(h);
       h->destroyed = 1;
       cairn_ime_push_event(
@@ -1333,38 +1796,58 @@ static int32_t cairn_ime_apply_candidate(
     apply_space = 2;
   }
   owned_himc = h->himc == nullptr;
-  if (!cairn_ime_ensure_himc(h)) {
+  if (!cairn_ime_acquire_himc(h)) {
     cairn_ime_set_error(CAIRN_IME_STAGE_IMM_CONTEXT, h->last_imm_error);
     return 0;
   }
+  // One coordinate basis for both IMM structures: client-area physical pixels.
+  // The screen-space input was translated above without rescaling, and the DIP
+  // value was scaled exactly once, so both structures receive the same client
+  // pixel point. The composition window always uses CFS_POINT (client), the
+  // candidate window always uses CFS_CANDIDATEPOS (never mixed with the
+  // composition style, and never fed the screen rectangle).
   memset(&comp_form, 0, sizeof(comp_form));
   memset(&cand_form, 0, sizeof(cand_form));
-  if (space == CAIRN_IME_SPACE_CLIENT) {
-    comp_form.dwStyle = CFS_POINT;
-    comp_form.ptCurrentPos.x = cairn_ime_round_long(client_x);
-    comp_form.ptCurrentPos.y = cairn_ime_round_long(client_y);
-  } else {
-    comp_form.dwStyle = CFS_CANDIDATEPOS;
-    comp_form.ptCurrentPos.x = cairn_ime_round_long(screen_x);
-    comp_form.ptCurrentPos.y = cairn_ime_round_long(screen_y);
-  }
+  comp_form.dwStyle = CFS_POINT;
+  comp_form.ptCurrentPos.x = cairn_ime_round_long(client_x);
+  comp_form.ptCurrentPos.y = cairn_ime_round_long(client_y);
+  // Capture the structure that is really handed to the API (for assertion).
+  h->comp_form_called = 1;
+  h->comp_form_style = static_cast<int32_t>(comp_form.dwStyle);
+  h->comp_form_x = static_cast<int32_t>(comp_form.ptCurrentPos.x);
+  h->comp_form_y = static_cast<int32_t>(comp_form.ptCurrentPos.y);
+  SetLastError(0);
   comp_ok = ImmSetCompositionWindow(h->himc, &comp_form);
+  h->comp_form_ret = comp_ok ? 1 : 0;
   if (comp_ok) {
     h->imm_set_composition_ok += 1;
   } else {
     h->imm_set_composition_fail += 1;
-    h->last_imm_error = static_cast<int32_t>(GetLastError());
+    h->imm_set_composition_last_error = static_cast<int32_t>(GetLastError());
+    h->last_imm_error = h->imm_set_composition_last_error;
   }
   cand_form.dwIndex = 0;
   cand_form.dwStyle = CFS_CANDIDATEPOS;
-  cand_form.ptCurrentPos.x = cairn_ime_round_long(screen_x);
-  cand_form.ptCurrentPos.y = cairn_ime_round_long(screen_y);
+  cand_form.ptCurrentPos.x = cairn_ime_round_long(client_x);
+  cand_form.ptCurrentPos.y = cairn_ime_round_long(client_y);
+  cand_form.rcArea.left = 0;
+  cand_form.rcArea.top = 0;
+  cand_form.rcArea.right = 0;
+  cand_form.rcArea.bottom = 0;
+  h->cand_form_called = 1;
+  h->cand_form_style = static_cast<int32_t>(cand_form.dwStyle);
+  h->cand_form_x = static_cast<int32_t>(cand_form.ptCurrentPos.x);
+  h->cand_form_y = static_cast<int32_t>(cand_form.ptCurrentPos.y);
+  h->cand_form_index = static_cast<int32_t>(cand_form.dwIndex);
+  SetLastError(0);
   cand_ok = ImmSetCandidateWindow(h->himc, &cand_form);
+  h->cand_form_ret = cand_ok ? 1 : 0;
   if (cand_ok) {
     h->imm_set_candidate_ok += 1;
   } else {
     h->imm_set_candidate_fail += 1;
-    h->last_imm_error = static_cast<int32_t>(GetLastError());
+    h->imm_set_candidate_last_error = static_cast<int32_t>(GetLastError());
+    h->last_imm_error = h->imm_set_candidate_last_error;
   }
   if (owned_himc) {
     int32_t rel_ok = cairn_ime_release_himc(h);
@@ -1426,6 +1909,76 @@ static int32_t cairn_ime_destroy_host_window(CairnImeHost *h) {
   return 1;
 }
 
+static int32_t cairn_ime_user_object_visible(HANDLE obj) {
+  USEROBJECTFLAGS flags;
+  DWORD needed = 0;
+  if (!obj) {
+    return -1;
+  }
+  memset(&flags, 0, sizeof(flags));
+  if (!GetUserObjectInformationW(
+          obj, UOI_FLAGS, &flags, sizeof(flags), &needed)) {
+    return -1;
+  }
+  return (flags.dwFlags & WSF_VISIBLE) ? 1 : 0;
+}
+
+// Records identity, input locale, desktop/session and default-IME-window data
+// for the window on its creating thread.
+static void cairn_ime_collect_diagnostics(CairnImeHost *h) {
+  DWORD wtid = 0;
+  wchar_t cls[64];
+  int n = 0;
+  HKL hkl;
+  HWND ime_wnd;
+  HDESK in_desktop;
+  DWORD session = 0;
+  if (!h || !h->hwnd) {
+    return;
+  }
+  wtid = GetWindowThreadProcessId(h->hwnd, nullptr);
+  h->window_thread_id = static_cast<int32_t>(wtid);
+  h->calling_thread_id = static_cast<int32_t>(GetCurrentThreadId());
+  h->same_thread = (wtid != 0 && wtid == GetCurrentThreadId()) ? 1 : 0;
+  h->is_window_ok = IsWindow(h->hwnd) ? 1 : 0;
+  cls[0] = 0;
+  n = GetClassNameW(h->hwnd, cls, 64);
+  h->class_name_ok = (n == 18 && wcscmp(cls, L"CairnImeHostWindow") == 0) ? 1 : 0;
+  h->desktop_visible =
+      cairn_ime_user_object_visible(GetThreadDesktop(GetCurrentThreadId()));
+  h->winsta_visible = cairn_ime_user_object_visible(GetProcessWindowStation());
+  SetLastError(0);
+  in_desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+  h->input_desktop_ok = in_desktop ? 1 : 0;
+  if (in_desktop) {
+    CloseDesktop(in_desktop);
+  }
+  if (ProcessIdToSessionId(GetCurrentProcessId(), &session)) {
+    h->session_id = static_cast<int32_t>(session);
+  } else {
+    h->session_id = -1;
+  }
+  h->remote_session = GetSystemMetrics(SM_REMOTESESSION) ? 1 : 0;
+  h->user_lcid = static_cast<int32_t>(GetUserDefaultLCID());
+  h->system_lcid = static_cast<int32_t>(GetSystemDefaultLCID());
+  h->user_uilang = static_cast<int32_t>(GetUserDefaultUILanguage());
+  hkl = GetKeyboardLayout(0);
+  h->keyboard_layout_lo =
+      static_cast<int32_t>(reinterpret_cast<uintptr_t>(hkl) & 0xFFFFFFFFu);
+  h->layout_langid =
+      static_cast<int32_t>(reinterpret_cast<uintptr_t>(hkl) & 0xFFFFu);
+  h->layout_primary_lang =
+      static_cast<int32_t>(PRIMARYLANGID(h->layout_langid));
+  SetLastError(0);
+  h->imm_is_ime_ret = ImmIsIME(hkl) ? 1 : 0;
+  h->imm_is_ime_error = static_cast<int32_t>(GetLastError());
+  SetLastError(0);
+  ime_wnd = ImmGetDefaultIMEWnd(h->hwnd);
+  h->default_ime_wnd = static_cast<int32_t>(reinterpret_cast<intptr_t>(ime_wnd));
+  h->default_ime_wnd_is_window = (ime_wnd && IsWindow(ime_wnd)) ? 1 : 0;
+  h->default_ime_wnd_error = static_cast<int32_t>(GetLastError());
+}
+
 extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_last_error_stage(void) {
   return g_last_stage;
 }
@@ -1452,6 +2005,8 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
   RECT client;
   int32_t tsf_stage = 0;
   int32_t tsf_code = 0;
+  int32_t dpi_aware = 0;
+  int32_t probe[12];
   cairn_ime_clear_error();
   if (force_backend < CAIRN_IME_FORCE_AUTO || force_backend > CAIRN_IME_FORCE_IMM32) {
     cairn_ime_set_error(CAIRN_IME_STAGE_INVALID_ARGUMENT, static_cast<int32_t>(E_INVALIDARG));
@@ -1467,9 +2022,7 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
     cairn_ime_set_error(CAIRN_IME_STAGE_DECODE_TITLE, static_cast<int32_t>(E_INVALIDARG));
     return 0;
   }
-  if (!cairn_ime_init_dpi_awareness()) {
-    // Best effort, matching win32_window: record only if creating a window fails.
-  }
+  dpi_aware = cairn_ime_init_dpi_awareness();
   h = static_cast<CairnImeHost *>(calloc(1, sizeof(CairnImeHost)));
   if (!h) {
     cairn_ime_set_error(CAIRN_IME_STAGE_ALLOCATE, static_cast<int32_t>(E_OUTOFMEMORY));
@@ -1482,6 +2035,14 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
   h->prefer_tsf = prefer_tsf ? 1 : 0;
   h->force_backend = force_backend;
   h->dpi = cairn_ime_system_dpi();
+  // This is a stand-alone host, so it is allowed to install one private input
+  // context if the window has no default one (never re-created, see acquire).
+  h->himc_private_allowed = 1;
+  h->dpi_awareness_result = dpi_aware;
+  // Initialisation order bitmask: 1 DPI awareness, 2 class registered,
+  // 4 window created, 8 diagnostics collected, 16 control probe ran,
+  // 32 backend/path selected, 64 input context acquired and released.
+  h->init_order_mask = dpi_aware ? 1 : 0;
   g_live_hosts += 1;
   if (!cairn_ime_register_class(instance)) {
     h->magic = 0;
@@ -1491,6 +2052,8 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
     free(h);
     return 0;
   }
+  h->class_registered_ok = 1;
+  h->init_order_mask |= 2;
   sys_dpi = h->dpi > 0 ? h->dpi : 96;
   width_px = cairn_ime_round_long(cairn_ime_dip_to_px_once(width_dip, sys_dpi));
   height_px = cairn_ime_round_long(cairn_ime_dip_to_px_once(height_dip, sys_dpi));
@@ -1525,6 +2088,7 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
     return 0;
   }
   g_live_windows += 1;
+  h->init_order_mask |= 4;
   if (GetClientRect(h->hwnd, &client)) {
     h->width_px = client.right - client.left;
     h->height_px = client.bottom - client.top;
@@ -1535,36 +2099,106 @@ extern "C" MOONBIT_FFI_EXPORT uint64_t cairn_ime_host_create(
       h->dpi = wdpi;
     }
   }
+  // Identity / locale / desktop diagnostics on the creating thread, then the
+  // default-HIMC probe of this host window and of a separate minimal
+  // same-thread control window, all before any backend is touched.
+  cairn_ime_collect_diagnostics(h);
+  h->init_order_mask |= 8;
+  cairn_ime_probe_default_himc(
+      h->hwnd,
+      &h->host_himc_before_tsf,
+      &h->host_himc_before_tsf_error,
+      &h->host_himc_before_tsf_release_ok);
+  memset(probe, 0, sizeof(probe));
+  cairn_ime_run_control_probe(probe);
+  h->ctrl_probe_ran = 1;
+  h->init_order_mask |= 16;
+  h->ctrl_created = probe[0];
+  h->ctrl_create_error = probe[1];
+  h->ctrl_is_window = probe[2];
+  h->ctrl_same_thread = probe[3];
+  h->ctrl_himc_nonnull = probe[4];
+  h->ctrl_himc_error = probe[5];
+  h->ctrl_release_ok = probe[6];
+  h->ctrl_private_attempted = probe[7];
+  h->ctrl_private_ok = probe[8];
+  h->ctrl_private_error = probe[9];
+  h->ctrl_destroyed = probe[10];
   if (force_backend == CAIRN_IME_FORCE_IMM32) {
+    h->auto_select_reason = CAIRN_IME_AUTO_IMM32_ONLY;
     h->actual_path = CAIRN_IME_PATH_IMM32;
   } else if (force_backend == CAIRN_IME_FORCE_TSF) {
     tsf_stage = cairn_ime_init_tsf(h, &tsf_code);
-    if (tsf_stage != 0) {
-      cairn_ime_set_error(tsf_stage, tsf_code);
-      cairn_ime_destroy_tsf(h);
-      cairn_ime_destroy_host_window(h);
-      h->magic = 0;
-      if (g_live_hosts > 0) {
-        g_live_hosts -= 1;
-      }
-      free(h);
-      return 0;
+    if (tsf_stage == 0) {
+      cairn_ime_probe_default_himc(
+          h->hwnd,
+          &h->host_himc_after_tsf,
+          &h->host_himc_after_tsf_error,
+          &h->host_himc_after_tsf_release_ok);
+      h->host_himc_after_tsf_probed = 1;
+      h->host_himc_changed_by_tsf =
+          (h->host_himc_before_tsf != h->host_himc_after_tsf) ? 1 : 0;
+      // A live thread manager is not an input pipeline: this host implements
+      // no ITfTextStoreACP / TIP document, so no text store, no composition
+      // event and no TSF candidate positioning can arrive. Forced TSF is
+      // therefore reported as unsupported instead of borrowing IMM32.
+      h->tsf_text_store_available = 0;
+      h->tsf_composition_events = 0;
+      h->tsf_candidate_positioning = 0;
+      tsf_stage = CAIRN_IME_STAGE_TSF_TEXTSTORE;
+      tsf_code = CAIRN_IME_CODE_TSF_NO_TEXT_STORE;
     }
-    h->actual_path = CAIRN_IME_PATH_TSF;
+    cairn_ime_set_error(tsf_stage, tsf_code);
+    cairn_ime_release_himc_ownership(h);
+    cairn_ime_destroy_tsf(h);
+    cairn_ime_destroy_host_window(h);
+    h->magic = 0;
+    if (g_live_hosts > 0) {
+      g_live_hosts -= 1;
+    }
+    free(h);
+    return 0;
   } else {
+    // auto: only select a path that can really complete a composition.
     if (prefer_tsf) {
       tsf_stage = cairn_ime_init_tsf(h, &tsf_code);
       if (tsf_stage == 0) {
-        h->actual_path = CAIRN_IME_PATH_TSF;
-      } else {
-        // TSF unavailable: clean partial objects and fall back to IMM32.
+        cairn_ime_probe_default_himc(
+            h->hwnd,
+            &h->host_himc_after_tsf,
+            &h->host_himc_after_tsf_error,
+            &h->host_himc_after_tsf_release_ok);
+        h->host_himc_after_tsf_probed = 1;
+        h->host_himc_changed_by_tsf =
+            (h->host_himc_before_tsf != h->host_himc_after_tsf) ? 1 : 0;
+        h->tsf_text_store_available = 0;
+        h->tsf_composition_events = 0;
+        h->tsf_candidate_positioning = 0;
         cairn_ime_destroy_tsf(h);
-        h->actual_path = CAIRN_IME_PATH_IMM32;
+        h->imm32_fallback_used = 1;
+        h->auto_select_reason = CAIRN_IME_AUTO_TSF_NOT_COMPOSABLE;
+      } else {
+        cairn_ime_destroy_tsf(h);
+        h->imm32_fallback_used = 1;
+        h->auto_select_reason = CAIRN_IME_AUTO_TSF_UNAVAILABLE;
       }
+      h->actual_path = CAIRN_IME_PATH_IMM32;
     } else {
+      h->auto_select_reason = CAIRN_IME_AUTO_IMM32_ONLY;
       h->actual_path = CAIRN_IME_PATH_IMM32;
     }
   }
+  // Establish the input context the selected path needs (borrow, or create one
+  // private context when the session provides none) and release it again, so
+  // the host starts without holding a context and the result is recorded.
+  h->init_order_mask |= 32;
+  if (cairn_ime_acquire_himc(h)) {
+    h->imm32_composable = 1;
+    cairn_ime_release_himc(h);
+  } else {
+    h->imm32_composable = 0;
+  }
+  h->init_order_mask |= 64;
   if (h->visible) {
     ShowWindow(h->hwnd, SW_SHOW);
     UpdateWindow(h->hwnd);
@@ -1981,6 +2615,156 @@ extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_stats(
   return 1;
 }
 
+// Full diagnostic record on the creating thread: identity/threads, input
+// locale, desktop/session, default-IME window, per-path reports (TSF
+// activation / text store / composition events / candidate positioning /
+// IMM32 fallback), the HIMC acquisition/verify/restore trail and the exact
+// COMPOSITIONFORM/CANDIDATEFORM contents that were passed to the system.
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_diagnostics(
+    uint64_t handle,
+    int32_t *out,
+    int32_t n) {
+  CairnImeHost *h = cairn_ime_get(handle);
+  if (!h || !out) {
+    cairn_ime_set_error(CAIRN_IME_STAGE_INVALID_HANDLE, ERROR_INVALID_HANDLE);
+    return 0;
+  }
+  if (n < 104) {
+    cairn_ime_set_error(CAIRN_IME_STAGE_INVALID_ARGUMENT, static_cast<int32_t>(E_INVALIDARG));
+    return 0;
+  }
+  memset(out, 0, sizeof(int32_t) * 104);
+  out[0] = h->actual_path;
+  out[1] = h->window_thread_id;
+  out[2] = h->calling_thread_id;
+  out[3] = h->same_thread;
+  out[4] = h->class_name_ok;
+  out[5] = h->is_window_ok;
+  out[6] = h->dpi_awareness_result;
+  out[7] = h->class_registered_ok;
+  out[8] = h->desktop_visible;
+  out[9] = h->winsta_visible;
+  out[10] = h->input_desktop_ok;
+  out[11] = h->session_id;
+  out[12] = h->remote_session;
+  out[13] = h->user_lcid;
+  out[14] = h->system_lcid;
+  out[15] = h->user_uilang;
+  out[16] = h->keyboard_layout_lo;
+  out[17] = h->layout_langid;
+  out[18] = h->layout_primary_lang;
+  out[19] = h->imm_is_ime_ret;
+  out[20] = h->imm_is_ime_error;
+  out[21] = h->default_ime_wnd;
+  out[22] = h->default_ime_wnd_is_window;
+  out[23] = h->default_ime_wnd_error;
+  out[24] = h->host_himc_before_tsf;
+  out[25] = h->host_himc_before_tsf_error;
+  out[26] = h->host_himc_before_tsf_release_ok;
+  out[27] = h->host_himc_after_tsf;
+  out[28] = h->host_himc_after_tsf_error;
+  out[29] = h->host_himc_after_tsf_release_ok;
+  out[30] = h->host_himc_after_tsf_probed;
+  out[31] = h->host_himc_changed_by_tsf;
+  out[32] = h->tsf_attempted;
+  out[33] = h->tsf_activated;
+  out[34] = h->tsf_text_store_available;
+  out[35] = h->tsf_composition_events;
+  out[36] = h->tsf_candidate_positioning;
+  out[37] = h->imm32_fallback_used;
+  out[38] = h->auto_select_reason;
+  out[39] = h->imm32_composable;
+  out[40] = h->himc_borrow_attempts;
+  out[41] = h->himc_borrow_ok;
+  out[42] = h->himc_borrow_last_error;
+  out[43] = h->himc_private_attempts;
+  out[44] = h->himc_private_ok;
+  out[45] = h->himc_private_last_error;
+  out[46] = h->himc_private_created_count;
+  out[47] = h->himc_private_create_error;
+  out[48] = h->himc_associate_calls;
+  out[49] = h->himc_associate_ok;
+  out[50] = h->himc_associate_prev_nonnull;
+  out[51] = h->himc_reget_ok;
+  out[52] = h->himc_reget_matched;
+  out[53] = h->himc_reentrant_blocked;
+  out[54] = h->himc_source;
+  out[55] = h->himc_private_allowed;
+  out[56] = h->himc_private_destroy_calls;
+  out[57] = h->himc_private_destroy_ok;
+  out[58] = h->himc_private_destroy_error;
+  out[59] = h->himc_restore_calls;
+  out[60] = h->himc_restore_ok;
+  out[61] = h->himc_restore_prev_nonnull;
+  out[62] = h->imm_get_last_error;
+  out[63] = h->imm_release_last_error;
+  out[64] = h->imm_set_candidate_last_error;
+  out[65] = h->imm_set_composition_last_error;
+  out[66] = h->himc ? 1 : 0;
+  out[67] = h->ctrl_probe_ran;
+  out[68] = h->ctrl_created;
+  out[69] = h->ctrl_create_error;
+  out[70] = h->ctrl_is_window;
+  out[71] = h->ctrl_same_thread;
+  out[72] = h->ctrl_himc_nonnull;
+  out[73] = h->ctrl_himc_error;
+  out[74] = h->ctrl_release_ok;
+  out[75] = h->ctrl_private_attempted;
+  out[76] = h->ctrl_private_ok;
+  out[77] = h->ctrl_private_error;
+  out[78] = h->ctrl_destroyed;
+  out[79] = h->comp_form_called;
+  out[80] = h->comp_form_style;
+  out[81] = h->comp_form_x;
+  out[82] = h->comp_form_y;
+  out[83] = h->comp_form_ret;
+  out[84] = h->cand_form_called;
+  out[85] = h->cand_form_style;
+  out[86] = h->cand_form_x;
+  out[87] = h->cand_form_y;
+  out[88] = h->cand_form_index;
+  out[89] = h->cand_form_ret;
+  out[90] = (h->hwnd && IsWindow(h->hwnd)) ? 1 : 0;
+  out[91] = h->himc_owns_private;
+  out[92] = h->himc_private_associated;
+  out[93] = h->destroyed;
+  out[94] = h->last_imm_error;
+  out[95] = static_cast<int32_t>(reinterpret_cast<intptr_t>(h->hwnd));
+  out[96] = h->himc_borrow_injected;
+  out[97] = h->inject_borrow_unavailable;
+  out[98] = h->himc_acquire_calls;
+  out[99] = h->himc_last_acquire_ok;
+  out[100] = h->init_order_mask;
+  return 1;
+}
+
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_set_private_context_allowed(
+    uint64_t handle,
+    int32_t allow) {
+  CairnImeHost *h = cairn_ime_get(handle);
+  if (!h) {
+    cairn_ime_set_error(CAIRN_IME_STAGE_INVALID_HANDLE, ERROR_INVALID_HANDLE);
+    return 0;
+  }
+  h->himc_private_allowed = allow ? 1 : 0;
+  return 1;
+}
+
+// Test hook: makes the borrow step report "no default context" so the private
+// ImmCreateContext/ImmAssociateContext branch can be exercised with real API
+// calls. It never fabricates a handle and does not change any system setting.
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_set_inject_borrow_unavailable(
+    uint64_t handle,
+    int32_t inject) {
+  CairnImeHost *h = cairn_ime_get(handle);
+  if (!h) {
+    cairn_ime_set_error(CAIRN_IME_STAGE_INVALID_HANDLE, ERROR_INVALID_HANDLE);
+    return 0;
+  }
+  h->inject_borrow_unavailable = inject ? 1 : 0;
+  return 1;
+}
+
 extern "C" MOONBIT_FFI_EXPORT void cairn_ime_host_set_display(
     uint64_t handle,
     moonbit_bytes_t text,
@@ -2030,7 +2814,7 @@ extern "C" MOONBIT_FFI_EXPORT void cairn_ime_host_release(uint64_t handle) {
     cairn_ime_destroy_host_window(h);
   }
   cairn_ime_clear_staged(h);
-  cairn_ime_release_himc(h);
+  cairn_ime_release_himc_ownership(h);
   cairn_ime_destroy_tsf(h);
   h->magic = 0;
   if (g_live_hosts > 0) {
@@ -2105,6 +2889,34 @@ extern "C" MOONBIT_FFI_EXPORT moonbit_bytes_t cairn_ime_host_event_text(uint64_t
 extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_stats(
     uint64_t handle, int32_t *out_i, double *out_d) {
   (void)handle; (void)out_i; (void)out_d; return 0;
+}
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_probe_control_window(int32_t *out) {
+  if (out) {
+    memset(out, 0, sizeof(int32_t) * 12);
+    out[5] = 120;
+  }
+  return 0;
+}
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_diagnostics(
+    uint64_t handle, int32_t *out, int32_t n) {
+  (void)handle;
+  (void)n;
+  if (out) {
+    memset(out, 0, sizeof(int32_t) * 100);
+  }
+  return 0;
+}
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_set_private_context_allowed(
+    uint64_t handle, int32_t allow) {
+  (void)handle;
+  (void)allow;
+  return 0;
+}
+extern "C" MOONBIT_FFI_EXPORT int32_t cairn_ime_host_set_inject_borrow_unavailable(
+    uint64_t handle, int32_t inject) {
+  (void)handle;
+  (void)inject;
+  return 0;
 }
 extern "C" MOONBIT_FFI_EXPORT void cairn_ime_host_set_display(
     uint64_t handle, moonbit_bytes_t text, int32_t text_len,

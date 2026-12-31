@@ -77,7 +77,15 @@ fn open_for_mode(
   match opened {
     Ok(host) => host
     Err(e) => {
-      println("HOST OPEN FAILED: " + e.message())
+      if e.stage == @ime.ImeHostStage::TsfTextStore {
+        println(
+          "HOST OPEN FAILED: forced TSF is unsupported in this build (" +
+          e.message() +
+          "): a real TSF text pipeline (ITfTextStoreACP/TIP composition) is required; use --auto or --imm32 for a path that can complete composition",
+        )
+      } else {
+        println("HOST OPEN FAILED: " + e.message())
+      }
       exit(1)
       abort("unreachable")
     }
@@ -130,6 +138,12 @@ fn run_selftest(mode : String) -> Unit {
     " dpi=" +
     host.dpi().to_string(),
   )
+  // Creating-thread diagnostics: HWND/threads, input locale, desktop, the
+  // default-HIMC probes, the control-window probe and the per-path reports.
+  match host.diagnostics() {
+    Ok(dg) => println(dg.to_string())
+    Err(e) => println("HOST SELFTEST diagnostics unavailable: " + e.message())
+  }
   selftest_expect(host.hwnd() != 0UL, "hwnd is null")
   match host.test_focus() {
     Ok(_) => ()
@@ -289,6 +303,10 @@ fn run_visible_host(mode : String) -> Unit {
   println(
     "Type Chinese with a system IME; close the window to exit. Modes: default --imm32, optional --tsf / --auto.",
   )
+  match host.diagnostics() {
+    Ok(dg) => println(dg.to_string())
+    Err(e) => println("HOST diagnostics unavailable: " + e.message())
+  }
   let mut committed = ""
   while !host.is_destroyed() {
     ignore(host.pump())

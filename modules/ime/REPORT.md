@@ -1,140 +1,170 @@
-# D01 Windows 输入法 R3.1 整改报告
+# D01 Windows 输入法：R3.1 整改 + R3.1.1 复核整改报告
 
 - 模块：`modules/ime`（仅本目录；含 `modules/ime/host` 可运行宿主）。
-- 负责人：MoonBit365 子会话（r31-d01-ime 整改槽）。
-- 基线：R3 冻结 `2fa23bacc398c75a440c3190b589c951e350d116`，按 `docs/R3.1.md` D01 段整改。
-- 状态：SUBMITTED（纯状态机与 Win32 原生宿主已完成，Debug/Release 自动化测试全部通过；真实 TSF TIP 文本服务组合与真人中文输入法验收标 BLOCKED/待人工，见“未测项”）。
-- 本包未修改 `contracts/`、`mocks/`、`runtime/`、`examples/desktop` 或任何其他模块；未操作 Git 索引。
+- 负责人：MoonBit365 子会话（r311-ime 整改槽，worktree `.r311-workers/ime`）。
+- 基线：`311dbbed9810ded7f39b6b87a80a1ee00eb6da1a`（worktree HEAD，未改动 Git 索引，未提交）。
+- 本轮任务：`docs/R3.1.1.md` D01 段（第 42–59 行）五条要求，叠加 `docs/R3.1.md` D01 段。
+- 状态：SUBMITTED（创建线程诊断、对照窗口探测、HIMC 借用/私有上下文生命周期、客户区物理像素 IMM 结构、分路径报告均实现并由测试断言；真实 TIP 文本链路与真人输入法验收仍为 BLOCKED，见第 8 节）。
+- 变更文件（仅 `modules/ime/`）：`ime_stub.cpp`、`ime_native.mbt`、`host/main.mbt`、`pkg.generated.mbti`（由 `moon check/test` 自动更新）、新增 `ime_r311_diag_test.mbt`、本报告。未改动 `contracts/`、`mocks/`、`runtime/`、`examples/` 或其他模块。
 
-## 1. 整改内容概要
+## 1. R3.1.1 现场与本机复现情况（先记录，不掩饰）
 
-1. **独立 Win32 窗口 + TSF / IMM32 双路径**：新增 `ime_stub.cpp` 原生宿主。每个宿主独立创建 Win32 窗口（单测用隐藏窗口，绝不弹框或调用 `SetFocus` 抢焦点），实际探测/初始化 TSF 或 IMM32 回退，并在 `actual_path` 与统计中记录真实路径：
-   - TSF：动态加载 `msctf.dll` 的 `TF_CreateThreadMgr`，真实创建 `ITfThreadMgr`、`Activate`、`ITfDocumentMgr`、`ITfContext`（`CreateContext`/`Push`），通过 `ITfSource::AdviseSink` 注册 `ITfThreadMgrEventSink` 并记录 HRESULT；销毁时 `UnadviseSink`、`Pop`、Release、`Deactivate`、`CoUninitialize`。
-   - IMM32 回退：真实 `ImmGetContext`/`ImmReleaseContext` 配对（每次返回值检查并计数），消息由窗口过程处理 `WM_IME_STARTCOMPOSITION`、`WM_IME_COMPOSITION`、`WM_IME_ENDCOMPOSITION`、`WM_IME_SETCONTEXT`、`WM_IME_NOTIFY`、`WM_IME_CHAR`、`WM_CHAR`、`WM_KEYDOWN`、`WM_SETFOCUS`、`WM_KILLFOCUS`、`WM_DESTROY`、`WM_DPICHANGED`。
-   - 支持 `auto`（优先 TSF，失败清理后回退 IMM32 并记录失败 HRESULT）、强制 `Tsf`、强制 `Imm32` 三种模式；强制 TSF 失败时返回明确 stage + code，不静默降级。
-2. **同一组合只有一个提交来源**：`ImeBridge` 增加 `composition_seq`、`ImeSource`（`Tsf`/`Imm32`/`Char`）。同一组合序号下重复提交（即使来自另一来源）被抑制并计入 `duplicate_commits`，跨来源时另计 `source_conflicts`；新组合 Start/Update 递增序号。
-3. **按组合序号、来源和紧随字符合并去重，同时保留连续两次合法相同输入**：
-   - `ImeBridge::handle_from(source, space, ev)` 记录最近提交 `(seq, source, text)` 与紧随字符回显状态 `(seq, source, text, matched_utf16)`。
-   - 紧随的 `WM_CHAR`/`WM_IME_CHAR`（支持多 code unit、代理对、完整前缀+额外后缀）匹配提交文本时被抑制；不匹配则正常交付；新 Start/失焦/取消/销毁清除回显暂存。
-   - 新组合序号下相同文字再次提交、或没有待去重回显时的连续相同字符输入都完整保留，不误删合法重复文字。
-4. **失焦、取消、销毁清空暂存**：桥与原生宿主两侧都清除 preedit、光标、候选矩形/坐标空间、提交记录、回显暂存、代理对半态和 test payload；失焦释放 HIMC，销毁释放 HIMC/TSF COM 对象/窗口并排队 Destroy 事件。
-5. **候选框坐标**：DIP 只转换一次。`ImeCoordSpace::Client`/`Screen` 显式区分；原生侧客户区用一次 `dpi/96` 转换后 `ClientToScreen` 加屏幕原点像素（不二次缩放），屏幕区 DIP 直接一次缩放且不加原点，反算客户区只做像素平移。IMM32 应用分别使用 `CFS_POINT`（客户区）与 `CFS_CANDIDATEPOS`（屏幕区），`ImmSetCompositionWindow`/`ImmSetCandidateWindow` 返回值全部核对并计数。
-6. **可运行中文输入窗口**：新增 `modules/ime/host` 可执行宿主，默认可见窗口走 IMM32（真实系统输入法兼容路径），支持 `--tsf`、`--auto`、`--imm32` 与隐藏自检 `--selftest`；窗口用 GDI 显示已提交文本、预编辑文本和候选框边框，并随光标位置调用 `set_candidate_window_dpi` 设置候选位置。
+R3.1.1 任务书描述的现象是：原版 8/10，失败在 `ime_native_test.mbt` 764、850；192 DPI 下三个 `--selftest` 均在候选框失败；隔离探针 `ImmGetContext` 与 `ImmCreateContext` 均返回空。
 
-## 2. 公开接口（保留原 R3 API 并扩展）
+**本 worktree / 本会话实测与任务书描述不一致，必须先如实记录**：
 
-保留下来的原接口（签名不变）：
-- `ImeBackend { Tsf, Imm32, None }`、`select_backend(tsf_available, imm32_available, prefer_tsf)`
-- `ImeAction { None, Preedit, Commit(String), Cancel }`、`ImeOutcome { action, consumed, candidate_px }`
-- `ImeBridge::new/backend/is_composing/preedit/preedit_cursor/commit_count/duplicate_commits/focus/blur/candidate_px/key_consumed/handle`
+- 改动前的基线（`moon test --target native modules/ime`）：`Total tests: 10, passed: 10, failed: 0.`，`imm_get_ok=1 imm_get_fail=0 himc_held=true`，`D01_IME_PATH auto=Tsf`。即 764/850 两条测试在本会话**未复现失败**，`ImmGetContext` 正常返回 HIMC。
+- 改动前的宿主自检：`--selftest --imm32`、`--selftest --auto`、`--selftest --tsf` 三个均 exit 0（`path=Imm32` / `Tsf` / `Tsf`），未出现“候选框失败”。
+- 因此本轮**不能把失败归因于错误码 0/6**，也不能声称复现了无上下文环境；按要求把 R3.1.1 的五条要求全部落实为**可诊断**的结构，并用注入故障（仅跳过借用步骤，不伪造句柄）在真实 `ImmCreateContext`/`ImmAssociateContext`/`ImmGetContext`/`ImmDestroyContext` 上验证私有上下文分支（见第 3、4 节）。
 
-新增纯状态机接口（`modules/ime/ime.mbt`）：
-- `ImeSource { Tsf, Imm32, Char }`、`ImeCoordSpace { Client, Screen }`
-- `ImeBridge::new_with_dpi(backend, dpi)`、`set_dpi`、`dpi`、`is_destroyed`、`destroy`
-- `ImeBridge::composition_seq`、`source_conflicts`、`suppressed_chars`、`char_commit_count`、`awaiting_char_echo`、`pending_echo_source`、`last_commit_source`
-- `ImeBridge::set_candidate(rect_dip, space)`、`candidate_dip`、`candidate_space`、`candidate_px_for(space, dpi)`
-- `ImeBridge::handle_from(source, space, ev)`、`handle_key(code)`、`handle_char(text)`、`handle_char_code(code_utf16)`
-- 语义修正：`ImeOutcome.candidate_px` 现在按桥 DPI（默认 96，`new_with_dpi`/`set_dpi` 可配）从规范 DIP **只转换一次** 为像素，旧实现在 96 DPI 数值相同但实质是未转换 DIP；`candidate_px(dpi)` 仍对每个 dpi 从同一份 DIP 一次转换，`candidate_px_for` 只在坐标空间匹配时返回。
+## 2. 创建线程诊断（第 1 条）
 
-新增原生宿主接口（`modules/ime/ime_native.mbt`）：
-- `ImeHostStage`、`ImeHostError { stage, code }`（保留阶段与 Win32 错误/HRESULT）、`ImeHostStage::name/is_tsf_unavailable`
-- `ImeWindowEventKind`、`ImeWindowEvent { kind, source, space, text, cursor_utf16, code, candidate, outcome }`
-- `ImeHostStats`（路径、DPI、窗口尺寸、窗口过程计数、IMM/TSF HRESULT 与返回值计数、HIMC/TSF 释放、候选转换结果、虚拟屏幕/显示器数等）
-- `ImeLiveCounters`（hosts/windows/HIMC/TSF tm/dm/ctx/sink/COM 初始化全局存活计数 + `all_zero`）
-- `ImeWindowHost`：
-  - 创建：`open_hidden`、`open_hidden_auto`、`open_hidden_forced`、`open_visible_auto`、`open_visible_forced`
-  - 查询：`hwnd`、`actual_path`、`dpi`、`stats`、`bridge_dpi`、状态/计数委托（`preedit`、`commit_count`、`duplicate_commits`、`source_conflicts`、`suppressed_chars`、`char_commit_count`、`composition_seq`、`candidate_px`、`candidate_px_for` 等）
-  - 操作：`set_candidate(rect, space, dpi_override)`、`set_candidate_window_dpi`、`set_display`、`pump`、`wait_for_message`、`poll_event`、`poll_events`、`destroy_window`、`close`
-  - 确定性模拟（仅隐藏窗口/自有窗口，发送真实 `WM_IME_*`/`WM_CHAR`/`WM_KEYDOWN`/`WM_SETFOCUS` 消息）：`test_focus/test_blur/test_start/test_update/test_commit/test_cancel/test_char_code/test_key/test_move_window/test_dpi_change`
-- `ime_live_counters()`
+新增 `ImeHostDiagnostics`（`ImeWindowHost::diagnostics()`，FFI `cairn_ime_host_diagnostics`），全部在创建线程、窗口创建后、任何后端动作之前记录，**判定一律基于 API 返回值/句柄/BOOL，`GetLastError` 仅作为随行记录**：
 
-## 3. 原生宿主路径、构建与命令
+- 身份与线程：`hwnd_value`（另 `host.hwnd()` 为 64 位）、`window_thread_id`（`GetWindowThreadProcessId`）、`calling_thread_id`（`GetCurrentThreadId`）、`same_thread`、`is_window`/`hwnd_is_window`（`IsWindow`）、`class_name_ok`（`GetClassNameW` 与 `CairnImeHostWindow` 逐字符比较）、`class_registered`（`RegisterClassExW` 返回值，只有 `ERROR_CLASS_ALREADY_EXISTS` 视为已注册）、实际后端 `actual_path`。
+- 初始化顺序：`init_order_mask` 位图（1 DPI 感知 → 2 类注册 → 4 窗口创建 → 8 诊断采集 → 16 对照窗口探测 → 32 路径选定 → 64 取得并释放输入上下文），测试断言 `== 127`。
+- 输入区域设置：`user_lcid`、`system_lcid`、`user_uilang`、`keyboard_layout`（HKL 低 32 位）、`layout_langid`、`layout_primary_lang`、`imm_is_ime`（`ImmIsIME`）+ `imm_is_ime_error`、`default_ime_wnd`（`ImmGetDefaultIMEWnd` 的值与 `IsWindow` 结果）+ `default_ime_wnd_error`。
+- 是否交互桌面：`winsta_visible`/`desktop_visible`（`GetUserObjectInformationW(UOI_FLAGS)` 的 `WSF_VISIBLE`，失败记 -1）、`input_desktop_ok`（`OpenInputDesktop` 句柄是否非空，用后 `CloseDesktop`）、`session_id`（`ProcessIdToSessionId`，失败记 -1）、`remote_session`（`SM_REMOTESESSION`），并派生 `ImeHostDiagnostics::interactive_desktop()`；只记事实，不假设。
+- 每个 API 返回值与错误码：`ImmGetContext`（`imm_get_ok`/`imm_get_fail`/`imm_get_last_error`）、`ImmReleaseContext`（`imm_release_ok`/`imm_release_fail`/`imm_release_last_error`）、`ImmCreateContext`（`himc_private_ok`/`himc_private_attempts`/`himc_private_create_error`）、`ImmAssociateContext`（`himc_associate_calls`/`himc_associate_ok`/`himc_associate_prev_nonnull`）、验证重取（`himc_reget_ok`/`himc_reget_matched`）、`ImmSetCompositionWindow`（`comp_form_ret` + `imm_set_composition_last_error`）、`ImmSetCandidateWindow`（`cand_form_ret` + `imm_set_candidate_last_error`）、TSF（`tsf_create_hr`/`tsf_activate_hr`/`tsf_docmgr_hr`/`tsf_context_hr`/`tsf_advise_ok`）、窗口创建（沿用 `ImeHostError{stage, code}`）。
+- 本机会话实测（`D01_IME_DIAG`，与 `moon test` 输出同源）：
+  - `hwnd=1049626 is_window=true window_thread=32832 calling_thread=32832 same_thread=true class_ok=true class_registered=true dpi_awareness=1 path=Imm32`
+  - `desktop_visible=0 winsta_visible=1 input_desktop=true session=1 remote=false user_lcid=1033 system_lcid=1033 uilang=2052 hkl=134481924 langid=2052 primary_lang=4 imm_is_ime=true imm_is_ime_err=0 default_ime_wnd=5112478 default_ime_wnd_is_window=true default_ime_wnd_err=0`
+  - `D01_IME_DESKTOP interactive_desktop=true winsta_visible=1 desktop_flags=0 input_desktop_ok=true session=1`（注：`WSF_VISIBLE` 对桌面句柄本身返回 0，对窗口站返回 1；交互性结论以窗口站可见 + `OpenInputDesktop` 成功 + 会话号为准，全部留痕）
 
-- 原生 stub：`modules/ime/ime_stub.cpp`（`moon.pkg` 的 `options("native-stub": ["ime_stub.cpp"])`，`max_concurrent_tests = 1`）。
-- 使用 Windows SDK 头文件 `windows.h`/`imm.h`/`msctf.h`，`#pragma comment(lib, "user32.lib"/"gdi32.lib"/"imm32.lib"/"ole32.lib")`；`msctf.dll` 动态加载 `TF_CreateThreadMgr`（SDK 目录无 `msctf.lib`，故不静态链接）。
-- 句柄均为固定宽度 `UInt64` 不透明指针（magic 校验）；字符串入参为借入 UTF-8 `Bytes + len`，事件文本由 C 侧 `moonbit_make_bytes` 返回；未跨线程，未把 MoonBit GC 指针存入原生内存。
-- 可运行中文输入窗口入口：`modules/ime/host/main.mbt`（包 `yyd-C-2009/cairn-ui/modules/ime/host`）。
+### 同线程最小对照窗口
 
-复现命令与实测退出码（本 worktree 实际运行）：
+`CairnImeControlWindow`（独立窗口类、`DefWindowProc` 窗口过程、64×48 隐藏窗口、同线程创建并立即销毁）分别在**宿主创建时**与**独立调用 `ime_probe_control_window()`** 时探测默认 HIMC，结果记为 `ImeControlProbe`（`created/create_error/is_window/same_thread/himc_nonnull/himc_error/release_ok/private_attempted/private_ok/private_error/destroyed`）：
+
+- 本机实测：`D01_IME_CONTROL created=true create_error=0 is_window=true same_thread=true himc_nonnull=true himc_error=0 release_ok=true private_attempted=false private_ok=false private_error=0 destroyed=true`
+- 规则写进断言：**对照窗口能拿到默认 HIMC 而宿主拿不到即测试失败**（“对照可用而宿主失败必须修代码”）；宿主内部那次对照探测同样参与该断言。
+- 激活 TSF 前后的默认 HIMC 探测：`D01_IME_TSF_PROBE before_tsf_himc=true after_tsf_himc=true changed_by_tsf=false before_err=0 after_err=0`（分别记录 `host_himc_before_tsf`、`host_himc_after_tsf`、`host_himc_after_tsf_probed`、`host_himc_changed_by_tsf` 及各自错误码与 `ImmReleaseContext` 配对结果）。
+
+## 3. HIMC 获取策略与生命周期（第 2 条）
+
+`cairn_ime_acquire_himc` / `cairn_ime_release_himc` / `cairn_ime_release_himc_ownership`：
+
+1. **先借用**：`ImmGetContext`，成功后每次释放都配对 `ImmReleaseContext`（`imm_get_ok == imm_release_ok`、失败计数为 0 被断言）。候选框应用在上下文未持有时借用后立即归还（`owned_himc`）。
+2. **再无默认上下文且允许时创建私有上下文**（独立宿主 `himc_private_allowed=1`）：`ImmCreateContext` → `ImmAssociateContext(hwnd, priv)`（保存返回的原关联，`himc_associate_prev_nonnull` 记录其是否为空，NULL 是合法“原本没有”）→ **重新 `ImmGetContext` 验证**（`himc_reget_ok`、`himc_reget_matched`）；验证失败立即恢复原关联并 `ImmDestroyContext`，不留下半成品状态。`ImmAssociateContext` 的返回值与 `GetLastError` 均不作为唯一判据。
+3. **禁止重入重复创建**：`himc_create_in_progress` 重入闸门（在 IMM 调用内部被泵出的消息再次请求获取时记 `himc_reentrant_blocked` 并直接失败，不新建）；`himc_private_associated` / `himc_private_created_count > 0` 使私有上下文至多创建一次；已关联后再次获取走真实 `ImmGetContext`（此时返回自己的上下文，`himc_source` 仍记 `private`）。
+4. **销毁顺序**：`WM_DESTROY` / `cairn_ime_host_release` 调用 `cairn_ime_release_himc_ownership` → 先 `ImmReleaseContext` 释放借用句柄 → `ImmAssociateContext(hwnd, prev)` 恢复原关联并**用 `ImmGetContext` 复核**（原关联为空时要求复核也为空，记录 `himc_restore_ok`）→ 仅销毁自有上下文 `ImmDestroyContext`（`himc_private_destroy_calls/ok`）。
+5. 失焦：`WM_KILLFOCUS` 只释放当前持有句柄（关联保持，便于重新聚焦复用），不销毁私有上下文。
+
+本机实测两种配置：
+
+- 借用路径（真实会话）：`himc borrow=1/1 borrow_err=0 private=0/0 created=0 source=borrowed acquire_calls=1 last_acquire_ok=true`；`ImmGet/Release` 全程平衡（`imm_get_ok=3 imm_rel_ok=3`）。
+- 私有上下文路径（注入“借用不可用”，真实 IMM 调用）：`himc borrow=1/2 borrow_injected=1 borrow_err=6 private=1/1 created=1 associate=1/1 prev_nonnull=true reget_ok=true reget_matched=true reentrant_blocked=0 source=private private_allowed=true held=true owns_private=true associated=true`；销毁后 `restore=true/1`、`destroy=1/1`、`live himc=0`。循环 3 轮 focus/blur/start/update/cancel/候选应用后 `created` 仍为 1、`associate_calls` 仍为 1。
+- 无上下文且禁止私有（注入）：`himc borrow=1/2 borrow_injected=1 borrow_err=6 private=0/0`，`set_candidate` 返回 `Err{stage: ImmContext, code: 6}`，`imm_set_candidate_fail == 0`、`imm_set_candidate_ok == 0`（不会在没有上下文时假称成功），资源计数归零。
+- 相关测试：`ime r311 diag: HIMC borrow lifecycle, blur, repeated close`、`ime r311 diag: private HIMC created once, restored and destroyed`、`ime r311 diag: no context and private creation refused fails honestly`。
+
+## 4. 候选/组合坐标统一与“实际传入结构”捕获（第 3 条）
+
+`cairn_ime_apply_candidate` 改为**一个坐标系**：客户区物理像素。
+
+- DIP → 物理像素只转换一次（`dpi = dpi_override > 0 ? dpi_override : 窗口 DPI`）。
+- `Client` 输入：`client = dip*scale`、`screen = ClientToScreen 原点 + client`（不再二次缩放）。
+- `Screen` 输入：`screen = dip*scale`、`client = screen - 原点`（纯像素平移、不缩放）。
+- 组合窗：**恒为 `CFS_POINT`**，`ptCurrentPos = (round(client.x), round(client.y))`。删除了旧代码 `else { comp_form.dwStyle = CFS_CANDIDATEPOS; ... screen ... }` 的混用分支。
+- 候选窗：**恒为 `CFS_CANDIDATEPOS`**，`dwIndex=0`，`ptCurrentPos = (round(client.x), round(client.y))`。旧代码把 `screen_x/screen_y` 传给候选窗的行为已删除。
+- 捕获真正传给 API 的结构（不再只存自算矩形）：`comp_form_called/comp_form_style/comp_form_x/comp_form_y/comp_form_ret`、`cand_form_called/cand_form_style/cand_form_x/cand_form_y/cand_form_index/cand_form_ret`。
+- 测试断言直接读这些捕获值：`comp_form_style == CFS_POINT(2)`、`cand_form_style == CFS_CANDIDATEPOS(64)`、两者坐标都等于期望的**客户区物理像素**，且**不等于屏幕坐标**（窗口原点非零时才断言，避免误判）。
+
+本机实测（窗口原点 `(514,461)`，矩形 DIP `(10,20,32,18)`）：
+
+```
+D01_IME_FORM client dpi=96  comp(style=2,x=10,y=20) cand(style=64,x=10,y=20)
+D01_IME_FORM client dpi=144 comp(style=2,x=15,y=30) cand(style=64,x=15,y=30)
+D01_IME_FORM client dpi=192 comp(style=2,x=20,y=40) cand(style=64,x=20,y=40)
+D01_IME_FORM screen dpi=96  comp_style=2 cand_style=64 comp=(10,20) cand=(10,20)
+D01_IME_FORM screen dpi=144 comp_style=2 cand_style=64 comp=(15,30) cand=(15,30)
+D01_IME_FORM screen dpi=192 comp_style=2 cand_style=64 comp=(20,40) cand=(20,40)
+```
+
+覆盖：非零原点；负虚拟桌面坐标（窗口移到 `(vx-320, vy-240)`，此时屏幕坐标为负而捕获的客户区坐标仍为正，192 DPI 仍为 20/40）；96/144/192 DPI 且 192 断言为 20/40 而非二次缩放的 40/80；**移动窗口前后客户区捕获值不变而屏幕矩形随窗口改变**（直接证明结构里不再是屏幕值）；Screen 空间输入先换算到客户区像素再使用同一结构。
+
+**已知风险（必须在人工验收中确认）**：Win32 文档把 `CANDIDATEFORM` 的 `CFS_CANDIDATEPOS` 描述为屏幕坐标，而 R3.1.1 第 3 条明确要求统一到客户区物理像素并写死 `CFS_POINT`/`CFS_CANDIDATEPOS` 分工。本轮按任务书实现（两结构都传客户区物理像素，屏幕矩形另存在 `candidate_screen_px` 供诊断）。若真人验收发现某输入法候选框出现在屏幕原点附近，只需把候选窗的 `ptCurrentPos` 换成 `candidate_screen_*`（一处），坐标换算与测试结构不受影响。
+
+## 5. 分路径报告：TSF 激活 / 文本存储与组合事件 / 候选定位 / IMM32 回退（第 4 条）
+
+分字段记录，不再用一个“TSF 成功”掩盖缺口：
+
+| 报告项 | 字段 | 本机实测 |
+|---|---|---|
+| TSF 是否尝试/激活 | `tsf_attempted`、`tsf_activated`、`tsf_*_hr` | `true/true`，HRESULT 全 0 |
+| TSF 文本存储 | `tsf_text_store_available` | `false`（未实现 `ITfTextStoreACP`/TIP 编辑会话，如实为 false） |
+| TSF 组合事件 | `tsf_composition_events` | `0` |
+| TSF 候选定位 | `tsf_candidate_positioning` | `false` |
+| IMM32 回退 | `imm32_fallback_used`、`auto_select_reason` | `true`、`2`（TSF 已激活但不可完成组合） |
+| 实际后端 | `actual_path` / `host.actual_path()` / `bridge.backend()` | `Imm32` |
+
+行为变化（都是要求内的诚实化）：
+
+- **自动模式只选能完成组合的路径**：`auto` + `prefer_tsf` 会真实探测 TSF（保留全部 HRESULT/前后 HIMC 探测记录），因缺少文本链路而清理 TSF 对象并选 IMM32，`auto_select_reason=2`；`auto` + 不偏好 TSF 则完全不碰 TSF（`auto_select_reason=1`）。两条路径都由测试跑通 Start→Update→Commit，并断言提交来源为 `Imm32`。
+- **强制 TSF 明确返回不支持**：`open_*_forced(..., Tsf)` 在 TSF 激活成功后返回 `Err{stage: TsfTextStore, code: -2147467263 (E_NOTIMPL)}`，`ImeHostStage::name()` 为 `TSF text store/composition (unsupported)`，`ImeHostError::is_tsf_unavailable()` 为 true（旧测试 `ime_native_test.mbt:764` 的既有断言因此仍成立），不再借 IMM32 的 `WM_IME_*` 消息冒充 TSF。`ime_tsf_text_store_unsupported_code()` 供调用方比对。
+- 保留原 `ImeBridge` 的合法连续同词与回声去重语义：`ime_r31_test.mbt` / `ime_test.mbt` 未改动，`ime_native_test.mbt` 的旧断言（含“合法连续同词保留”“紧随 `WM_CHAR`/`WM_IME_CHAR` 回声抑制”“再次输入相同字符保留”“代理对重组去重”）均原样通过。
+
+## 6. 命令与实测退出码（本 worktree 实际运行）
+
 ```powershell
 moon test --target native modules/ime
-# exit 0: Total tests: 10, passed: 10, failed: 0.
+# exit 0: Total tests: 17, passed: 17, failed: 0.   (原 10 项 + 新增 7 项)
 
 moon test --target native --release modules/ime
-# exit 0: Total tests: 10, passed: 10, failed: 0.
+# exit 0: Total tests: 17, passed: 17, failed: 0.
 
-moon run --target native modules/ime/host -- --selftest
-# exit 0:
-# HOST SELFTEST path=Imm32 dpi=192
-# HOST SELFTEST PASS path=Imm32 commits=3 tsf_released=false
+moon check --target native modules/ime
+# exit 0 (0 errors)
 
-moon run --target native modules/ime/host -- --selftest --tsf
-# exit 0:
-# HOST SELFTEST path=Tsf dpi=192
-# HOST SELFTEST PASS path=Tsf commits=3 tsf_released=true
+moon run --target native --release modules/ime/host -- --selftest --imm32
+# exit 0: HOST SELFTEST path=Imm32 dpi=192 ; HOST SELFTEST PASS path=Imm32 commits=3 tsf_released=false
+
+moon run --target native --release modules/ime/host -- --selftest --auto
+# exit 0: HOST SELFTEST path=Imm32 ... PASS path=Imm32 commits=3 tsf_released=true
+
+moon run --target native --release modules/ime/host -- --selftest --tsf
+# exit 1: HOST OPEN FAILED: forced TSF is unsupported in this build
+#         (TSF text store/composition (unsupported) failed (code -2147467263)):
+#         a real TSF text pipeline (ITfTextStoreACP/TIP composition) is required;
+#         use --auto or --imm32 for a path that can complete composition
 
 moon run --target native --release modules/ime/host -- --selftest
-# exit 0: HOST SELFTEST PASS path=Imm32 commits=3 tsf_released=false
-moon run --target native --release modules/ime/host -- --selftest --tsf
-# exit 0: HOST SELFTEST PASS path=Tsf commits=3 tsf_released=true
+# exit 0: HOST SELFTEST path=Imm32 ... PASS path=Imm32 commits=3 tsf_released=false
+
+moon fmt --check modules/ime
+# exit 0 (本包格式干净；`moon fmt` 全仓会改动本基线 68 个其他包文件，已用 git restore 还原，未纳入本次改动)
 ```
-人工中文输入窗口启动命令（可见窗口；普通单测不会调用该入口）：
-```powershell
-moon run --target native --release modules/ime/host -- --imm32
-# 或 --auto / --tsf；关闭窗口后进程 exit 0。
-```
-参数：`--imm32`（默认，真实系统 IME 兼容路径）、`--tsf`（强制 TSF）、`--auto`（优先 TSF，失败回退 IMM32）、`--selftest`（隐藏窗口自检，成功 0 失败 1）。失败路径：创建/TSF 强制失败打印 `HOST OPEN FAILED: <stage> failed (code <code>)` 并 exit 1；自检断言失败打印 `HOST SELFTEST FAIL: ...` 并 exit 1。
 
-## 4. 模拟输入、断言与覆盖
+`moon run --target native --release modules/ime/host -- --imm32`（可见窗口、交互式，需人手关闭窗口）本轮**未跑到退出**：它是阻塞式消息循环，本自动化会话无法在不留残余 GUI 进程的前提下关闭窗口，故不声称其退出码。该入口的打开/候选/提交/失焦/销毁路径由 `--selftest --imm32`（同代码路径、隐藏窗口）与单元测试覆盖；可见窗口的“启动横幅 + 诊断行”已加入 `run_visible_host`，待人工验收时一并确认。
 
-纯状态机测试（`ime_r31_test.mbt`，另保留原 `ime_test.mbt` 2 项）：
-1. **commit dedupe**：同组合序号跨来源重复提交被抑制并计入 `source_conflicts`；紧随字符回显被抑制（含多 code unit、完整前缀+额外后缀）；不匹配字符交付；新 Start 清除回显；两次不同组合提交相同“文字”都保留；两次相同字符输入都保留。
-2. **代理对**：preedit 光标落在代理对中间被钳制到合法 UTF-16 边界；超界/负光标钳制；提交 `😀中文`；`handle_char_code` 高/低代理重组成 `😀` 匹配回显，再输入同一对仍交付。
-3. **失焦/取消/销毁**：preedit、组合状态、候选、提交记录、回显暂存全部清空；销毁后所有输入被忽略；组合期 Enter(13)/Space(32) 被消费，普通键不消费，提交/取消后不再消费。
-4. **候选坐标**：96/144/192 DPI 下 client `(10,20,32,18)` → `(10,20,32,18)/(15,30,48,27)/(20,40,64,36)`；screen 空间独立存储，`candidate_px_for(space)` 不串空间；断言 192 DPI 不是二次转换的 `(40,80,128,72)`；`ImeOutcome.candidate_px` 也只转换一次；提交清空候选。
-5. **handle 返回/空提交**：未聚焦返回显式忽略；无 Start 的 Update 开启新组合序号；空提交回退当前预编辑；同组合重复提交计数。
+新增 7 条测试（`modules/ime/ime_r311_diag_test.mbt`）：
 
-原生宿主测试（`ime_native_test.mbt`，全部隐藏窗口 + `SendMessageW` 模拟 `WM_IME_*`）：
-1. 探针：自动路径实际记录 `Tsf`（`TF_CreateThreadMgr`/`Activate`/`CreateDocumentMgr`/`CreateContext`/`AdviseSink` 全部 HRESULT 0），强制 IMM32 记录 `Imm32`，强制 TSF 记录 `Tsf`；关闭后 live counters 全 0。
-2. 独立窗口分别跑 TSF 与 IMM32 回退（`auto`、`forced_imm32`、`forced_tsf` 三个独立宿主）：Start/Update/Commit/Cancel/Char/Key/Focus/Blur/Destroy 全链路；重复提交同组合被抑制；紧随 `WM_CHAR`/`WM_IME_CHAR` 回显被抑制、重复相同字符保留；两次相同文字组合都保留；代理对预编辑光标钳制与提交；代理对 `WM_CHAR` 高/低单元重组去重与再次输入保留；组合期 Enter/Space 消费、提交后不消费；取消/失焦/销毁后原生统计与桥两侧暂存清空；每次 `ImmGetContext`/`ImmReleaseContext`、`ImmSetCandidateWindow`/`ImmSetCompositionWindow` 返回值核对（fail=0），销毁时 HIMC、TSF 对象、sink、COM 全部释放，live counters 全 0。
-3. 候选 DPI/跨屏/句柄：隐藏窗口移到虚拟桌面负坐标（`origin=(-307,-182)`）与远端正坐标（`origin=(3333,2258)`）；96/144/192 DPI 下 client DIP 只转换一次，screen=origin+client_px（不二次缩放，例如 192 DPI client x=20 而非 40）；screen 空间候选 `(300,200,20,16)` 在 192 DPI → `(600,400,40,32)`，apply_space=2（`CFS_CANDIDATEPOS`），client 仅平移；`WM_DPICHANGED` 96/144/192 更新窗口 DPI 后 `dpi_override=0` 转换正确；`candidate_px(dpi)` 与原生转换一致；NaN 候选返回 `InvalidArgument` 且不触发 IMM 失败计数；关闭后 `hwnd=0`，`stats/set_candidate/destroy_window` 返回 `InvalidHandle`；资源计数全 0。
+1. `ime r311 diag: creation-thread identity, locale, desktop, control probe`（身份/线程/类/初始化顺序/区域设置/桌面/对照窗口/TSF 前后 HIMC 探测/分路径报告，并断言“对照可用则宿主必须可用”）。
+2. `ime r311 diag: HIMC borrow lifecycle, blur, repeated close`（借用配对、失焦释放、重聚焦复用、销毁恢复/销毁一次、重复 destroy/close 幂等）。
+3. `ime r311 diag: private HIMC created once, restored and destroyed`（注入借用失败 → 真实私有上下文创建/关联/复核/循环不重复创建/销毁恢复，不可用时保留原始错误并标 BLOCKED）。
+4. `ime r311 diag: no context and private creation refused fails honestly`（无上下文时 `set_candidate` 返回 `ImmContext` 错误、不发生假成功、不泄漏）。
+5. `ime r311 diag: captured IMM structures are client physical pixels`（捕获结构的样式与坐标、非零原点、负坐标副屏、96/144/192 DPI、移动窗口、Screen 输入换算、事件 DIP 透传）。
+6. `ime r311 diag: TSF activation, text store, events, candidate, fallback reported separately`（auto 两分支 + 强制 TSF 不支持 + auto 路径可完成组合）。
+7. `ime r311 diag: mid-creation failure and invalid arguments leave no leaks`（非法后端/尺寸在原生前后拒绝；强制 TSF 在窗口与 TSF 对象已创建后失败，重复两次均无泄漏）。
 
-## 5. 实测证据（本机 Windows 11 / MSVC 14.44 / moon 0.1.20261218）
+## 7. 复杂度与线程/资源
 
-- 系统实际 DPI：`system_dpi=192`、`host_dpi=192`（本会话实测；任务上下文写的 96 未在本机复现，但 96/144/192 通过显式 DPI 覆盖和 `WM_DPICHANGED` 均已测）。虚拟桌面 `3120x2080`，`monitors=1`。
-- 路径记录实测：
-  - `D01_IME_PATH auto=Tsf tsf_create_hr=0 tsf_activate_hr=0 tsf_docmgr_hr=0 tsf_context_hr=0 tsf_advise_ok=true tsf_context_created=true`
-  - `D01_IME_PATH forced_imm32=Imm32`
-  - `D01_IME_PATH forced_tsf=Tsf tsf_create_hr=0 tsf_activate_hr=0 tsf_docmgr_hr=0 tsf_context_hr=0 tsf_context_created=true`
-  - 流程摘要（auto/TSF、forced_imm32、forced_tsf 三宿主一致）：`commits=4 chars=4 dups=1 suppressed=3 imm_get_ok=2 imm_rel_ok=2 tsf_released=true`（IMM32 宿主 `tsf_released=false`，因未尝试 TSF）。
-- 候选转换实测：
-  - `dpi=96 client=(10,20,32,18) screen=(-297,-162,32,18) origin=(-307,-182) scale=1`
-  - `dpi=144 client=(15,30,48,27) screen=(-292,-152,48,27) scale=1.5`
-  - `dpi=192 client=(20,40,64,36) screen=(-287,-142,64,36) scale=2`
-  - screen 空间：`D01_IME_SCREEN_CAND dpi=192 client=(907,582,40,32) screen=(600,400,40,32) origin=(-307,-182) apply_space=2`
-  - 跨屏远端：`D01_IME_CROSSSCREEN origin=(3333,2258) client=(15,30,48,27) screen=(3348,2288,48,27) monitors=1`
-- 资源释放实测：所有测试结束均断言 `live hosts=0 windows=0 himc=0 tsf_tm=0 tsf_dm=0 tsf_ctx=0 tsf_sink=0 com=0`；`ImmGetContext`/`ImmReleaseContext` 成功数平衡、fail=0；`ImmSetCandidateWindow`/`ImmSetCompositionWindow` 成功计数递增、fail=0；TSF 对象在销毁窗口时释放并 `tsf_released=true`；宿主释放后句柄包装清零并拒绝后续调用。
-- 测试退出码与输出：`moon test --target native modules/ime` → exit 0，`Total tests: 10, passed: 10, failed: 0.`；`--release` 同样 exit 0，10/10。宿主自检 Debug/Release 两种路径均 exit 0（见上）。
-- 注意：`pkg.generated.mbti` 由 `moon check/test` 自动更新，未手工编辑；请父会话复核接口差异。
+- 事件处理 O(1)；字符回显去重 O(提交文本 UTF-16 长度) 且仅匹配紧随序列；候选坐标 O(1)，DIP→像素每空间一次；原生队列固定 256（满则计数 `queue_dropped`）。
+- 诊断采集是创建时一次性 O(1) 组调用（含一次对照窗口创建/销毁），不在热路径；`diagnostics()` 复制 104 个 int。
+- 线程：窗口/TSF/IMM 对象仅在创建线程访问；不跨线程传 GC 指针；`msctf.dll` 在销毁时 `FreeLibrary`；`CoInitializeEx`/`CoUninitialize` 配对。
+- 释放配对：`cairn_ime_host_create`/`release`；`ImmGetContext`/`ImmReleaseContext`；`ImmCreateContext`/`ImmAssociateContext(prev)`/`ImmDestroyContext`（仅自有）；TSF `CreateDocumentMgr`/`CreateContext`/`AdviseSink` 全部成对；`DestroyWindow` 一次（重复返回 `InvalidHandle`）。所有测试结束断言 `ime_live_counters().all_zero()`（含 mid-creation 失败路径）。
 
-## 6. 复杂度与线程/资源
+## 8. 未测项 / BLOCKED 与限制（不冒充实机）
 
-- 事件处理 O(1)；字符回显去重 O(提交文本 UTF-16 长度)，且仅匹配紧随序列；候选坐标 O(1)，DIP→像素每空间一次；原生事件队列固定 256，满时计数 `queue_dropped` 不覆盖已排事件。
-- 线程：所有窗口/TSF/IMM 对象仅在创建线程（UI/测试线程）访问，不跨线程传 GC 指针；`msctf.dll` 在宿主销毁时 `FreeLibrary`；`CoInitializeEx`/`CoUninitialize` 配对（自动回退时也清理部分 TSF 对象）。
-- 释放配对：`cairn_ime_host_create`/`cairn_ime_host_release`（MoonBit `ImeWindowHost::close` 幂等置 0）；`ImmGetContext`/`ImmReleaseContext`；TSF `CreateDocumentMgr`/`Release`、`CreateContext`/`Release`、`AdviseSink`/`UnadviseSink`、sink/`ITfSource` 引用计数；`DestroyWindow` 一次（重复销毁返回 `InvalidHandle`）。
+1. **真实 TSF TIP 文本链路（BLOCKED，且现在会显式报不支持）**：未实现 `ITfTextStoreACP` / `ITfContext` 编辑会话与 TIP 组合回调，因此 TSF 路径无法接收真实组合文本、组合事件或做候选定位。本轮把它拆成独立字段并让强制 TSF 明确失败（`TsfTextStore` / `E_NOTIMPL`），自动模式选 IMM32。
+2. **真人中文输入法验收（待人工）**：自动化只发模拟 `WM_IME_*`/`WM_CHAR`；需要交互桌面中文输入法下验证：连续两次输入同一词（空格与回车分别确认）、候选框跟随与位置（尤其第 4 节记录的 `CFS_CANDIDATEPOS` 坐标系风险）、切窗取消、跨屏位置；并跑 `--imm32` 可见窗口确认退出码。
+3. **无上下文环境（本会话未能复现，保留原证据链）**：任务书描述的 `ImmGetContext`/`ImmCreateContext` 均返回空在本 worktree 会话中无法复现（借用一直成功）。因此“失败环境”的验证依赖**注入故障**（`set_inject_borrow_unavailable`，仅跳过借用步骤、不改系统设置、不伪造句柄），以真实 `ImmCreateContext`/`ImmAssociateContext` 覆盖私有上下文分支；真实无上下文环境如再次出现，宿主会记录 `himc_borrow_last_error` / `himc_private_create_error` 并让 `set_candidate` 返回 `ImmContext` 错误，测试会打印 `D01_IME_BLOCKED ...` 原始证据。
+4. **物理多显示器跨屏（环境不可用）**：`GetSystemMetrics(SM_CMONITORS)=1`，仅用负坐标与超出虚拟桌面的正坐标验证数学，未在真实第二显示器上拖动。
+5. **系统 IME 实际候选窗绘制**：`ImmSetCandidateWindow`/`ImmSetCompositionWindow` 返回值已核对（`fail=0`），外观与位置由具体输入法决定。
 
-## 7. 未测项 / BLOCKED 与限制（不冒充实机）
+## 9. R4 接入点
 
-1. **真实 TSF TIP 组合事件（BLOCKED/未实现）**：TSF 线程管理器、文档管理器、上下文与 `ITfThreadMgrEventSink` 已真实创建（HRESULT 0），但未实现完整 `ITfTextStoreACP`/`ITfContext` 文本存储与真实 TIP 编辑会话，因此真实 TSF 输入法的组合/候选通知未接入；原生 TSF 路径的自动化验证使用模拟 `WM_IME_*` 消息驱动同一窗口过程。须在 R4/后续补齐文本存储后实测。
-2. **真人中文输入法验收（待人工）**：自动测试只发送模拟 `WM_IME_*`/`WM_CHAR` 消息，未由真人输入法实际输入中文、空格/回车确认和观察系统候选框视觉位置；`modules/ime/host` 可见窗口与 `--imm32` 启动路径已交付，等待集中人工验收（建议中文输入法连续两次输入同一词，分别用空格与回车确认，检查候选框跟随、切窗取消和跨屏位置）。
-3. **物理多显示器跨屏（环境不可用）**：本会话 `GetSystemMetrics(SM_CMONITORS)=1`，无第二物理显示器；已用隐藏窗口在虚拟桌面负坐标与超出虚拟桌面正坐标验证 `ClientToScreen` + 单次缩放数学，但未在真实多显示器/不同 DPI 显示器间拖动实测。
-4. **真实系统 IME 候选窗口外观/输入法差异**：IMM32 `ImmSetCandidateWindow`/`ImmSetCompositionWindow` 返回值已核对成功，但系统候选窗是否按预期绘制由具体输入法实现决定，未逐个输入法验证。
-5. 任务上下文提及 DPI 96，本机实测系统/窗口 DPI 为 192；测试以 96/144/192 显式覆盖，记录真实值为 192。
-
-## 8. R4 接入点
-
-1. 在 UI 线程创建 `ImeWindowHost`（建议 `open_visible_forced(..., Imm32)` 作为真实输入法兼容路径；TSF 待文本存储补齐后切换），把 `poll_event`/`poll_events` 返回的 `ImeWindowEvent` 送入 C06 编辑器提交/预编辑逻辑；`outcome.action` 中 `Preedit`/`Commit`/`Cancel` 对应事务，绝不再把 `WM_CHAR` 重复插入（`ImeBridge` 已按组合序号/来源/紧随字符序列去重，同时保留合法重复文字）。
-2. 组合期按键消费使用 `ev.outcome.consumed` / `key_consumed`，禁止把组合期 Enter/Space 当编辑器命令。
-3. 光标矩形变化时调用 `host.set_candidate_window_dpi(rect_dip, Client)`（DIP 只转换一次；跨屏使用 `Client` + 原生 `ClientToScreen` 或直接传 `Screen` 空间）；候选像素核对用 `host.candidate_px(dpi)` / `candidate_px_for(space, dpi)`。
-4. 失焦/取消/销毁沿用当前清理路径：`WM_KILLFOCUS`、`WM_IME_ENDCOMPOSITION`、`WM_DESTROY` 已清空桥与原生暂存；窗口关闭时必须调用 `ImeWindowHost::close()` 释放 HWND/HIMC/TSF COM 并确认 `ime_live_counters().all_zero()`。
-5. TSF 真实接入需要补充 `ITfTextStoreACP`/`ITfInputProcessorProfile` 与编辑会话回调，把 TSF 通知转换为 `ImeEvent` 仍走本包 `ImeBridge::handle_from(Tsf, ...)`；在此之前真实 TSF 组合能力保持 BLOCKED，不能以模拟测试宣称已实机验证。
+1. 在 UI 线程创建 `ImeWindowHost`：默认 `open_visible_forced(..., Imm32)`（可完成组合的路径）；需要 TSF 时先在 R4 补齐 `ITfTextStoreACP` 后再放开自动模式条件。
+2. 启动时调用 `host.diagnostics()`，把 `to_string()` 写入诊断日志（含 HWND、线程、区域设置、桌面、默认 HIMC 探测、对照窗口、分路径报告与捕获结构），它是判定“为什么不能输入”的第一手证据。
+3. `poll_event`/`poll_events` 的 `ImeWindowEvent` 送入 C06：`outcome.action` 的 `Preedit`/`Commit`/`Cancel` 对应事务，组合期按键消费用 `outcome.consumed`/`key_consumed`，不要再次插入 `WM_CHAR`（去重语义已在 `ImeBridge` 与测试中固定）。
+4. 光标矩形变化调用 `host.set_candidate_window_dpi(rect_dip, Client)`；跨屏直接用 `Client` + 原生 `ClientToScreen` 或传 `Screen` 空间；核对用 `host.candidate_px(dpi)` / `candidate_px_for(space, dpi)`；单测断言捕获得 `comp_form_style/cand_form_style/cand_form_x/y`。
+5. 关闭流程：`host.destroy_window()`（触发恢复原 HIMC 关联、销毁自有上下文、释放 TSF 对象）→ `host.close()`（幂等）→ 断言 `ime_live_counters().all_zero()`。
+6. 若后续接入 TSF：把 TSF 回调转换为 `ImeEvent` 仍走 `ImeBridge::handle_from(Tsf, ...)`；只有当 `tsf_text_store_available` 为 true 且真实组合链路可端到端提交时，才允许把 `auto` 的 TSF 分支改为可选，并把强制 TSF 的错误映射去掉。

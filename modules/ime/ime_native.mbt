@@ -26,6 +26,7 @@ pub(all) enum ImeHostStage {
   Convert
   InvalidArgument
   MoveWindow
+  TsfTextStore
   Unknown
 }
 
@@ -52,6 +53,7 @@ pub fn ImeHostStage::from_code(code : Int32) -> ImeHostStage {
     17 => Convert
     18 => InvalidArgument
     19 => MoveWindow
+    20 => TsfTextStore
     _ => Unknown
   }
 }
@@ -79,6 +81,7 @@ pub fn ImeHostStage::code(self : ImeHostStage) -> Int32 {
     Convert => 17
     InvalidArgument => 18
     MoveWindow => 19
+    TsfTextStore => 20
     Unknown => 99
   }
 }
@@ -106,6 +109,7 @@ pub fn ImeHostStage::name(self : ImeHostStage) -> String {
     Convert => "ClientToScreen/candidate conversion"
     InvalidArgument => "invalid argument"
     MoveWindow => "SetWindowPos"
+    TsfTextStore => "TSF text store/composition (unsupported)"
     Unknown => "unknown"
   }
 }
@@ -126,9 +130,20 @@ pub fn ImeHostError::message(self : ImeHostError) -> String {
 ///|
 pub fn ImeHostError::is_tsf_unavailable(self : ImeHostError) -> Bool {
   match self.stage {
-    TsfCreate | TsfActivate | TsfDocumentMgr | TsfContext | TsfAdvise => true
+    TsfCreate
+    | TsfActivate
+    | TsfDocumentMgr
+    | TsfContext
+    | TsfAdvise
+    | TsfTextStore => true
     _ => false
   }
+}
+
+///|
+/// Code reported when forced TSF has no text pipeline (E_NOTIMPL).
+pub fn ime_tsf_text_store_unsupported_code() -> Int32 {
+  -2147467263
 }
 
 ///|
@@ -1238,4 +1253,569 @@ pub fn ImeLiveCounters::all_zero(self : ImeLiveCounters) -> Bool {
 ///|
 pub fn ImeLiveCounters::to_string(self : ImeLiveCounters) -> String {
   "hosts=\{self.live_hosts} windows=\{self.live_windows} himc=\{self.live_himc} tsf_tm=\{self.live_tsf_thread_mgrs} tsf_dm=\{self.live_tsf_doc_mgrs} tsf_ctx=\{self.live_tsf_contexts} tsf_sink=\{self.live_tsf_sinks} com=\{self.live_com_inits}"
+}
+
+// --- Creating-thread diagnostics, control-window probe, form capture --------
+
+///|
+#borrow(out)
+extern "C" fn c_ime_host_diagnostics(
+  handle : UInt64,
+  out : FixedArray[Int32],
+  n : Int32,
+) -> Int32 = "cairn_ime_host_diagnostics"
+
+///|
+#borrow(out)
+extern "C" fn c_ime_probe_control_window(out : FixedArray[Int32]) -> Int32 = "cairn_ime_probe_control_window"
+
+///|
+extern "C" fn c_ime_host_set_private_context_allowed(
+  handle : UInt64,
+  allow : Int32,
+) -> Int32 = "cairn_ime_host_set_private_context_allowed"
+
+///|
+extern "C" fn c_ime_host_set_inject_borrow_unavailable(
+  handle : UInt64,
+  inject : Int32,
+) -> Int32 = "cairn_ime_host_set_inject_borrow_unavailable"
+
+///|
+/// Result of the independent, minimal, same-thread Win32 control window probe.
+/// It records whether this desktop session hands out a default HIMC at all, so
+/// a host failure can be compared against a control window that shares the
+/// thread, the desktop and the input locale settings.
+pub(all) struct ImeControlProbe {
+  created : Bool
+  create_error : Int32
+  is_window : Bool
+  same_thread : Bool
+  himc_nonnull : Bool
+  himc_error : Int32
+  release_ok : Bool
+  private_attempted : Bool
+  private_ok : Bool
+  private_error : Int32
+  destroyed : Bool
+}
+
+///|
+pub fn ImeControlProbe::to_string(self : ImeControlProbe) -> String {
+  "created=\{self.created} create_error=\{self.create_error} is_window=\{self.is_window} same_thread=\{self.same_thread} himc_nonnull=\{self.himc_nonnull} himc_error=\{self.himc_error} release_ok=\{self.release_ok} private_attempted=\{self.private_attempted} private_ok=\{self.private_ok} private_error=\{self.private_error} destroyed=\{self.destroyed}"
+}
+
+///|
+/// Runs the control-window probe on its own (independent of any host).
+pub fn ime_probe_control_window() -> ImeControlProbe {
+  let out : FixedArray[Int32] = FixedArray::make(12, 0)
+  ignore(c_ime_probe_control_window(out))
+  {
+    created: out[0] != 0,
+    create_error: out[1],
+    is_window: out[2] != 0,
+    same_thread: out[3] != 0,
+    himc_nonnull: out[4] != 0,
+    himc_error: out[5],
+    release_ok: out[6] != 0,
+    private_attempted: out[7] != 0,
+    private_ok: out[8] != 0,
+    private_error: out[9],
+    destroyed: out[10] != 0,
+  }
+}
+
+///|
+/// Everything a host recorded on its creating thread: identity and threads,
+/// input locale, desktop/session, default-IME window, separate reports for TSF
+/// activation / text store / composition events / candidate positioning /
+/// IMM32 fallback, the HIMC borrow-or-create-once/verify/restore trail, the
+/// control-window probe and the exact COMPOSITIONFORM/CANDIDATEFORM contents
+/// handed to `ImmSetCompositionWindow` / `ImmSetCandidateWindow`.
+pub(all) struct ImeHostDiagnostics {
+  hwnd_value : Int32
+  actual_path : ImeBackend
+  window_thread_id : Int32
+  calling_thread_id : Int32
+  same_thread : Bool
+  class_name_ok : Bool
+  is_window : Bool
+  dpi_awareness_result : Int32
+  class_registered : Bool
+  desktop_visible : Int32
+  winsta_visible : Int32
+  input_desktop_ok : Bool
+  session_id : Int32
+  remote_session : Bool
+  user_lcid : Int32
+  system_lcid : Int32
+  user_uilang : Int32
+  keyboard_layout : Int32
+  layout_langid : Int32
+  layout_primary_lang : Int32
+  imm_is_ime : Bool
+  imm_is_ime_error : Int32
+  default_ime_wnd : Int32
+  default_ime_wnd_is_window : Bool
+  default_ime_wnd_error : Int32
+  host_himc_before_tsf : Bool
+  host_himc_before_tsf_error : Int32
+  host_himc_before_tsf_release_ok : Bool
+  host_himc_after_tsf : Bool
+  host_himc_after_tsf_error : Int32
+  host_himc_after_tsf_release_ok : Bool
+  host_himc_after_tsf_probed : Bool
+  host_himc_changed_by_tsf : Bool
+  tsf_attempted : Bool
+  tsf_activated : Bool
+  tsf_text_store_available : Bool
+  tsf_composition_events : Int32
+  tsf_candidate_positioning : Bool
+  imm32_fallback_used : Bool
+  auto_select_reason : Int32
+  imm32_composable : Bool
+  himc_borrow_attempts : Int32
+  himc_borrow_ok : Int32
+  himc_borrow_last_error : Int32
+  himc_private_attempts : Int32
+  himc_private_ok : Int32
+  himc_private_last_error : Int32
+  himc_private_created_count : Int32
+  himc_private_create_error : Int32
+  himc_associate_calls : Int32
+  himc_associate_ok : Int32
+  himc_associate_prev_nonnull : Bool
+  himc_reget_ok : Bool
+  himc_reget_matched : Bool
+  himc_reentrant_blocked : Int32
+  himc_source : Int32
+  himc_private_allowed : Bool
+  himc_private_destroy_calls : Int32
+  himc_private_destroy_ok : Int32
+  himc_private_destroy_error : Int32
+  himc_restore_calls : Int32
+  himc_restore_ok : Bool
+  himc_restore_prev_nonnull : Bool
+  imm_get_last_error : Int32
+  imm_release_last_error : Int32
+  imm_set_candidate_last_error : Int32
+  imm_set_composition_last_error : Int32
+  himc_held : Bool
+  himc_borrow_injected : Int32
+  borrow_injection_enabled : Bool
+  himc_acquire_calls : Int32
+  himc_last_acquire_ok : Bool
+  init_order_mask : Int32
+  ctrl : ImeControlProbe
+  comp_form_called : Bool
+  comp_form_style : Int32
+  comp_form_x : Int32
+  comp_form_y : Int32
+  comp_form_ret : Bool
+  cand_form_called : Bool
+  cand_form_style : Int32
+  cand_form_x : Int32
+  cand_form_y : Int32
+  cand_form_index : Int32
+  cand_form_ret : Bool
+  hwnd_is_window : Bool
+  himc_owns_private : Bool
+  himc_private_associated : Bool
+  destroyed : Bool
+  last_imm_error : Int32
+}
+
+///|
+/// True when the creating thread is on a visible window station and the input
+/// desktop could be opened - the "interactive desktop" condition under which
+/// an input method can actually deliver text.
+pub fn ImeHostDiagnostics::interactive_desktop(
+  self : ImeHostDiagnostics,
+) -> Bool {
+  self.winsta_visible == 1 && self.input_desktop_ok
+}
+
+///|
+pub fn ImeHostDiagnostics::himc_source_name(
+  self : ImeHostDiagnostics,
+) -> String {
+  match self.himc_source {
+    1 => "borrowed"
+    2 => "private"
+    _ => "none"
+  }
+}
+
+///|
+/// Full creating-thread diagnostic record of this host.
+pub fn ImeWindowHost::diagnostics(
+  self : ImeWindowHost,
+) -> Result[ImeHostDiagnostics, ImeHostError] {
+  match self.require_handle() {
+    Err(e) => Err(e)
+    Ok(_) => {
+      let out : FixedArray[Int32] = FixedArray::make(104, 0)
+      let ok = c_ime_host_diagnostics(self.handle, out, 104)
+      if ok != 1 {
+        return Err(last_ime_host_error())
+      }
+      let ctrl : ImeControlProbe = {
+        created: out[68] != 0,
+        create_error: out[69],
+        is_window: out[70] != 0,
+        same_thread: out[71] != 0,
+        himc_nonnull: out[72] != 0,
+        himc_error: out[73],
+        release_ok: out[74] != 0,
+        private_attempted: out[75] != 0,
+        private_ok: out[76] != 0,
+        private_error: out[77],
+        destroyed: out[78] != 0,
+      }
+      let actual_path : ImeBackend = backend_from_path_code(out[0])
+      Ok({
+        hwnd_value: out[95],
+        actual_path,
+        window_thread_id: out[1],
+        calling_thread_id: out[2],
+        same_thread: out[3] != 0,
+        class_name_ok: out[4] != 0,
+        is_window: out[5] != 0,
+        dpi_awareness_result: out[6],
+        class_registered: out[7] != 0,
+        desktop_visible: out[8],
+        winsta_visible: out[9],
+        input_desktop_ok: out[10] != 0,
+        session_id: out[11],
+        remote_session: out[12] != 0,
+        user_lcid: out[13],
+        system_lcid: out[14],
+        user_uilang: out[15],
+        keyboard_layout: out[16],
+        layout_langid: out[17],
+        layout_primary_lang: out[18],
+        imm_is_ime: out[19] != 0,
+        imm_is_ime_error: out[20],
+        default_ime_wnd: out[21],
+        default_ime_wnd_is_window: out[22] != 0,
+        default_ime_wnd_error: out[23],
+        host_himc_before_tsf: out[24] != 0,
+        host_himc_before_tsf_error: out[25],
+        host_himc_before_tsf_release_ok: out[26] != 0,
+        host_himc_after_tsf: out[27] != 0,
+        host_himc_after_tsf_error: out[28],
+        host_himc_after_tsf_release_ok: out[29] != 0,
+        host_himc_after_tsf_probed: out[30] != 0,
+        host_himc_changed_by_tsf: out[31] != 0,
+        tsf_attempted: out[32] != 0,
+        tsf_activated: out[33] != 0,
+        tsf_text_store_available: out[34] != 0,
+        tsf_composition_events: out[35],
+        tsf_candidate_positioning: out[36] != 0,
+        imm32_fallback_used: out[37] != 0,
+        auto_select_reason: out[38],
+        imm32_composable: out[39] != 0,
+        himc_borrow_attempts: out[40],
+        himc_borrow_ok: out[41],
+        himc_borrow_last_error: out[42],
+        himc_private_attempts: out[43],
+        himc_private_ok: out[44],
+        himc_private_last_error: out[45],
+        himc_private_created_count: out[46],
+        himc_private_create_error: out[47],
+        himc_associate_calls: out[48],
+        himc_associate_ok: out[49],
+        himc_associate_prev_nonnull: out[50] != 0,
+        himc_reget_ok: out[51] != 0,
+        himc_reget_matched: out[52] != 0,
+        himc_reentrant_blocked: out[53],
+        himc_source: out[54],
+        himc_private_allowed: out[55] != 0,
+        himc_private_destroy_calls: out[56],
+        himc_private_destroy_ok: out[57],
+        himc_private_destroy_error: out[58],
+        himc_restore_calls: out[59],
+        himc_restore_ok: out[60] != 0,
+        himc_restore_prev_nonnull: out[61] != 0,
+        imm_get_last_error: out[62],
+        imm_release_last_error: out[63],
+        imm_set_candidate_last_error: out[64],
+        imm_set_composition_last_error: out[65],
+        himc_held: out[66] != 0,
+        himc_borrow_injected: out[96],
+        borrow_injection_enabled: out[97] != 0,
+        himc_acquire_calls: out[98],
+        himc_last_acquire_ok: out[99] != 0,
+        init_order_mask: out[100],
+        ctrl,
+        comp_form_called: out[79] != 0,
+        comp_form_style: out[80],
+        comp_form_x: out[81],
+        comp_form_y: out[82],
+        comp_form_ret: out[83] != 0,
+        cand_form_called: out[84] != 0,
+        cand_form_style: out[85],
+        cand_form_x: out[86],
+        cand_form_y: out[87],
+        cand_form_index: out[88],
+        cand_form_ret: out[89] != 0,
+        hwnd_is_window: out[90] != 0,
+        himc_owns_private: out[91] != 0,
+        himc_private_associated: out[92] != 0,
+        destroyed: out[93] != 0,
+        last_imm_error: out[94],
+      })
+    }
+  }
+}
+
+///|
+/// Allows or forbids creating a private input context when the window has no
+/// default HIMC. Only used to exercise the "session provides no context" path
+/// deterministically; the default is allowed for this standalone host.
+pub fn ImeWindowHost::set_private_context_allowed(
+  self : ImeWindowHost,
+  allow : Bool,
+) -> Result[Unit, ImeHostError] {
+  match self.require_handle() {
+    Err(e) => Err(e)
+    Ok(_) =>
+      ok_or_ime_error(
+        c_ime_host_set_private_context_allowed(
+          self.handle,
+          if allow {
+            1
+          } else {
+            0
+          },
+        ),
+      )
+  }
+}
+
+///|
+pub fn ImeControlProbe::summary(self : ImeControlProbe) -> String {
+  "D01_IME_CONTROL " + self.to_string()
+}
+
+///|
+pub fn ImeHostDiagnostics::path_name(self : ImeHostDiagnostics) -> String {
+  match self.actual_path {
+    Tsf => "Tsf"
+    Imm32 => "Imm32"
+    None => "None"
+  }
+}
+
+///|
+/// One-line diagnostic record for reports: identity/threads, input locale,
+/// desktop, default-IME window, the before/after-TSF HIMC probes, the
+/// control-window probe, per-path reports, the HIMC acquisition/restore trail
+/// and the exact IMM structures that were passed.
+pub fn ImeHostDiagnostics::to_string(self : ImeHostDiagnostics) -> String {
+  let sb = StringBuilder::new()
+  sb.write_string("D01_IME_DIAG hwnd=")
+  sb.write_string(self.hwnd_value.to_string())
+  sb.write_string(" is_window=")
+  sb.write_string(self.is_window.to_string())
+  sb.write_string(" window_thread=")
+  sb.write_string(self.window_thread_id.to_string())
+  sb.write_string(" calling_thread=")
+  sb.write_string(self.calling_thread_id.to_string())
+  sb.write_string(" same_thread=")
+  sb.write_string(self.same_thread.to_string())
+  sb.write_string(" class_ok=")
+  sb.write_string(self.class_name_ok.to_string())
+  sb.write_string(" class_registered=")
+  sb.write_string(self.class_registered.to_string())
+  sb.write_string(" dpi_awareness=")
+  sb.write_string(self.dpi_awareness_result.to_string())
+  sb.write_string(" path=")
+  sb.write_string(self.path_name())
+  sb.write_string(" | desktop_visible=")
+  sb.write_string(self.desktop_visible.to_string())
+  sb.write_string(" winsta_visible=")
+  sb.write_string(self.winsta_visible.to_string())
+  sb.write_string(" input_desktop=")
+  sb.write_string(self.input_desktop_ok.to_string())
+  sb.write_string(" session=")
+  sb.write_string(self.session_id.to_string())
+  sb.write_string(" remote=")
+  sb.write_string(self.remote_session.to_string())
+  sb.write_string(" user_lcid=")
+  sb.write_string(self.user_lcid.to_string())
+  sb.write_string(" system_lcid=")
+  sb.write_string(self.system_lcid.to_string())
+  sb.write_string(" uilang=")
+  sb.write_string(self.user_uilang.to_string())
+  sb.write_string(" hkl=")
+  sb.write_string(self.keyboard_layout.to_string())
+  sb.write_string(" langid=")
+  sb.write_string(self.layout_langid.to_string())
+  sb.write_string(" primary_lang=")
+  sb.write_string(self.layout_primary_lang.to_string())
+  sb.write_string(" imm_is_ime=")
+  sb.write_string(self.imm_is_ime.to_string())
+  sb.write_string(" imm_is_ime_err=")
+  sb.write_string(self.imm_is_ime_error.to_string())
+  sb.write_string(" default_ime_wnd=")
+  sb.write_string(self.default_ime_wnd.to_string())
+  sb.write_string(" default_ime_wnd_is_window=")
+  sb.write_string(self.default_ime_wnd_is_window.to_string())
+  sb.write_string(" default_ime_wnd_err=")
+  sb.write_string(self.default_ime_wnd_error.to_string())
+  sb.write_string(" | himc_probe before_tsf=")
+  sb.write_string(self.host_himc_before_tsf.to_string())
+  sb.write_string("(err=")
+  sb.write_string(self.host_himc_before_tsf_error.to_string())
+  sb.write_string(",rel=")
+  sb.write_string(self.host_himc_before_tsf_release_ok.to_string())
+  sb.write_string(") after_tsf=")
+  sb.write_string(self.host_himc_after_tsf.to_string())
+  sb.write_string("(probed=")
+  sb.write_string(self.host_himc_after_tsf_probed.to_string())
+  sb.write_string(",err=")
+  sb.write_string(self.host_himc_after_tsf_error.to_string())
+  sb.write_string(",rel=")
+  sb.write_string(self.host_himc_after_tsf_release_ok.to_string())
+  sb.write_string(") changed_by_tsf=")
+  sb.write_string(self.host_himc_changed_by_tsf.to_string())
+  sb.write_string(" | control ")
+  sb.write_string(self.ctrl.to_string())
+  sb.write_string(" | paths tsf_attempted=")
+  sb.write_string(self.tsf_attempted.to_string())
+  sb.write_string(" tsf_activated=")
+  sb.write_string(self.tsf_activated.to_string())
+  sb.write_string(" tsf_text_store=")
+  sb.write_string(self.tsf_text_store_available.to_string())
+  sb.write_string(" tsf_composition_events=")
+  sb.write_string(self.tsf_composition_events.to_string())
+  sb.write_string(" tsf_candidate_positioning=")
+  sb.write_string(self.tsf_candidate_positioning.to_string())
+  sb.write_string(" imm32_fallback=")
+  sb.write_string(self.imm32_fallback_used.to_string())
+  sb.write_string(" auto_reason=")
+  sb.write_string(self.auto_select_reason.to_string())
+  sb.write_string(" imm32_composable=")
+  sb.write_string(self.imm32_composable.to_string())
+  sb.write_string(" | himc borrow=")
+  sb.write_string(self.himc_borrow_ok.to_string())
+  sb.write_string("/")
+  sb.write_string(self.himc_borrow_attempts.to_string())
+  sb.write_string(" borrow_injected=")
+  sb.write_string(self.himc_borrow_injected.to_string())
+  sb.write_string(" injection_enabled=")
+  sb.write_string(self.borrow_injection_enabled.to_string())
+  sb.write_string(" acquire_calls=")
+  sb.write_string(self.himc_acquire_calls.to_string())
+  sb.write_string(" last_acquire_ok=")
+  sb.write_string(self.himc_last_acquire_ok.to_string())
+  sb.write_string(" init_order=")
+  sb.write_string(self.init_order_mask.to_string())
+  sb.write_string(" interactive_desktop=")
+  sb.write_string(self.interactive_desktop().to_string())
+  sb.write_string(" borrow_err=")
+  sb.write_string(self.himc_borrow_last_error.to_string())
+  sb.write_string(" private=")
+  sb.write_string(self.himc_private_ok.to_string())
+  sb.write_string("/")
+  sb.write_string(self.himc_private_attempts.to_string())
+  sb.write_string(" created=")
+  sb.write_string(self.himc_private_created_count.to_string())
+  sb.write_string(" private_err=")
+  sb.write_string(self.himc_private_last_error.to_string())
+  sb.write_string(" create_err=")
+  sb.write_string(self.himc_private_create_error.to_string())
+  sb.write_string(" associate=")
+  sb.write_string(self.himc_associate_ok.to_string())
+  sb.write_string("/")
+  sb.write_string(self.himc_associate_calls.to_string())
+  sb.write_string(" prev_nonnull=")
+  sb.write_string(self.himc_associate_prev_nonnull.to_string())
+  sb.write_string(" reget_ok=")
+  sb.write_string(self.himc_reget_ok.to_string())
+  sb.write_string(" reget_matched=")
+  sb.write_string(self.himc_reget_matched.to_string())
+  sb.write_string(" reentrant_blocked=")
+  sb.write_string(self.himc_reentrant_blocked.to_string())
+  sb.write_string(" source=")
+  sb.write_string(self.himc_source_name())
+  sb.write_string(" private_allowed=")
+  sb.write_string(self.himc_private_allowed.to_string())
+  sb.write_string(" restore=")
+  sb.write_string(self.himc_restore_ok.to_string())
+  sb.write_string("/")
+  sb.write_string(self.himc_restore_calls.to_string())
+  sb.write_string(" restore_prev_nonnull=")
+  sb.write_string(self.himc_restore_prev_nonnull.to_string())
+  sb.write_string(" destroy=")
+  sb.write_string(self.himc_private_destroy_ok.to_string())
+  sb.write_string("/")
+  sb.write_string(self.himc_private_destroy_calls.to_string())
+  sb.write_string(" destroy_err=")
+  sb.write_string(self.himc_private_destroy_error.to_string())
+  sb.write_string(" held=")
+  sb.write_string(self.himc_held.to_string())
+  sb.write_string(" owns_private=")
+  sb.write_string(self.himc_owns_private.to_string())
+  sb.write_string(" associated=")
+  sb.write_string(self.himc_private_associated.to_string())
+  sb.write_string(" | forms comp(called=")
+  sb.write_string(self.comp_form_called.to_string())
+  sb.write_string(",style=")
+  sb.write_string(self.comp_form_style.to_string())
+  sb.write_string(",x=")
+  sb.write_string(self.comp_form_x.to_string())
+  sb.write_string(",y=")
+  sb.write_string(self.comp_form_y.to_string())
+  sb.write_string(",ret=")
+  sb.write_string(self.comp_form_ret.to_string())
+  sb.write_string(") cand(called=")
+  sb.write_string(self.cand_form_called.to_string())
+  sb.write_string(",style=")
+  sb.write_string(self.cand_form_style.to_string())
+  sb.write_string(",x=")
+  sb.write_string(self.cand_form_x.to_string())
+  sb.write_string(",y=")
+  sb.write_string(self.cand_form_y.to_string())
+  sb.write_string(",index=")
+  sb.write_string(self.cand_form_index.to_string())
+  sb.write_string(",ret=")
+  sb.write_string(self.cand_form_ret.to_string())
+  sb.write_string(") last_err(imm_get=")
+  sb.write_string(self.imm_get_last_error.to_string())
+  sb.write_string(",imm_rel=")
+  sb.write_string(self.imm_release_last_error.to_string())
+  sb.write_string(",set_comp=")
+  sb.write_string(self.imm_set_composition_last_error.to_string())
+  sb.write_string(",set_cand=")
+  sb.write_string(self.imm_set_candidate_last_error.to_string())
+  sb.write_string(",any=")
+  sb.write_string(self.last_imm_error.to_string())
+  sb.write_string(")")
+  sb.to_string()
+}
+
+///|
+/// Test hook: makes the borrow step report "no default context" so the private
+/// `ImmCreateContext`/`ImmAssociateContext` branch can be exercised with real
+/// API calls (it never fabricates a handle and never changes system settings).
+pub fn ImeWindowHost::set_inject_borrow_unavailable(
+  self : ImeWindowHost,
+  inject : Bool,
+) -> Result[Unit, ImeHostError] {
+  match self.require_handle() {
+    Err(e) => Err(e)
+    Ok(_) =>
+      ok_or_ime_error(
+        c_ime_host_set_inject_borrow_unavailable(
+          self.handle,
+          if inject {
+            1
+          } else {
+            0
+          },
+        ),
+      )
+  }
 }

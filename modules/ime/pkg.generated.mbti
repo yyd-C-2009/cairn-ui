@@ -9,6 +9,10 @@ import {
 // Values
 pub fn ime_live_counters() -> ImeLiveCounters
 
+pub fn ime_probe_control_window() -> ImeControlProbe
+
+pub fn ime_tsf_text_store_unsupported_code() -> Int32
+
 pub fn select_backend(Bool, Bool, Bool) -> ImeBackend
 
 // Errors
@@ -65,11 +69,124 @@ pub fn ImeBridge::set_dpi(Self, Int32) -> Unit
 pub fn ImeBridge::source_conflicts(Self) -> Int32
 pub fn ImeBridge::suppressed_chars(Self) -> Int32
 
+pub(all) struct ImeControlProbe {
+  created : Bool
+  create_error : Int32
+  is_window : Bool
+  same_thread : Bool
+  himc_nonnull : Bool
+  himc_error : Int32
+  release_ok : Bool
+  private_attempted : Bool
+  private_ok : Bool
+  private_error : Int32
+  destroyed : Bool
+}
+pub fn ImeControlProbe::summary(Self) -> String
+pub fn ImeControlProbe::to_string(Self) -> String
+
 #derive(Eq, @debug.Debug)
 pub(all) enum ImeCoordSpace {
   Client
   Screen
 }
+
+pub(all) struct ImeHostDiagnostics {
+  hwnd_value : Int32
+  actual_path : ImeBackend
+  window_thread_id : Int32
+  calling_thread_id : Int32
+  same_thread : Bool
+  class_name_ok : Bool
+  is_window : Bool
+  dpi_awareness_result : Int32
+  class_registered : Bool
+  desktop_visible : Int32
+  winsta_visible : Int32
+  input_desktop_ok : Bool
+  session_id : Int32
+  remote_session : Bool
+  user_lcid : Int32
+  system_lcid : Int32
+  user_uilang : Int32
+  keyboard_layout : Int32
+  layout_langid : Int32
+  layout_primary_lang : Int32
+  imm_is_ime : Bool
+  imm_is_ime_error : Int32
+  default_ime_wnd : Int32
+  default_ime_wnd_is_window : Bool
+  default_ime_wnd_error : Int32
+  host_himc_before_tsf : Bool
+  host_himc_before_tsf_error : Int32
+  host_himc_before_tsf_release_ok : Bool
+  host_himc_after_tsf : Bool
+  host_himc_after_tsf_error : Int32
+  host_himc_after_tsf_release_ok : Bool
+  host_himc_after_tsf_probed : Bool
+  host_himc_changed_by_tsf : Bool
+  tsf_attempted : Bool
+  tsf_activated : Bool
+  tsf_text_store_available : Bool
+  tsf_composition_events : Int32
+  tsf_candidate_positioning : Bool
+  imm32_fallback_used : Bool
+  auto_select_reason : Int32
+  imm32_composable : Bool
+  himc_borrow_attempts : Int32
+  himc_borrow_ok : Int32
+  himc_borrow_last_error : Int32
+  himc_private_attempts : Int32
+  himc_private_ok : Int32
+  himc_private_last_error : Int32
+  himc_private_created_count : Int32
+  himc_private_create_error : Int32
+  himc_associate_calls : Int32
+  himc_associate_ok : Int32
+  himc_associate_prev_nonnull : Bool
+  himc_reget_ok : Bool
+  himc_reget_matched : Bool
+  himc_reentrant_blocked : Int32
+  himc_source : Int32
+  himc_private_allowed : Bool
+  himc_private_destroy_calls : Int32
+  himc_private_destroy_ok : Int32
+  himc_private_destroy_error : Int32
+  himc_restore_calls : Int32
+  himc_restore_ok : Bool
+  himc_restore_prev_nonnull : Bool
+  imm_get_last_error : Int32
+  imm_release_last_error : Int32
+  imm_set_candidate_last_error : Int32
+  imm_set_composition_last_error : Int32
+  himc_held : Bool
+  himc_borrow_injected : Int32
+  borrow_injection_enabled : Bool
+  himc_acquire_calls : Int32
+  himc_last_acquire_ok : Bool
+  init_order_mask : Int32
+  ctrl : ImeControlProbe
+  comp_form_called : Bool
+  comp_form_style : Int32
+  comp_form_x : Int32
+  comp_form_y : Int32
+  comp_form_ret : Bool
+  cand_form_called : Bool
+  cand_form_style : Int32
+  cand_form_x : Int32
+  cand_form_y : Int32
+  cand_form_index : Int32
+  cand_form_ret : Bool
+  hwnd_is_window : Bool
+  himc_owns_private : Bool
+  himc_private_associated : Bool
+  destroyed : Bool
+  last_imm_error : Int32
+}
+pub fn ImeHostDiagnostics::himc_source_name(Self) -> String
+pub fn ImeHostDiagnostics::interactive_desktop(Self) -> Bool
+pub fn ImeHostDiagnostics::path_name(Self) -> String
+pub fn ImeHostDiagnostics::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ImeHostError {
@@ -101,6 +218,7 @@ pub(all) enum ImeHostStage {
   Convert
   InvalidArgument
   MoveWindow
+  TsfTextStore
   Unknown
 }
 pub fn ImeHostStage::code(Self) -> Int32
@@ -237,6 +355,7 @@ pub fn ImeWindowHost::close(Self) -> Unit
 pub fn ImeWindowHost::commit_count(Self) -> Int32
 pub fn ImeWindowHost::composition_seq(Self) -> Int64
 pub fn ImeWindowHost::destroy_window(Self) -> Result[Unit, ImeHostError]
+pub fn ImeWindowHost::diagnostics(Self) -> Result[ImeHostDiagnostics, ImeHostError]
 pub fn ImeWindowHost::dpi(Self) -> Int32
 pub fn ImeWindowHost::duplicate_commits(Self) -> Int32
 pub fn ImeWindowHost::hwnd(Self) -> UInt64
@@ -259,6 +378,8 @@ pub fn ImeWindowHost::set_bridge_dpi(Self, Int32) -> Unit
 pub fn ImeWindowHost::set_candidate(Self, @contracts.Rect, ImeCoordSpace, Int32) -> Result[Unit, ImeHostError]
 pub fn ImeWindowHost::set_candidate_window_dpi(Self, @contracts.Rect, ImeCoordSpace) -> Result[Unit, ImeHostError]
 pub fn ImeWindowHost::set_display(Self, String, String) -> Unit
+pub fn ImeWindowHost::set_inject_borrow_unavailable(Self, Bool) -> Result[Unit, ImeHostError]
+pub fn ImeWindowHost::set_private_context_allowed(Self, Bool) -> Result[Unit, ImeHostError]
 pub fn ImeWindowHost::source_conflicts(Self) -> Int32
 pub fn ImeWindowHost::stats(Self) -> Result[ImeHostStats, ImeHostError]
 pub fn ImeWindowHost::suppressed_chars(Self) -> Int32
