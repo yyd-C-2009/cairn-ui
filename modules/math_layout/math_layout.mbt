@@ -23,162 +23,221 @@ pub(all) struct MathBox {
 pub const MATH_MAX_DEPTH : Int32 = 32
 
 ///|
-fn math_layout(
+priv struct MathChild {
+  dx : Double
+  dy : Double
+  node : MathNode
+}
+
+///|
+priv struct FractionData {
+  num : MathChild
+  den : MathChild
+  bar_y : Double
+  bar_w : Double
+  bar_h : Double
+}
+
+///|
+priv struct ScriptData {
+  base : MathChild
+  script : MathChild
+}
+
+///|
+priv enum MathNodeKind {
+  MEmpty
+  MGlyph(String, Double)
+  MRow(Array[MathChild])
+  MFraction(FractionData)
+  MSup(ScriptData)
+  MSub(ScriptData)
+}
+
+///|
+priv struct MathNode {
+  width : Double
+  height : Double
+  baseline : Double
+  kind : MathNodeKind
+}
+
+///|
+/// First pass: bottom-up measurement only. No draw commands are allocated or
+/// copied in this phase; each glyph is measured exactly once.
+fn math_measure(
   expr : MathExpr,
-  font_size : Double,
+  fs : Double,
   scale : Double,
   measure : &@c.Measure,
   depth : Int32,
-) -> Result[MathBox, String] {
+) -> Result[MathNode, String] {
   if depth > MATH_MAX_DEPTH {
     return Err("math layout depth limit exceeded")
   }
-  if !@c.r3_is_finite(font_size) || font_size <= 0.0 ||
-    !@c.r3_is_finite(scale) || scale <= 0.0 {
-    return Err("math font size/scale must be positive and finite")
-  }
-  let fs = font_size * scale
   match expr {
     Empty =>
-      Ok({
-        width: 0.0,
-        height: 0.0,
-        baseline: 0.0,
-        commands: [],
-      })
+      Ok({ width: 0.0, height: 0.0, baseline: 0.0, kind: MEmpty })
     Glyph(text) =>
       if text.length() == 0 {
-        Ok({ width: 0.0, height: 0.0, baseline: 0.0, commands: [] })
+        Ok({ width: 0.0, height: 0.0, baseline: 0.0, kind: MEmpty })
       } else {
         let m = measure.measure(text, fs, 0.0)
         Ok({
           width: m.width,
           height: m.height,
           baseline: m.baseline,
-          commands: [
-            @c.DrawOp::Text(text, { x: 0.0, y: 0.0, w: m.width, h: m.height }, fs, 0xFF000000U),
-          ],
+          kind: MGlyph(text, fs),
         })
       }
     Row(items) => {
-      let cmds : Array[@c.DrawOp] = []
+      let children : Array[(Double, MathNode)] = []
       let mut width = 0.0
-      let mut max_h = 0.0
-      let mut max_b = 0.0
+      let mut ascent = 0.0
+      let mut descent = 0.0
       for item in items {
-        let box = match math_layout(item, font_size, scale, measure, depth + 1) {
+        let child = match math_measure(item, fs, scale, measure, depth + 1) {
           Err(e) => return Err(e)
-          Ok(b) => b
+          Ok(n) => n
         }
-        for op in box.commands {
-          cmds.push(translate_op(op, width, max_b - box.baseline))
-        }
-        width = width + box.width
-        max_h = max_h.max(box.height)
-        max_b = max_b.max(box.baseline)
+        children.push((width, child))
+        width = width + child.width
+        ascent = ascent.max(child.baseline)
+        descent = descent.max(child.height - child.baseline)
       }
-      Ok({ width, height: max_h, baseline: max_b, commands: cmds })
+      let row_children : Array[MathChild] = []
+      for (dx, child) in children {
+        row_children.push({ dx, dy: ascent - child.baseline, node: child })
+      }
+      Ok({
+        width,
+        height: ascent + descent,
+        baseline: ascent,
+        kind: MRow(row_children),
+      })
     }
     Fraction(num, den) => {
       let nfs = fs * 0.8
-      let num_box = match math_layout(num, nfs / scale, scale, measure, depth + 1) {
+      let num_node = match math_measure(num, nfs, scale, measure, depth + 1) {
         Err(e) => return Err(e)
-        Ok(b) => b
+        Ok(n) => n
       }
-      let den_box = match math_layout(den, nfs / scale, scale, measure, depth + 1) {
+      let den_node = match math_measure(den, nfs, scale, measure, depth + 1) {
         Err(e) => return Err(e)
-        Ok(b) => b
+        Ok(n) => n
       }
       let gap = 2.0 * scale
       let pad = 2.0 * scale
-      let w = num_box.width.max(den_box.width) + pad * 2.0
-      let bar_y = num_box.height + gap
+      let w = num_node.width.max(den_node.width) + pad * 2.0
+      let bar_y = num_node.height + gap
       let bar_h = 1.0 * scale
-      let cmds : Array[@c.DrawOp] = []
-      let nx = (w - num_box.width) / 2.0
-      for op in num_box.commands {
-        cmds.push(translate_op(op, nx, 0.0))
-      }
-      cmds.push(@c.DrawOp::Line(0.0, bar_y, w, bar_y, bar_h, 0xFF000000U))
       let dy = bar_y + bar_h + gap
-      let dx = (w - den_box.width) / 2.0
-      for op in den_box.commands {
-        cmds.push(translate_op(op, dx, dy))
+      let data : FractionData = {
+        num: { dx: (w - num_node.width) / 2.0, dy: 0.0, node: num_node },
+        den: { dx: (w - den_node.width) / 2.0, dy, node: den_node },
+        bar_y,
+        bar_w: w,
+        bar_h,
       }
       Ok({
         width: w,
-        height: dy + den_box.height,
+        height: dy + den_node.height,
         baseline: bar_y + bar_h / 2.0,
-        commands: cmds,
+        kind: MFraction(data),
       })
     }
     Sup(base, sup) => {
-      let bb = match math_layout(base, font_size, scale, measure, depth + 1) {
+      let bb = match math_measure(base, fs, scale, measure, depth + 1) {
         Err(e) => return Err(e)
-        Ok(b) => b
+        Ok(n) => n
       }
-      let sb = match math_layout(sup, font_size * 0.7 / scale, scale, measure, depth + 1) {
+      let sb = match math_measure(sup, fs * 0.7, scale, measure, depth + 1) {
         Err(e) => return Err(e)
-        Ok(b) => b
+        Ok(n) => n
       }
       let shift = fs * 0.4
-      let cmds : Array[@c.DrawOp] = []
-      for op in bb.commands {
-        cmds.push(op)
-      }
-      for op in sb.commands {
-        cmds.push(translate_op(op, bb.width, -(shift)))
+      // Keep the superscript logical box inside the parent bounds while
+      // preserving the base baseline. If the ideal raise would cross y=0,
+      // clamp the top offset and report the actual extent.
+      let desired_dy = bb.baseline - sb.baseline - shift
+      let dy = desired_dy.max(0.0)
+      let data : ScriptData = {
+        base: { dx: 0.0, dy: 0.0, node: bb },
+        script: { dx: bb.width, dy, node: sb },
       }
       Ok({
         width: bb.width + sb.width,
-        height: bb.height.max(sb.height + shift),
+        height: bb.height.max(dy + sb.height),
         baseline: bb.baseline,
-        commands: cmds,
+        kind: MSup(data),
       })
     }
     Sub(base, sub) => {
-      let bb = match math_layout(base, font_size, scale, measure, depth + 1) {
+      let bb = match math_measure(base, fs, scale, measure, depth + 1) {
         Err(e) => return Err(e)
-        Ok(b) => b
+        Ok(n) => n
       }
-      let sb = match math_layout(sub, font_size * 0.7 / scale, scale, measure, depth + 1) {
+      let sb = match math_measure(sub, fs * 0.7, scale, measure, depth + 1) {
         Err(e) => return Err(e)
-        Ok(b) => b
+        Ok(n) => n
       }
       let shift = fs * 0.2
-      let cmds : Array[@c.DrawOp] = []
-      for op in bb.commands {
-        cmds.push(op)
-      }
-      for op in sb.commands {
-        cmds.push(translate_op(op, bb.width, shift))
+      let data : ScriptData = {
+        base: { dx: 0.0, dy: 0.0, node: bb },
+        script: { dx: bb.width, dy: shift, node: sb },
       }
       Ok({
         width: bb.width + sb.width,
         height: bb.height.max(sb.height + shift),
         baseline: bb.baseline,
-        commands: cmds,
+        kind: MSub(data),
       })
     }
   }
 }
 
 ///|
-fn translate_op(op : @c.DrawOp, dx : Double, dy : Double) -> @c.DrawOp {
-  match op {
-    @c.DrawOp::Fill(r, c) =>
-      @c.DrawOp::Fill({ x: r.x + dx, y: r.y + dy, w: r.w, h: r.h }, c)
-    @c.DrawOp::Line(x1, y1, x2, y2, w, c) =>
-      @c.DrawOp::Line(x1 + dx, y1 + dy, x2 + dx, y2 + dy, w, c)
-    @c.DrawOp::Text(t, r, s, c) =>
-      @c.DrawOp::Text(t, { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h }, s, c)
-    @c.DrawOp::Image(id, r) =>
-      @c.DrawOp::Image(id, { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h })
-    @c.DrawOp::PushClip(r) =>
-      @c.DrawOp::PushClip({ x: r.x + dx, y: r.y + dy, w: r.w, h: r.h })
-    @c.DrawOp::PopClip => @c.DrawOp::PopClip
-    @c.DrawOp::PushOffset(ox, oy) => @c.DrawOp::PushOffset(ox + dx, oy + dy)
-    @c.DrawOp::PopOffset => @c.DrawOp::PopOffset
+/// Second pass: top-down emission into one output array with accumulated
+/// offsets. Each logical node emits its own ops once; no subtree command
+/// array is copied at parent nodes. O(nodes + output).
+fn math_emit(node : MathNode, ox : Double, oy : Double, out : Array[@c.DrawOp]) -> Unit {
+  match node.kind {
+    MEmpty => ()
+    MGlyph(text, fs) =>
+      out.push(
+        @c.DrawOp::Text(
+          text,
+          { x: ox, y: oy, w: node.width, h: node.height },
+          fs,
+          0xFF000000U,
+        ),
+      )
+    MRow(children) =>
+      for child in children {
+        math_emit(child.node, ox + child.dx, oy + child.dy, out)
+      }
+    MFraction(data) => {
+      math_emit(data.num.node, ox + data.num.dx, oy + data.num.dy, out)
+      out.push(
+        @c.DrawOp::Line(
+          ox,
+          oy + data.bar_y,
+          ox + data.bar_w,
+          oy + data.bar_y,
+          data.bar_h,
+          0xFF000000U,
+        ),
+      )
+      math_emit(data.den.node, ox + data.den.dx, oy + data.den.dy, out)
+    }
+    MSup(data) => {
+      math_emit(data.base.node, ox + data.base.dx, oy + data.base.dy, out)
+      math_emit(data.script.node, ox + data.script.dx, oy + data.script.dy, out)
+    }
+    MSub(data) => {
+      math_emit(data.base.node, ox + data.base.dx, oy + data.base.dy, out)
+      math_emit(data.script.node, ox + data.script.dx, oy + data.script.dy, out)
+    }
   }
 }
 
@@ -189,5 +248,24 @@ pub fn layout_math(
   scale : Double,
   measure : &@c.Measure,
 ) -> Result[MathBox, String] {
-  math_layout(expr, font_size, scale, measure, 0)
+  if !@c.r3_is_finite(font_size) || font_size <= 0.0 ||
+    !@c.r3_is_finite(scale) || scale <= 0.0 {
+    return Err("math font size/scale must be positive and finite")
+  }
+  let fs = font_size * scale
+  if !@c.r3_is_finite(fs) || fs <= 0.0 {
+    return Err("math font size/scale must be positive and finite")
+  }
+  let root = match math_measure(expr, fs, scale, measure, 0) {
+    Err(e) => return Err(e)
+    Ok(n) => n
+  }
+  let commands : Array[@c.DrawOp] = []
+  math_emit(root, 0.0, 0.0, commands)
+  Ok({
+    width: root.width,
+    height: root.height,
+    baseline: root.baseline,
+    commands,
+  })
 }
