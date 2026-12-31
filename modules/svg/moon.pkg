@@ -1,0 +1,9 @@
+// R4.3 static SVG import and VectorView display widget.
+import {
+  "yyd-C-2009/cairn-ui/modules/vector_graphics" @vg,
+  "moonbitlang/core/encoding/utf8",
+}
+
+options(
+  "native-stub": [ "svg_file_stub.c" ],
+)

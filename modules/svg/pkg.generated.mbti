@@ -1,0 +1,75 @@
+// Generated file, DON'T EDIT IT
+package "yyd-C-2009/cairn-ui/modules/svg"
+
+import {
+  "moonbitlang/core/debug",
+  "yyd-C-2009/cairn-ui/modules/vector_graphics",
+}
+
+// Values
+pub fn svg_parse(String, SvgLimits) -> Result[SvgDocument, Array[SvgDiagnostic]]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct SvgDiagnostic {
+  code : String
+  message : String
+}
+pub fn SvgDiagnostic::to_string(Self) -> String
+
+pub(all) struct SvgDocument {
+  scene : @vector_graphics.VectorScene
+  preserve_aspect_ratio : String
+  title : String
+  diagnostics : Array[SvgDiagnostic]
+}
+
+pub(all) struct SvgLimits {
+  max_bytes : Int32
+  max_nodes : Int32
+  max_path_commands : Int32
+  max_depth : Int32
+  max_use_depth : Int32
+}
+pub fn SvgLimits::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VectorFitMode {
+  FitContain
+  FitCover
+  FitStretch
+  OriginalSize
+}
+
+pub(all) struct VectorView {
+  scene : @vector_graphics.VectorScene
+  mut viewport : @vector_graphics.VectorViewport
+  mut fit_mode : VectorFitMode
+  mut zoom : Double
+  mut pan_x : Double
+  mut pan_y : Double
+  diagnostics : Array[SvgDiagnostic]
+  title : String
+}
+pub fn VectorView::draw_request(Self, @vector_graphics.VectorThemeColors) -> @vector_graphics.VectorDrawRequest
+pub fn VectorView::from_document(SvgDocument) -> Self
+pub fn VectorView::from_file(String, SvgLimits) -> Result[Self, Array[SvgDiagnostic]]
+pub fn VectorView::from_scene(@vector_graphics.VectorScene) -> Self
+pub fn VectorView::from_svg(String, SvgLimits) -> Result[Self, Array[SvgDiagnostic]]
+pub fn VectorView::hit_test(Self, Double, Double) -> Bool
+pub fn VectorView::pan(Self, Double, Double) -> Unit
+pub fn VectorView::reset_view(Self) -> Unit
+pub fn VectorView::scene_to_view(Self, Double, Double) -> (Double, Double)
+pub fn VectorView::set_fit_mode(Self, VectorFitMode) -> Unit
+pub fn VectorView::set_viewport(Self, Double, Double, Double, Double) -> Unit
+pub fn VectorView::set_zoom(Self, Double) -> Unit
+pub fn VectorView::to_svg(Self, @vector_graphics.VectorSvgOptions) -> String
+pub fn VectorView::transform(Self) -> @vector_graphics.VectorTransform
+pub fn VectorView::view_to_scene(Self, Double, Double) -> (Double, Double)?
+pub fn VectorView::zoom_at(Self, Double, Double, Double) -> Unit
+
+// Type aliases
+
+// Traits
